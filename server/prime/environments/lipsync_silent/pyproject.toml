@@ -1,0 +1,18 @@
+[project]
+name = "lipsync-silent"
+version = "0.2.0"
+description = "Score externally decoded transcripts for 24 public SoniSpeech clips."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["verifiers>=0.1.8,<0.2.0", "datasets>=3"]
+
+[build-system]
+requires = ["uv_build>=0.11,<0.12"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = ""
+
+[tool.verifiers.eval]
+num_examples = 24
+rollouts_per_example = 1

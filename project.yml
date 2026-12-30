@@ -1,0 +1,171 @@
+name: LipSync
+options:
+  deploymentTarget:
+    iOS: "17.0"
+    macOS: "15.0"
+  createIntermediateGroups: true
+packages:
+  mlx-swift:
+    url: https://github.com/ml-explore/mlx-swift.git
+    exactVersion: 0.33.1
+configFiles:
+  Debug: Config/Base.xcconfig
+  Release: Config/Base.xcconfig
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    SUPPORTS_MACCATALYST: NO
+    CODE_SIGN_STYLE: Automatic
+    CURRENT_PROJECT_VERSION: 1
+    MARKETING_VERSION: 1.0.0
+    VERSIONING_SYSTEM: apple-generic
+fileGroups:
+  - Config
+targets:
+  LipSyncMac:
+    type: application
+    platform: macOS
+    sources:
+      - LipSyncMac
+      - path: Config/MacIcon.icns
+        buildPhase: resources
+      - LipSyncApp/Capture/MouthCropper.swift
+      - LipSyncApp/Timeline/FrameTimeline.swift
+      - LipSyncApp/Timeline/MouthActivity.swift
+      - LipSyncApp/Decoding/CTCSearch.swift
+      - LipSyncApp/Decoding/CoreMLDecoder.swift
+      - LipSyncApp/Decoding/MLXReader.swift
+      - LipSyncApp/Decoding/VisualPhraseMatcher.swift
+      - LipSyncApp/Decoding/LocalCleanup.swift
+      - LipSyncApp/Decoding/FluencyGuard.swift
+      - LipSyncApp/Decoding/FluencySelection.swift
+      - LipSyncApp/Decoding/MaskedFluency.swift
+      - path: server/models/LipMasked.mlpackage
+        type: file
+        optional: true
+        buildPhase: sources
+      - path: server/models/LipMasked.txt
+        optional: true
+        buildPhase: resources
+      - LipSyncApp/Decoding/LocalPhrases.swift
+      - LipSyncApp/Decoding/PersonalNames.swift
+      - LipSyncApp/Decoding/PersonalVocabulary.swift
+      - LipSyncApp/Decoding/VocabularyBias.swift
+      - LipSyncApp/Decoding/LipDecoder.swift
+      - LipSyncApp/Decoding/SampleClip.swift
+      - path: server/models/LipRanker.mlpackage
+        type: file
+        optional: true
+        buildPhase: sources
+      - path: server/models/MacReader.safetensors
+        optional: true
+        buildPhase: resources
+      - path: server/models/unigram-scores.json
+        optional: true
+        buildPhase: resources
+      - path: server/models/tokens.json
+        optional: true
+        buildPhase: resources
+      - path: server/vendor/auto_avsr/doc/cropped.gif
+        optional: true
+        buildPhase: resources
+      - path: Config/PrivacyInfo.xcprivacy
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_NAME: LipSync
+        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).lipsync.mac
+        INFOPLIST_FILE: Config/Mac-Info.plist
+        CODE_SIGN_STYLE: Manual
+        LIPSYNC_MAC_SIGNING_IDENTITY: "LipSync Local Development"
+        CODE_SIGN_IDENTITY: "$(LIPSYNC_MAC_SIGNING_IDENTITY)"
+        ARCHS: arm64
+        ENABLE_APP_SANDBOX: NO
+        ENABLE_HARDENED_RUNTIME: NO
+    dependencies:
+      - package: mlx-swift
+        product: MLX
+  LipSyncApp:
+    type: application
+    platform: iOS
+    sources:
+      - LipSyncApp
+      - path: server/models/LipReader.mlpackage
+        type: file
+        optional: true
+        buildPhase: sources
+      - path: server/models/LipRanker.mlpackage
+        type: file
+        optional: true
+        buildPhase: sources
+      - path: server/models/LipReader.safetensors
+        optional: true
+        buildPhase: resources
+      - path: server/models/unigram-scores.json
+        optional: true
+        buildPhase: resources
+      - path: server/models/tokens.json
+        optional: true
+        buildPhase: resources
+      - path: server/prompts.json
+        buildPhase: resources
+      - path: Config/PrivacyInfo.xcprivacy
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).lipsync
+        TARGETED_DEVICE_FAMILY: "1"
+        INFOPLIST_FILE: Config/App-Info.plist
+        CODE_SIGN_ENTITLEMENTS: Config/LipSync.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    dependencies:
+      - package: mlx-swift
+        product: MLX
+      - target: LipSyncShared
+        embed: true
+      - target: LipSyncKeyboard
+        embed: true
+  LipSyncKeyboard:
+    type: app-extension
+    platform: iOS
+    sources: [LipSyncKeyboard]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).lipsync.keyboard
+        TARGETED_DEVICE_FAMILY: "1"
+        INFOPLIST_FILE: Config/Keyboard-Info.plist
+        CODE_SIGN_ENTITLEMENTS: Config/LipSync.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/../../Frameworks"
+    dependencies:
+      - target: LipSyncShared
+        embed: false
+  LipSyncShared:
+    type: framework
+    platform: iOS
+    sources: [LipSyncShared]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).lipsync.shared
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+schemes:
+  LipSyncMac:
+    build:
+      targets:
+        LipSyncMac: all
+    run:
+      config: Debug
+    archive:
+      config: Release
+  LipSyncApp:
+    build:
+      targets:
+        LipSyncApp: all
+    run:
+      config: Debug
+    archive:
+      config: Release

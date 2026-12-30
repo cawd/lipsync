@@ -1,0 +1,70 @@
+{
+  "scores": {
+    "base": {
+      "clips": 5000,
+      "words": 75114,
+      "possible": 157,
+      "raw": 38720,
+      "raw_exact": 179,
+      "picked_swaps": 74,
+      "picked_errors": 38710,
+      "picked_exact": 181,
+      "picked_improved": 17,
+      "picked_hurt": 7,
+      "picked_lost": 0,
+      "picked_gained": 2,
+      "agreed_swaps": 38,
+      "agreed_errors": 38717,
+      "agreed_exact": 180,
+      "agreed_improved": 6,
+      "agreed_hurt": 3,
+      "agreed_lost": 0,
+      "agreed_gained": 1,
+      "alternate_swaps": 38,
+      "alternate_errors": 38717,
+      "alternate_exact": 180,
+      "alternate_improved": 6,
+      "alternate_hurt": 3,
+      "alternate_lost": 0,
+      "alternate_gained": 1
+    },
+    "personal": {
+      "clips": 5000,
+      "words": 75114,
+      "possible": 175,
+      "raw": 38581,
+      "raw_exact": 182,
+      "picked_swaps": 71,
+      "picked_errors": 38579,
+      "picked_exact": 182,
+      "picked_improved": 8,
+      "picked_hurt": 6,
+      "picked_lost": 0,
+      "picked_gained": 0,
+      "agreed_swaps": 43,
+      "agreed_errors": 38578,
+      "agreed_exact": 182,
+      "agreed_improved": 5,
+      "agreed_hurt": 2,
+      "agreed_lost": 0,
+      "agreed_gained": 0,
+      "alternate_swaps": 43,
+      "alternate_errors": 38578,
+      "alternate_exact": 182,
+      "alternate_improved": 5,
+      "alternate_hurt": 2,
+      "alternate_lost": 0,
+      "alternate_gained": 0
+    }
+  },
+  "apple_ms": [
+    345.69,
+    421.31
+  ],
+  "additional_ms": [
+    6.01,
+    17.77
+  ],
+  "selection": "1a110c27be1d28ab412d603b34106a5fc8976a6b12d1fccd4c03132797c0b24b",
+  "driver": "ec7d4b7b42187132efc6be17cd24c18db0f67023358bfd9480ee451a96350a61"
+}

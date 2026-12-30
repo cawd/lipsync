@@ -1,0 +1,134 @@
+{
+  "clean": {
+    "fit_seconds": 47.86,
+    "source": "e23e115d7d2b6b91d08ca0125a8f0c987300a546560f26a763db257c901ef976",
+    "count": 42,
+    "passes": 4,
+    "seed": 42,
+    "sha256": "df7c830ce93800ccdfafef025f3b220ca0f53b920ba8e0a3e844be74992b55f5",
+    "cohorts": {
+      "calibration": {
+        "clips": 6,
+        "words": 38,
+        "raw": {
+          "errors": 6,
+          "exact": 3,
+          "wer": 0.15789473684210525
+        },
+        "clean": {
+          "errors": 6,
+          "exact": 3,
+          "wer": 0.15789473684210525
+        },
+        "improved": 0,
+        "hurt": 0
+      },
+      "practice": {
+        "clips": 6,
+        "words": 41,
+        "raw": {
+          "errors": 12,
+          "exact": 2,
+          "wer": 0.2926829268292683
+        },
+        "clean": {
+          "errors": 12,
+          "exact": 2,
+          "wer": 0.2926829268292683
+        },
+        "improved": 0,
+        "hurt": 0
+      },
+      "later": {
+        "clips": 5,
+        "words": 40,
+        "raw": {
+          "errors": 15,
+          "exact": 2,
+          "wer": 0.375
+        },
+        "clean": {
+          "errors": 16,
+          "exact": 1,
+          "wer": 0.4
+        },
+        "improved": 0,
+        "hurt": 1
+      }
+    },
+    "raw": {
+      "errors": 33,
+      "exact": 7
+    },
+    "clean": {
+      "errors": 34,
+      "exact": 6
+    }
+  },
+  "balanced": {
+    "fit_seconds": 41.37,
+    "source": "d60a99ffbb58a5d540539e36a56d2a2f0d1ae1add9102ef08b7f73ccb0033efe",
+    "count": 42,
+    "passes": 4,
+    "seed": 42,
+    "sha256": "eb4caafd302749f578a22d0b9bfcee787de9a9e2819e379c1b658a1e88d67872",
+    "cohorts": {
+      "calibration": {
+        "clips": 6,
+        "words": 38,
+        "raw": {
+          "errors": 7,
+          "exact": 3,
+          "wer": 0.18421052631578946
+        },
+        "clean": {
+          "errors": 7,
+          "exact": 3,
+          "wer": 0.18421052631578946
+        },
+        "improved": 0,
+        "hurt": 0
+      },
+      "practice": {
+        "clips": 6,
+        "words": 41,
+        "raw": {
+          "errors": 12,
+          "exact": 3,
+          "wer": 0.2926829268292683
+        },
+        "clean": {
+          "errors": 12,
+          "exact": 3,
+          "wer": 0.2926829268292683
+        },
+        "improved": 0,
+        "hurt": 0
+      },
+      "later": {
+        "clips": 5,
+        "words": 40,
+        "raw": {
+          "errors": 13,
+          "exact": 2,
+          "wer": 0.325
+        },
+        "clean": {
+          "errors": 14,
+          "exact": 1,
+          "wer": 0.35
+        },
+        "improved": 0,
+        "hurt": 1
+      }
+    },
+    "raw": {
+      "errors": 32,
+      "exact": 8
+    },
+    "clean": {
+      "errors": 33,
+      "exact": 7
+    }
+  }
+}

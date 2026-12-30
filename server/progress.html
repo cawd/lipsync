@@ -1,0 +1,466 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>LipSync · Model progress</title>
+<style>
+:root{--ink:#161719;--sub:#63676b;--paper:#f6f7f8;--card:#fff;--rule:#e5e7e9;--pale:#f1f2f4;--base:#bbc1c8;--green:#087453;--mint:#e3f6eb;--warn:#a44513;--amber:#fff1dc}
+*{box-sizing:border-box}body{margin:0;color:var(--ink);background:var(--paper);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;letter-spacing:-.012em;font-variant-numeric:tabular-nums}
+main,header{width:min(1096px,92%);margin:auto}header,.row,.brand,.status,nav,.legend,.metric,.pair,.slot{display:flex;align-items:center}.row,header{justify-content:space-between;gap:14px}
+header{height:76px;border-bottom:1px solid var(--rule)}.brand{gap:10px;font-size:21px;font-weight:720;letter-spacing:-.045em}.brand svg{width:34px;height:34px;border-radius:10px;background:var(--ink);stroke:var(--card)}.status{gap:8px;color:var(--sub);font-size:13px;font-weight:500}.dot{width:7px;height:7px;border-radius:50%;background:#199966;box-shadow:0 0 0 4px var(--mint)}.dot.warn{background:var(--warn);box-shadow:0 0 0 4px var(--amber)}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(29px,3.2vw,39px);font-weight:670;letter-spacing:-.055em}h2{font-size:17px;letter-spacing:-.032em;font-weight:625}h3{font-size:15px;letter-spacing:-.02em}small,.muted,footer,p{color:var(--sub)}small,footer,.fine{font-size:12px}p{line-height:1.5}button{font:inherit;cursor:pointer;color:inherit;background:none;border:0;padding:0;letter-spacing:inherit}button:focus-visible,summary:focus-visible{outline:3px solid var(--green);outline-offset:4px}.heading{margin:30px 0 22px}.heading p{margin-top:2px}nav{padding:3px;background:var(--pale);gap:2px;border-radius:10px;font-size:13px;font-weight:520;white-space:nowrap}button[aria-pressed]{padding:7px 13px;border-radius:8px;color:var(--sub)}button[aria-pressed=true]{color:var(--ink);background:var(--card);box-shadow:0 1px 4px #0002}button[aria-pressed=false]:hover{color:var(--ink)}
+.layout{display:grid;grid-template-columns:1.85fr 1fr;gap:18px}.card{background:var(--card);border:1px solid var(--rule);border-radius:21px;padding:24px;box-shadow:0 2px 3px #00000003;min-width:0}.stack{display:grid;gap:18px}.chartcard{display:flex;flex-direction:column}.chartcard nav button{padding:5px 10px;font-size:12px}
+.metric{gap:14px;margin:20px 0 4px;flex-wrap:wrap}.big{font-size:clamp(42px,5.5vw,60px);font-weight:600;letter-spacing:-.065em;line-height:1.1}.tag{display:inline-flex;align-items:center;font-size:13px;font-weight:600;border-radius:8px;line-height:1.3;padding:6px 9px;color:var(--green);background:var(--mint)}.tag.bad{color:var(--warn);background:var(--amber)}
+.legend{gap:18px;margin:23px 0 10px;font-size:12px;color:var(--sub)}.legend span{display:inline-flex;gap:6px;align-items:center}.key{width:10px;height:10px;background:var(--base);border-radius:3px;display:inline-block}.personal,.bar.personal{background:var(--ink)}
+.plot{position:relative;flex:1;min-height:193px;margin:18px 0 42px 32px;display:flex;align-items:stretch;isolation:isolate}
+.tick{position:absolute;left:0;right:0;border-top:1px dashed var(--rule);z-index:-1}.tick:first-child{border-top-style:solid}.tick span{position:absolute;transform:translateY(-55%);right:calc(100% + 9px);color:var(--sub);font-size:11px}
+.group{position:relative;flex:1;min-width:0;display:flex;align-items:flex-end;justify-content:center;gap:5%;border-radius:7px 7px 0 0}
+.bar{position:relative;display:block;width:27%;max-width:33px;border-radius:6px 6px 0 0;background:var(--base)}.value{position:absolute;top:-21px;left:50%;transform:translateX(-50%);font-size:12px;font-weight:570}.label{position:absolute;top:calc(100% + 9px);left:0;right:0;text-align:center;line-height:1.25;font-size:12px;font-weight:500;color:var(--sub)}
+.group:hover,.group[aria-pressed=true]{background:color-mix(in srgb,var(--pale) 65%,transparent);box-shadow:none}.group[aria-pressed=true] .label{color:var(--ink);font-weight:650}.group[aria-pressed]{padding:0;color:var(--ink);border-radius:7px 7px 0 0}
+.under{border-top:1px solid var(--rule);padding-top:15px;font-size:13px;line-height:1.45;min-height:54px}.under strong{color:var(--ink);font-weight:560}.run{font-weight:640;font-size:22px;letter-spacing:-.04em;margin:17px 0 4px}.scorerow{display:grid;grid-template-columns:80px 1fr 18px;gap:10px;align-items:center;font-size:13px;margin-top:12px}.scorerow b{text-align:right;font-weight:600}.track{height:8px;border-radius:3px;background:var(--pale)}.track i{height:100%;display:block;border-radius:3px;background:var(--base)}.scorerow:last-child i{background:var(--green)}.short{font-size:13px;margin-top:12px}.stack .card{padding:22px}.pair{gap:12px;margin-top:18px;align-items:stretch}.slot{flex-direction:column;flex:1;align-items:start}.slot+.slot{padding-left:14px;border-left:1px solid var(--rule)}.slot b{font-size:25px;font-weight:580;letter-spacing:-.04em}.slot small{font-size:12px}.underline{border-top:1px solid var(--rule);padding-top:13px;margin-top:20px}
+.section{margin:28px 0 14px}.section h2{font-size:20px}.tests{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}.tests .card{padding:21px}.score{font-size:32px;font-weight:600;letter-spacing:-.045em;margin:11px 0 6px}.score span{color:var(--sub);font-size:20px;font-weight:450}.tests p,.experiment p{font-size:13px}.link{color:var(--sub);font-size:13px}.link:hover{text-decoration:underline}footer{display:flex;justify-content:space-between;padding:22px 0 35px;gap:10px;flex-wrap:wrap}
+.experiment{margin-top:16px}.experiment h2{margin-bottom:5px}.results{margin:20px 0 0;display:grid;grid-template-columns:1.7fr .8fr .8fr 1.2fr;font-size:14px;align-items:stretch}.results>*{padding:13px 9px;border-top:1px solid var(--rule);display:flex;align-items:center}.results>*:nth-child(-n+4){font-size:12px;color:var(--sub);border:0}.results>*:nth-child(4n){color:var(--sub);font-size:13px}.results strong{font-weight:570}.results>*:nth-child(4n+1){padding-left:0}.results>*:nth-child(4n+3){font-weight:630}.results .good{color:var(--green)}.results .bad{color:var(--warn)}.experiment p.underline{margin-top:6px}
+[hidden]{display:none!important}
+@media(prefers-color-scheme:dark){:root{--ink:#f4f5f6;--sub:#a5a9b0;--paper:#101113;--card:#1a1b1e;--rule:#303237;--pale:#292b2e;--base:#757b85;--mint:#17392e;--green:#77dcb2;--warn:#ffc58c;--amber:#3c2a16}}
+@media(max-width:940px){.layout{grid-template-columns:1fr}.stack{grid-template-columns:1fr 1fr}.plot{min-height:200px}.stack .card{padding:19px}.tests,.layout,.stack{gap:12px}.slot+.slot{padding-left:9px}.slot small{font-size:11px}.pair{gap:9px}}
+@media(max-width:655px){header{height:63px}.heading{align-items:start;flex-direction:column;margin:20px 0 16px;gap:16px}.heading nav{width:100%}.heading button{flex:1}.heading p{font-size:13px}.stack,.tests{grid-template-columns:1fr}.card,.stack .card,.tests .card{padding:17px;border-radius:16px}.status{font-size:12px}.metric{gap:10px;margin-top:18px}.tag{font-size:12px}.chartcard h2{font-size:15px}.chartcard nav button{padding:5px 7px;font-size:11px}.chartcard .row{gap:6px}.chartcard p{font-size:13px}.plot{min-height:158px;margin-left:22px}.label,.tick span,.value{font-size:10px}.tick span{right:calc(100% + 6px)}.bar{width:33%;border-radius:4px 4px 0 0}.value{top:-16px}.row.section h2{font-size:18px}.results{font-size:12px;grid-template-columns:1.5fr .85fr .85fr 1.05fr}.results>*{padding:11px 3px}.results>*:nth-child(4n){font-size:11px}.slot small{font-size:12px}.score{font-size:27px}.experiment h2{font-size:16px}footer{flex-direction:column;gap:4px}}
+#publicTest{margin-bottom:18px}
+#publicState{font-size:12px;padding:4px 9px}.tag.neutral{background:var(--pale);color:var(--sub)}
+#publicTest progress{display:block;width:100%;height:7px;margin:13px 0 9px;border-radius:7px;overflow:hidden;appearance:none;background:var(--pale);border:0}
+#publicTest progress::-webkit-progress-bar{background:var(--pale)}
+#publicTest progress::-webkit-progress-value{background:var(--ink);border-radius:7px}
+#publicTest progress::-moz-progress-bar{background:var(--ink);border-radius:7px}
+#publicCount{font-weight:570;font-size:13px}
+#publicScores{margin-top:17px;border-top:1px solid var(--rule);padding-top:16px}
+#publicScores .row{flex-wrap:wrap;gap:9px}
+#publicScores nav button{font-size:12px;padding:5px 9px}
+#publicTest table{width:100%;border-collapse:collapse;text-align:right;margin:11px 0}
+#publicTest th,#publicTest td{font-weight:500;padding:8px 0}
+#publicTest thead th{color:var(--sub);font-size:12px;font-weight:450}
+#publicTest th:first-child{text-align:left}
+#publicTest tbody tr{border-top:1px solid var(--rule);font-size:13px}
+#publicRows tr:first-child>*{font-weight:650}
+#publicTest td span{font-weight:400;color:var(--sub)}
+#publicTest tr>:nth-child(3),#publicTest tr>:nth-child(4){width:29%}
+#publicExpand{font-size:13px;white-space:nowrap;color:var(--sub);display:flex;align-items:center;gap:7px}
+#publicExpand:hover{color:var(--ink)}
+#publicExpand::after{content:"";width:5px;height:5px;transform:rotate(45deg);border:solid currentColor;border-width:0 1.5px 1.5px 0}
+#publicExpand[aria-expanded=true]::after{transform:rotate(225deg)}
+#publicNote,#publicDetail{margin-top:8px}
+#publicDetail{border-top:1px solid var(--rule);padding-top:10px}
+#publicDetail p+p{margin-top:6px}
+#publicWins{font-size:13px;font-weight:560}
+#publicWins.good{color:var(--green)}
+#publicWins.bad{color:var(--warn)}
+#cleanupTrials{border-top:1px solid var(--rule);margin-top:14px;padding-top:12px}
+#cleanupTrials summary{cursor:pointer;font-size:13px;font-weight:550}
+#cleanupTrials p{margin-top:8px}
+#cleanupTrials table{margin-bottom:0}
+#cleanupTrials tbody tr>*{font-weight:500}
+#publicTest #cleanupTrials tr>:nth-child(3){width:19%}
+#cleanupTrials td.good{color:var(--green)}
+#cleanupTrials td.bad{color:var(--warn)}
+@media(max-width:655px){
+ #publicTest{margin-bottom:12px}
+ #publicCountRow{gap:3px;align-items:start;flex-direction:column}
+ #publicScores .row{align-items:start;flex-direction:column}
+ #publicScores .row.summary{gap:5px}
+ #publicScores nav{width:100%}
+ #publicScores nav button{flex:1;font-size:11px}
+ #publicTest thead th,#publicTest tbody tr{font-size:11px}
+ #publicTest td span{display:block}
+ #publicTest tr>:nth-child(3),#publicTest tr>:nth-child(4){width:26%}
+}
+</style>
+</head>
+<body>
+<header>
+<div class="brand"><svg viewBox="0 0 1024 1024" fill="none" stroke-width="56" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M177 511C253 476 341 327 427 336C464 338 485 359 512 359C539 359 560 338 597 336C683 327 771 476 847 511C765 595 699 698 512 698C325 698 259 595 177 511Z"/><path d="M177 511H317M707 511H847M414 497V529M512 464V562M610 497V529"/></svg>LipSync</div>
+<div class="status" role="status"><i class="dot" id="dot"></i><span id="status">Local results</span></div>
+</header>
+<main>
+<div class="row heading">
+<div><h1>Model progress</h1><p id="subtitle">Your personal model compared with base Auto-AVSR.</p></div>
+<nav aria-label="Report"><button aria-pressed="true" id="overview">Overview</button><button aria-pressed="false" id="experiments">Experiments</button></nav>
+</div>
+<div id="home">
+<section id="publicTest" class="card" hidden>
+<div class="row"><h2>Public video benchmark</h2><span id="publicState" class="tag" role="status"></span></div>
+<div id="publicProgress">
+<progress id="publicBar" aria-label="Clips scored by both models"></progress>
+<div id="publicCountRow" class="row"><span id="publicCount"></span><small id="publicTime"></small></div>
+</div>
+<div id="publicScores" hidden>
+<div class="row">
+<nav aria-label="Public video metric">
+<button id="publicErrors" aria-pressed="true">Word error rate</button>
+<button id="publicExact" aria-pressed="false">Exact reads</button>
+</nav>
+<nav aria-label="Cleanup stage">
+<button id="publicRaw" aria-pressed="true">Before cleanup</button>
+<button id="publicClean" aria-pressed="false">After cleanup</button>
+</nav>
+</div>
+<table aria-label="Base and personal results on the same clips">
+<thead><tr><th scope="col">Dataset</th><th scope="col">Clips</th><th scope="col">Base</th><th scope="col">Personal</th></tr></thead>
+<tbody id="publicRows"></tbody>
+</table>
+<div class="row summary">
+<span id="publicWins"></span>
+<button aria-expanded="false" aria-controls="publicRows publicDetail" id="publicExpand">Dataset details</button>
+</div>
+<div id="publicDetail" hidden>
+<p class="fine" id="cleanupImpact"></p>
+<p class="fine" id="cleanupChanges"></p>
+<p class="fine" id="threeChoices" hidden></p>
+<p class="fine" id="sameSpeaker" hidden></p>
+<p class="fine">TaL and SoniSpeech show silent mouthing. WildVSR and CREMA-D show spoken dialogue with audio excluded.</p>
+</div>
+</div>
+<p class="fine" id="publicNote"></p>
+<details id="cleanupTrials" hidden>
+<summary id="trialSummary">Offline cleanup trials</summary>
+<p class="fine">These offline trials replay saved guesses. A win means fewer word errors than the frozen personal reader after cleanup on the same clip. A loss means more. The last column shows the net change.</p>
+<table aria-label="Offline cleanup compared with current personal cleanup">
+<thead><tr><th scope="col">Trial</th><th scope="col">Wins</th><th scope="col">Losses</th><th scope="col">Word errors</th></tr></thead>
+<tbody id="trialRows"></tbody>
+</table>
+</details>
+</section>
+<div class="layout">
+<section class="card chartcard">
+<div class="row"><h2 id="chartTitle">Lighting test</h2>
+<nav aria-label="Score"><button id="errors" aria-pressed="true">Word errors</button><button id="exact" aria-pressed="false">Exact reads</button></nav></div>
+<div class="metric" aria-live="polite"><div class="big" id="headline">—</div><span class="tag" id="delta" hidden></span></div>
+<p id="explain"></p>
+<div class="legend"><span><i class="key"></i>Base</span><span><i class="key personal"></i>Personal</span></div>
+<div class="plot" id="plot" aria-label="Counts by lighting condition"></div>
+<p class="under" id="description" aria-live="polite"></p>
+</section>
+<div class="stack">
+<section class="card">
+<div class="row"><h2>Training</h2><small id="when"></small></div>
+<div class="run" id="decision"></div>
+<p id="gate" class="fine"></p>
+<div id="gateBars"></div>
+<p class="short" id="why"></p>
+</section>
+<section class="card">
+<div class="row"><h2>Saved clips</h2><small id="total"></small></div>
+<div class="pair"><div class="slot"><b id="calibration"></b><small>Calibration</small></div><div class="slot"><b id="corrected"></b><small>Corrected</small></div><div class="slot"><b id="confirmed"></b><small>Confirmed</small></div></div>
+<p class="short underline">Only clips you save are used for learning.</p>
+</section>
+</div>
+</div>
+<div class="row section"><h2>Beyond calibration</h2><button class="link" id="details">All experiments ↗</button></div>
+<div class="tests">
+<section class="card"><h3>Newer recordings</h3><div class="score">8 <span>word errors</span></div><p>Base made five errors on the same 17 words. Your model read one of two messages exactly.</p></section>
+<section class="card"><h3>Saved corrections</h3><div class="score">15 <span>/ 15 exact</span></div><p>All saved phrases were recovered with memory on. These were replays of known clips.</p></section>
+<section class="card"><h3>Low-light videos</h3><div class="score">8 <span>/ 48 exact</span></div><p>Eight public videos read perfectly. The speakers were talking aloud, with audio excluded.</p></section>
+</div>
+</div>
+<div id="research" hidden>
+<section class="card experiment">
+<h2>Compared with base Auto-AVSR</h2>
+<p>Word errors divided by reference words. Lower is better. Each row compares the same recordings.</p>
+<div id="table" class="results"></div>
+<p class="underline">The lighting check repeats six phrases in five conditions. The two newer clips were checked without saved phrases or vocabulary hints. The public speaker’s model was trained on 48 other silent clips of that same speaker.</p>
+</section>
+<section class="card experiment">
+<h2>Training history</h2>
+<p>The trainer scored each version on the same 38 words at full precision. The lighting test uses the compressed Mac reader.</p>
+<div class="results" id="history"></div>
+<p class="underline">The next candidate made five errors, so the trainer kept the version with two.</p>
+</section>
+<section class="card experiment">
+<h2>Which model won?</h2><p>Mac lighting test · 190 reference words · Before cleanup</p>
+<div class="results" id="trials"></div>
+<p class="underline">Each trial used the same six sentences and four simulated lighting changes. The research speaker’s adapter helped that speaker, but transferred poorly to your clips.</p>
+</section>
+<section class="card experiment"><h2>Cleanup and memory</h2>
+<p>On 12 synthetic mistakes with the right word already in the alternatives, Apple’s on-device model fixed 7 in the final run and damaged none of 12 correct controls. Under heavy load an earlier run fixed 3. The reader keeps its first choice after 450 ms.</p>
+<p class="short">The name check matched all five introductions and all five isolated names with the test recording omitted from lookup. It produced zero false matches in 72 unrelated windows. The model had already trained on the introductions.</p></section>
+</div>
+<footer><span>Local only · No video or transcript on this page</span><span>Research checks · Dec 25, 2026</span></footer>
+</main>
+<script>
+const $=id=>document.getElementById(id), put=(id,t)=>$(id).textContent=t
+const lights={ambient:"Original",dim:"Dim",bright:"Bright",haze:"Flat",side:"Side lit"}
+const pc=(n,d)=>d?(100*n/d).toFixed(1).replace(/\.0$/,"")+"%":"—"
+const date=value=>value?new Date(value).toLocaleDateString("en-US",{month:"short",day:"numeric"}):""
+function el(tag,cls,text){
+ const n=document.createElement(tag); n.className=cls
+ if(text!==undefined)n.textContent=text
+ return n
+}
+function toggle(a,b,on){
+ $(a).setAttribute("aria-pressed",String(!on))
+ $(b).setAttribute("aria-pressed",String(on))
+}
+function tab(on){
+ toggle("overview","experiments",on)
+ $("home").hidden=on
+ $("research").hidden=!on
+ put("subtitle",on?"Research results from December 25, 2026.":"Your personal model compared with base Auto-AVSR.")
+}
+$("experiments").onclick=()=>tab(true)
+$("overview").onclick=()=>tab(false)
+$("details").onclick=()=>{tab(true);window.scrollTo(0,0);$("experiments").focus()}
+let state,exact=false,selected=-1
+function describe(){
+ const rows=state.study.conditions, item=rows[selected]
+ const note=$("description")
+ if(!item){
+  const count=rows[0].clips
+  const title=state.study.current?"":"Older model · "
+  note.replaceChildren(el("strong","",title+date(state.study.date)+" · "+count+" reserved phrases, "+rows.length+" conditions. "),
+   "Four lighting changes are simulated. Select a pair for details.")
+  return
+ }
+ const metric=exact?"exact":"errors", denom=exact?item.clips:item.words
+ note.replaceChildren(el("strong","",lights[item.light]+" · "+(exact?"Exact messages":"Word error rate")+". "),
+  "Base "+item.base[metric]+"/"+denom+" ("+pc(item.base[metric],denom)+") · Personal "+item.personal[metric]+"/"+denom+" ("+pc(item.personal[metric],denom)+"). ")
+ const all=el("button","link","Show all")
+ all.onclick=()=>{selected=-1;draw();$(exact?"exact":"errors").focus()}
+ note.append(all)
+}
+function draw(){
+ toggle("errors","exact",exact)
+ const plot=$("plot"),delta=$("delta"),study=state.study
+ plot.replaceChildren()
+ delta.hidden=true
+ if(!study){
+  put("headline","—");put("explain","No lighting test yet.")
+  put("description","Run the local lighting benchmark to compare the models.")
+  return
+ }
+ put("chartTitle",study.current?"Lighting test":"Past lighting test")
+ const rows=study.conditions, key=exact?"exact":"errors"
+ const sum=name=>rows.reduce((s,r)=>s+r[name][key],0)
+ const base=sum("base"),mine=sum("personal")
+ const n=rows.reduce((s,r)=>s+(exact?r.clips:r.words),0)
+ const improvement=(base-mine)*(exact?-1:1)
+ put("headline",pc(mine,n))
+ delta.hidden=false
+ delta.classList.toggle("bad",improvement<0)
+ delta.textContent=improvement===0?"Same as base":exact
+  ? (improvement>0?"+":"")+improvement+" exact vs. base"
+  : base?pc(Math.abs(improvement),base)+(improvement>0?" fewer errors":" more errors"):mine+" more errors"
+ put("explain",exact?mine+" of "+n+" messages read exactly. Base got "+base+" right.":
+  mine+" errors across "+n+" words. Base made "+base+" ("+pc(base,n)+").")
+ const max=Math.max(...rows.flatMap(r=>[r.personal[key],r.base[key]]))
+ const step=exact?Math.max(1,Math.ceil(rows[0].clips/3)):Math.max(1,Math.ceil(max/4))
+ const top=step*(exact?3:4)
+ for(let i=0;i<=top;i+=step){
+  const tick=el("div","tick")
+  tick.style.bottom=pc(i,top)
+  tick.append(el("span","",i))
+  plot.append(tick)
+ }
+ rows.forEach((r,index)=>{
+  const group=el("button","group")
+  group.setAttribute("aria-pressed",String(selected===index))
+  group.setAttribute("aria-label",lights[r.light]+", base "+r.base[key]+", personal "+r.personal[key]+(exact?" exact reads":" word errors"))
+  for(const name of ["base","personal"]){
+   const bar=el("span","bar "+name)
+   bar.style.height=pc(r[name][key],top)
+   bar.append(el("span","value",r[name][key]))
+   group.append(bar)
+  }
+  group.append(el("span","label",lights[r.light]))
+  group.onclick=()=>{
+   selected=index===selected?-1:index
+   Array.from(plot.querySelectorAll("button")).forEach((btn,i)=>btn.setAttribute("aria-pressed",String(i===selected)))
+   describe()
+  }
+  plot.append(group)
+ })
+ describe()
+}
+$("errors").onclick=()=>{exact=false;draw()}
+$("exact").onclick=()=>{exact=true;draw()}
+function training(){
+ const r=state.run,s=state.state
+ $("dot").classList.toggle("warn",s==="failed"||s==="waiting")
+ put("status",s==="learning"?"Training on this Mac":s==="failed"?"Training failed":s==="waiting"?"Waiting for clips":r?.selected==="stock"?"Base model active":"Personal model active")
+ put("when",state.updated?new Date(state.updated).toLocaleString("en-US",{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}):"")
+ put("decision",r?{previous:"Kept your model",new:"New model active",stock:"Kept the base model"}[r.selected]:
+  s==="learning"?(state.phase?"Training · Pass "+state.phase.join(" of "):"Updating your model…"):s==="failed"?"Training stopped":"Waiting for calibration")
+ put("gate",r?"Trainer check · Errors across "+r.words+" words":s==="learning"?"Testing your latest saved clips.":s==="failed"?"Open Learning in LipSync to retry.":"Finish the calibration in LipSync.")
+ $("gateBars").replaceChildren()
+ if(r){
+  for(const [label,num] of [["Base",r.stock],["Candidate",r.candidate],["Active",r.active]]){
+   const row=el("div","scorerow"),track=el("div","track"),bar=el("i","")
+   bar.style.width=pc(num,Math.max(r.stock,r.candidate,r.active,1))
+   track.append(bar)
+   row.append(el("span","",label),track,el("b","",num))
+   $("gateBars").append(row)
+  }
+ }
+ put("why",r?"The trainer uses full precision. The Mac app runs a compressed model.":"")
+ const c=state.counts
+ for(const key of ["calibration","corrected","confirmed"])put(key,c[key])
+ put("total",Object.values(c).reduce((a,b)=>a+b,0)+" total")
+}
+function table(id,rows){
+ for(const row of rows)row.forEach((s,i)=>$(id).append(el(i===0?"strong":"div",i===3&&s.includes("fewer")?"good":i===3&&s.includes("more")?"bad":"",s)))
+}
+table("table",[
+ ["Recordings","Base","Adapted","Change"],
+ ["Your lighting test","34 / 190","14 / 190","20 fewer errors"],
+ ["Two newer clips","5 / 17","8 / 17","3 more errors"],
+ ["Public silent speaker","268 / 347","217 / 347","51 fewer errors"]])
+table("history",[["Version","Errors","Rate","vs. base"],
+ ["Base",6,pc(6,38),"Baseline"],["Earlier personal",4,pc(4,38),"2 fewer errors"],
+ ["Whole phrases",2,pc(2,38),"4 fewer errors"],["Next candidate",5,pc(5,38),"1 fewer error"]])
+table("trials",[["Model","Errors","Rate","Decision"],
+ ...[["Personal",14],["8-bit",14],["16-bit",14],["Mixed weights",16],["Lighting training",19],["Mirrored views",19],["Public then personal",31],["Base",34],["Public speaker",35]].map(([name,count],i)=>[name,String(count),pc(count,190),i===0?"Selected":name==="Base"?"Baseline":count===14?"Tied":"Rejected"])])
+const number=n=>n.toLocaleString("en-US")
+let publicExact=false,publicClean=false
+function publicTime(){
+ const run=state?.evaluation
+ if(!run||run.state==="unavailable")return
+ const updated=new Date(run.updated),elapsed=(Date.now()-updated)/1000
+ const stale=["preparing","running"].includes(run.state)&&elapsed>300
+ const names={preparing:"Preparing",running:"Running",paused:"Paused",complete:"Complete",failed:"Failed"}
+ put("publicState",stale?"Waiting":names[run.state])
+ $("publicState").className="tag"+(stale||run.state==="failed"?" bad":["paused","preparing"].includes(run.state)?" neutral":"")
+ let time=(stale?"Last update ":"Updated ")+updated.toLocaleString("en-US",{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})
+ if(run.state==="running"&&!stale&&run.etaSeconds!=null){
+  const minutes=Math.ceil((run.etaSeconds-Math.max(elapsed,0))/60)
+  if(minutes>0){
+   const left=minutes<60?minutes+" min":Math.floor(minutes/60)+" h "+minutes%60+" min"
+   time="~"+left+" left · "+time
+  }
+ }
+ put("publicTime",time)
+}
+function trialResults(run){
+ const trial=run.trials
+ $("cleanupTrials").hidden=!trial
+ if(!trial)return
+ put("trialSummary","Offline cleanup trials · "+number(trial.scored)+" of "+number(run.target)+" clips")
+ const rows=$("trialRows")
+ rows.replaceChildren()
+ for(const {name,wins,losses,delta} of trial.rows){
+  const tr=el("tr",""),head=el("th","",name)
+  head.scope="row"
+  const change=delta?number(Math.abs(delta))+(delta>0?" more":" fewer"):"No change"
+  tr.append(head,el("td","",number(wins)),el("td","",number(losses)),
+   el("td",delta<0?"good":delta>0?"bad":"",change))
+  rows.append(tr)
+ }
+}
+function publicResults(){
+ const run=state.evaluation
+ $("publicTest").hidden=!run
+ if(!run)return
+ const invalid=run.state==="unavailable"
+ $("publicProgress").hidden=invalid
+ $("publicScores").hidden=true
+ $("cleanupTrials").hidden=true
+ if(invalid){
+  put("publicState","Unavailable")
+  $("publicState").className="tag bad"
+  put("publicNote","Couldn’t read the benchmark update. Personal results are still available.")
+  return
+ }
+ publicTime()
+ const sum=f=>run.groups.reduce((n,r)=>n+f(r),0)
+ const total={clips:sum(r=>r.clips),words:sum(r=>r.words),name:"All clips"}
+ const done=total.clips
+ $("publicBar").max=run.target
+ $("publicBar").value=done
+ put("publicCount",number(done)+" of "+number(run.target)+" clips scored by both models")
+ if(!done){
+  put("publicNote","Scores will appear after both models finish the same clips.")
+  return
+ }
+ $("publicScores").hidden=false
+ trialResults(run)
+ toggle("publicErrors","publicExact",publicExact)
+ toggle("publicRaw","publicClean",publicClean)
+ const raw=publicExact?"exact":"errors",clean=publicExact?"cleanExact":"cleanErrors"
+ for(const model of ["base","personal"]){
+  total[model]={[raw]:sum(r=>r[model][raw]),[clean]:sum(r=>r[model][clean])}
+ }
+ const expanded=$("publicExpand").getAttribute("aria-expanded")==="true"
+ $("publicDetail").hidden=!expanded
+ const rows=$("publicRows")
+ rows.replaceChildren()
+ for(const row of expanded?[total,...run.groups]:[total]){
+  const tr=el("tr",""),head=el("th","",row.name)
+  head.scope="row"
+  tr.append(head,el("td","",number(row.clips)))
+  for(const model of ["base","personal"]){
+   const n=row[model][publicClean?clean:raw],d=publicExact?row.clips:row.words
+   const cell=el("td","",pc(n,d))
+   if(d)cell.append(el("span",""," "+number(n)+" / "+number(d)))
+   tr.append(cell)
+  }
+  rows.append(tr)
+ }
+ const metric=publicClean?clean:raw
+ const diff=total.personal[metric]-total.base[metric]
+ const unit=publicExact?"exact read":"word error"
+ const verdict=diff?"Personal · "+number(Math.abs(diff))+(diff>0?" more ":" fewer ")+unit+(Math.abs(diff)===1?"":"s")+" vs. base":"Same "+unit+" count as base"
+ put("publicWins",verdict)
+ $("publicWins").className=diff?((diff>0)===publicExact?"good":"bad"):""
+ const change=model=>{
+  const delta=total[model][clean]-total[model][raw]
+  if(delta===0)return "unchanged"
+  return number(Math.abs(delta))+(delta>0?" more":" fewer")
+ }
+ const field=publicExact?"exact reads":"word errors"
+ put("cleanupImpact","Net change in "+field+" after cleanup · Base "+change("base")+" · Personal "+change("personal"))
+ if(run.groups.every(r=>r.base.helped!=null&&r.personal.helped!=null)){
+  const impact=m=>number(sum(r=>r[m].helped))+" improved, "+number(sum(r=>r[m].hurt))+" worse"
+  put("cleanupChanges","Clips by word errors after cleanup · Base "+impact("base")+" · Personal "+impact("personal"))
+ }else put("cleanupChanges","")
+ const hasThree=run.groups.every(r=>r.personal.best3!=null)
+ $("threeChoices").hidden=!hasThree||publicExact
+ if(hasThree)put("threeChoices","Even choosing the best of three personal guesses with the answer key would leave a "+pc(sum(r=>r.personal.best3),total.words)+" word error rate.")
+ const fit=run.sameSpeaker
+ $("sameSpeaker").hidden=!fit
+ if(fit){
+  const score=key=>publicExact?pc(fit[key+"Exact"],fit.pairs):pc(fit[key],fit.words)
+  put("sameSpeaker","Separate SoniSpeech test · Training on 48 other recordings of this speaker changed "+
+   (publicExact?"exact reads":"word error rate")+" from "+score("stock")+" to "+score("adapted")+
+   " on 650 silent clips before cleanup. This model stays separate from yours.")
+ }
+ const note=publicExact?"Exact messages per clip. Higher is better.":"Errors per reference word. Lower is better."
+ put("publicNote",(run.state==="complete"?"":"Partial results · ")+note+" Public clips measure other speakers.")
+}
+$("publicErrors").onclick=()=>{publicExact=false;publicResults()}
+$("publicExact").onclick=()=>{publicExact=true;publicResults()}
+$("publicRaw").onclick=()=>{publicClean=false;publicResults()}
+$("publicClean").onclick=()=>{publicClean=true;publicResults()}
+$("publicExpand").onclick=()=>{
+ const button=$("publicExpand")
+ button.setAttribute("aria-expanded",String(button.getAttribute("aria-expanded")!=="true"))
+ publicResults()
+}
+window.updateProgress=data=>{
+ if(!data||JSON.stringify(state)===JSON.stringify(data))return
+ const changed=JSON.stringify(state?.study)!==JSON.stringify(data.study)
+ state=data;training();publicResults()
+ if(changed||!state.study){selected=-1;draw()}
+}
+window.updateProgress(/*SNAPSHOT*/null)
+function sync(){
+ if(document.hidden||location.protocol!=="file:")return
+ publicTime()
+ const script=document.createElement("script")
+ script.onload=script.onerror=()=>script.remove()
+ script.src="./progress-update.js?t="+Date.now()
+ document.head.append(script)
+}
+if(location.protocol==="file:"){
+ setInterval(sync,5000)
+ document.addEventListener("visibilitychange",sync)
+}
+</script>
+</body>
+</html>
