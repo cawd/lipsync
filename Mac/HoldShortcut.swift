@@ -21,12 +21,8 @@ struct HoldShortcut: Codable, Equatable {
         guard event.type == .keyDown, !event.isARepeat,
               !event.modifierFlags.contains(.function) else { return nil }
         let flags = event.modifierFlags
-        var modifiers: UInt32 = 0
-        if flags.contains(.control) { modifiers |= UInt32(controlKey) }
-        if flags.contains(.option) { modifiers |= UInt32(optionKey) }
-        if flags.contains(.command) { modifiers |= UInt32(cmdKey) }
-        guard modifiers != 0 else { return nil }
-        if flags.contains(.shift) { modifiers |= UInt32(shiftKey) }
+        guard !flags.intersection([.control, .option, .command]).isEmpty else { return nil }
+        let modifiers = Self.modifierCodes(flags)
         let key: String
         if event.keyCode == kVK_Space {
             key = "Space"
@@ -41,14 +37,29 @@ struct HoldShortcut: Codable, Equatable {
         self.init(code: UInt32(event.keyCode), modifiers: modifiers, key: key)
     }
 
-    var label: String {
+    private static func modifierCodes(_ flags: NSEvent.ModifierFlags) -> UInt32 {
+        var codes: UInt32 = 0
+        if flags.contains(.control) { codes |= UInt32(controlKey) }
+        if flags.contains(.option) { codes |= UInt32(optionKey) }
+        if flags.contains(.command) { codes |= UInt32(cmdKey) }
+        if flags.contains(.shift) { codes |= UInt32(shiftKey) }
+        return codes
+    }
+
+    static func modifierLabel(_ flags: NSEvent.ModifierFlags) -> String {
+        modifierLabel(modifierCodes(flags))
+    }
+
+    private static func modifierLabel(_ modifiers: UInt32) -> String {
         var prefix = ""
         if modifiers & UInt32(controlKey) != 0 { prefix += "⌃" }
         if modifiers & UInt32(optionKey) != 0 { prefix += "⌥" }
         if modifiers & UInt32(shiftKey) != 0 { prefix += "⇧" }
         if modifiers & UInt32(cmdKey) != 0 { prefix += "⌘" }
-        return prefix + key
+        return prefix
     }
+
+    var label: String { Self.modifierLabel(modifiers) + key }
 }
 
 /// Subscribe only to the registered chord. No event tap, recording permission

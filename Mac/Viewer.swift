@@ -36,6 +36,10 @@ final class Viewer {
     var showingSetup = false
     var setupNearby = true
     private var offerClip = false
+    private static let pausePreference = "LipSync.phonePaused"
+    private(set) var phonePaused = false {
+        didSet { defaults.set(phonePaused, forKey: Self.pausePreference) }
+    }
     var previewRequested = false {
         didSet { reading.requestPreview(needsMesh) }
     }
@@ -91,6 +95,13 @@ final class Viewer {
         start()
         #else
         self.offerClip = offerClip
+        if defaults.bool(forKey: Self.pausePreference) {
+            phonePaused = reading.remembersPhone
+            if phonePaused {
+                nearby = defaults.bool(forKey: Self.nearbyPreference)
+                return
+            }
+        }
         #if LIPSYNC_CLIP_PREVIEW
         if offerClip {
             if savedPreview != nil { reconnectPreview() }
@@ -104,6 +115,28 @@ final class Viewer {
             presentSetup()
         }
         #endif
+    }
+
+    // Stop the receiver itself so its network retries can't undo a deliberate
+    // disconnect. Preserve the authenticated route and the saved credential.
+    func disconnectPhone() {
+        guard !showingSetup, [.ready, .recording, .finishing, .decoding].contains(reading.phase) else { return }
+        phonePaused = reading.remembersPhone
+        stop()
+        if !phonePaused { presentSetup() }
+    }
+
+    func reconnectPhone() {
+        guard phonePaused, !showingSetup, reading.phase == .off else { return }
+        phonePaused = false
+        #if LIPSYNC_CLIP_PREVIEW
+        if offerClip {
+            if savedPreview != nil { reconnectPreview() }
+            else { presentSetup() }
+            return
+        }
+        #endif
+        start(nearby: defaults.bool(forKey: Self.nearbyPreference))
     }
 
     func presentSetup() {
@@ -168,7 +201,7 @@ final class Viewer {
     }
 
     func reconnectPreview() {
-        guard offerClip, !showingSetup, !searching, reading.phase == .off,
+        guard offerClip, !phonePaused, !showingSetup, !searching, reading.phase == .off,
               !reading.reconnecting, link != .connected, link != .waitingForConnect,
               let destination = savedPreview else { return }
         stop()
@@ -200,7 +233,7 @@ final class Viewer {
         #endif
         // Stay on the chooser after Cancel. Only resume the previous route
         // once the user actually returns to the workspace.
-        if dismiss, receiver == nil, reading.remembersPhone {
+        if dismiss, !phonePaused, receiver == nil, reading.remembersPhone {
             start(nearby: defaults.bool(forKey: Self.nearbyPreference))
         }
         if !dismiss { setupNearby = true }
@@ -210,6 +243,7 @@ final class Viewer {
     func forgetPhone() {
         reading.forgetPhone()
         if !reading.remembersPhone {
+            phonePaused = false
             defaults.removeObject(forKey: Self.nearbyPreference)
             #if LIPSYNC_CLIP_PREVIEW
             defaults.removeObject(forKey: Self.previewPreference)
@@ -241,6 +275,7 @@ final class Viewer {
         }
         reading.onReady = { [weak self] in
             guard let self else { return }
+            if self.phonePaused { self.phonePaused = false }
             if self.reading.remembersPhone && direct == nil {
                 self.defaults.set(nearby, forKey: Self.nearbyPreference)
             }

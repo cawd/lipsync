@@ -130,6 +130,21 @@ import Synchronization
         try await wait { session.canStart }
         precondition(session.toggleIndicator())
         try await wait { phone.visualRequest() != nil }
+        viewer.disconnectPhone()
+        try await wait { state.withLock { $0 == .listening } }
+        precondition(viewer.phonePaused && !viewer.tracked && !session.canStart && phone.visualRequest() == nil)
+        precondition(session.history.count == 1 && session.transcript.isEmpty)
+        viewer.reconnectPhone()
+        try await wait { state.withLock { if case .restoring = $0 { true } else { false } } }
+        guard case .restoring(let reconnect) = state.withLock({ $0 }) else { fatalError() }
+        phone.resume(reconnect)
+        try await wait { session.phase == .ready && state.withLock { $0 == .reading(sharing: false) } }
+        precondition(!viewer.phonePaused && !session.canStart && ReaderProcess.loads == 1)
+        phone.send(face(6))
+        try await wait { session.canStart }
+        precondition(session.toggleIndicator())
+        try await wait { phone.visualRequest() != nil }
+        print("Disconnect during a hold, one-click reconnect and fresh tracking passed")
         phone.stop()
         try await wait { session.phase == .off && !viewer.tracked }
         precondition(session.history.count == 1 && session.transcript.isEmpty)

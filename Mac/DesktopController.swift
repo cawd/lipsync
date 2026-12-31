@@ -1,6 +1,21 @@
 import AppKit
 import SwiftUI
 
+/// Keep the viewer above ordinary windows but under the nonactivating pill.
+struct ViewerWindowLevel: NSViewRepresentable {
+    final class Anchor: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window else { return }
+            window.level = .init(rawValue: NSWindow.Level.floating.rawValue - 1)
+            window.hidesOnDeactivate = false
+        }
+    }
+
+    func makeNSView(context: Context) -> Anchor { Anchor() }
+    func updateNSView(_ nsView: Anchor, context: Context) {}
+}
+
 /// The viewer and worker live as long as the application, even without a window.
 @MainActor
 final class DesktopController: NSObject, NSApplicationDelegate {
@@ -98,7 +113,7 @@ final class DesktopController: NSObject, NSApplicationDelegate {
         let session = viewer.reading
         do {
             try monitor.register(shortcut, pressed: { [weak self] in
-                guard let self, !prefs.recordingShortcut else { return }
+                guard let self, prefs.shortcutEnabled, !prefs.recordingShortcut else { return }
                 if session.canStart { session.pressShortcut() }
                 else if session.phase == .off || session.phase == .ready { self.showViewer() }
             }, released: {

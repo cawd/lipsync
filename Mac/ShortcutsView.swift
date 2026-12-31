@@ -99,7 +99,7 @@ struct ShortcutsView: View {
 
     private var header: some View {
         HStack {
-            Text("Mouth a phrase to insert its replacement.")
+            Text("Insert a quick replacement.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
             Spacer()
@@ -215,11 +215,11 @@ private struct ShortcutRow: View {
                 action
             }
             .textFieldStyle(.plain)
-            .font(.body)
+            .font(DesktopStyle.phrase)
             .focusEffectDisabled()
             if attempted || (editing && duplicate), let problem {
                 Text(problem)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(DesktopStyle.destructive)
                     .font(.callout)
             }
         }
@@ -290,7 +290,7 @@ private struct ShortcutRow: View {
                 }
             } else {
                 Button("Delete shortcut", systemImage: "trash", role: .destructive, action: remove)
-                    .labelStyle(DesktopActionIcon(highlightColor: .red))
+                    .labelStyle(DesktopActionIcon(highlightColor: DesktopStyle.destructive))
                     .help("Delete shortcut")
                     .opacity(hovered ? 1 : 0)
                     .allowsHitTesting(hovered)

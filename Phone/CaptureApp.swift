@@ -471,7 +471,7 @@ private struct CaptureView: View {
     }
 
     private var connectionTitle: String {
-        if camera.paired { return "Connected to Mac" }
+        if camera.paired { return "Connected" }
         if camera.paused { return "Disconnected" }
         if camera.approvedCode != nil { return "Waiting for Mac" }
         if camera.reconnecting || camera.waitingForSavedMac {
@@ -493,18 +493,25 @@ private struct CaptureView: View {
     }
 
     private var connectionLabel: some View {
-        Text(connectionTitle)
-            .padding(.horizontal, 24)
-            .overlay(alignment: .trailing) {
-                if canDisconnect || canForget {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.trailing, 4)
-                        .accessibilityHidden(true)
-                }
+        HStack(spacing: 6) {
+            if camera.paired {
+                Image(systemName: "laptopcomputer")
+                    .accessibilityHidden(true)
             }
-            .frame(minHeight: 44)
+            Text(connectionTitle)
+                .accessibilityLabel(camera.paired ? "Connected to Mac" : connectionTitle)
+        }
+        .padding(.horizontal, 24)
+        .overlay(alignment: .trailing) {
+            if canDisconnect || canForget {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.trailing, 4)
+                    .accessibilityHidden(true)
+            }
+        }
+        .frame(minHeight: 44)
     }
 
     private var connection: some View {
@@ -528,7 +535,7 @@ private struct CaptureView: View {
                 connectionLabel.allowsHitTesting(false)
             }
         }
-        .font(.subheadline.weight(.medium))
+        .font(.readingPrompt)
         .foregroundStyle(camera.link.hasPeer ? .primary : .secondary)
         .multilineTextAlignment(.center)
         .padding(.horizontal, 16)

@@ -193,7 +193,7 @@ private struct HistoryRow: View {
             Button(role: .destructive, action: remove) {
                 Label("Remove phrase", systemImage: "trash")
             }
-            .labelStyle(DesktopActionIcon(highlightColor: .red))
+            .labelStyle(DesktopActionIcon(highlightColor: DesktopStyle.destructive))
             .help("Remove phrase")
         }
         .buttonStyle(.plain)

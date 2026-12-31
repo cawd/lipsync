@@ -7,12 +7,14 @@ struct PreferencesView: View {
     let access: TypingAccess
     let viewer: Viewer
 
-    @Environment(\.dismiss) private var dismiss
+    let dismiss: () -> Void
+    @State private var contentHeight: CGFloat?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingFace = false
     @State private var confirmingClear = false
     @State private var monitor: Any?
+    @State private var heldKeys = ""
     @State private var invalidShortcut = false
     @State private var savedShortcut = false
     @FocusState private var shortcutFocused: Bool
@@ -29,10 +31,32 @@ struct PreferencesView: View {
     }
 
     var body: some View {
+        ScrollView {
+            controls
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: DesktopStyle.sheetWidth)
+        .frame(maxHeight: contentHeight)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .clipShape(DesktopStyle.surface)
+        .overlay { DesktopStyle.surface.strokeBorder(.primary.opacity(0.12), lineWidth: DesktopStyle.borderWidth) }
+        .shadow(color: .black.opacity(0.13), radius: 12, y: 4)
+        .contentShape(DesktopStyle.surface)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            if !confirmingClear { dismiss() }
+        }
+        .background {
+            Button("Close Settings", action: dismiss)
+                .keyboardShortcut(.cancelAction)
+                .frame(width: 0, height: 0)
+                .opacity(0)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private var controls: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Text("Settings")
-                .font(DesktopStyle.sheetTitle)
-                .accessibilityAddTraits(.isHeader)
             VStack(alignment: .leading, spacing: 15) {
                 keyboard
                 DesktopStyle.separator
@@ -45,28 +69,21 @@ struct PreferencesView: View {
                         stopRecording()
                         confirmingClear = true
                     }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(canClearHistory ? Color.red.mix(with: .primary, by: 0.2)
-                                                     : Color(nsColor: .disabledControlTextColor))
+                    .buttonStyle(.plain)
+                    .modifier(DesktopActionAppearance(highlightColor: DesktopStyle.destructive,
+                                                      idleColor: DesktopStyle.destructive.opacity(0.82)))
                     .disabled(!canClearHistory)
                 }
                 DesktopStyle.separator
                 preview
             }
-            HStack {
-                Text(Self.version)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                Spacer()
-                Button("Done") { dismiss() }
-                    .buttonStyle(DoneButtonStyle())
-                    .keyboardShortcut(.defaultAction)
-            }
+            Text(Self.version)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
         }
         .toggleStyle(PreferenceSwitch())
         .padding(DesktopStyle.sheetInset)
-        .frame(width: DesktopStyle.sheetWidth)
         .fixedSize(horizontal: false, vertical: true)
         .onAppear { access.refresh() }
         .alert("Clear history?", isPresented: $confirmingClear) {
@@ -74,10 +91,6 @@ struct PreferencesView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("This permanently removes all saved phrases from this Mac.")
-        }
-        .onExitCommand {
-            if preferences.recordingShortcut { stopRecording() }
-            else { dismiss() }
         }
         .onDisappear {
             stopRecording()
@@ -137,27 +150,22 @@ struct PreferencesView: View {
     }
 
     private var shortcutButton: some View {
-        Button {
-            if preferences.recordingShortcut { stopRecording() }
+        let recording = preferences.recordingShortcut
+        let label = recording ? (heldKeys.isEmpty ? "Press keys" : heldKeys) : preferences.shortcut.label
+        return Button {
+            if recording { stopRecording() }
             else { recordShortcut() }
         } label: {
-            HStack(spacing: 4) {
-                Text(preferences.recordingShortcut ? "Press keys" : preferences.shortcut.label)
-                    .modifier(DesktopKeycap())
-                    .foregroundStyle(preferences.recordingShortcut ? Color.accentColor.mix(with: .primary, by: 0.38) : .primary)
-                if preferences.recordingShortcut {
-                    Label("Cancel recording shortcut", systemImage: "xmark").labelStyle(DesktopActionIcon())
-                } else {
-                    EditPencil(highlighted: shortcutFocused)
-                }
-            }
-            .contentShape(Rectangle())
+            Text(label)
+                .modifier(DesktopKeycap())
+                .modifier(DesktopActionAppearance(highlighted: recording || shortcutFocused,
+                                                  highlightColor: recording ? .accentColor : nil))
         }
         .focused($shortcutFocused)
         .buttonStyle(.plain)
-        .accessibilityLabel(preferences.recordingShortcut ? "Cancel recording shortcut" : "Change keyboard shortcut")
-        .accessibilityValue(preferences.shortcut.label)
-        .help(preferences.recordingShortcut ? "Cancel recording" : "Change keyboard shortcut")
+        .accessibilityLabel(recording ? "Cancel recording shortcut" : "Change keyboard shortcut")
+        .accessibilityValue(label)
+        .help(recording ? "Cancel recording" : "Change keyboard shortcut")
     }
 
     @ViewBuilder private var keyboardHint: some View {
@@ -200,8 +208,8 @@ struct PreferencesView: View {
                         .fixedSize()
                     }
                 }
-                .buttonStyle(.borderless)
-                .foregroundStyle(.primary)
+                .buttonStyle(.plain)
+                .modifier(DesktopActionAppearance())
                 .help("Open " + TypingAccess.pane)
             }
             if let error = access.settingsError {
@@ -274,7 +282,7 @@ struct PreferencesView: View {
         case .disconnected: "Connect your iPhone to use the preview."
         case .waitingForApp: "Open LipSync on your iPhone."
         case .waitingForConnect: "Tap Connect to Mac on your iPhone."
-        case .connected: "Face your iPhone camera."
+        case .connected: "Face your iPhone"
         case .error(let message): message
         }
     }
@@ -284,7 +292,12 @@ struct PreferencesView: View {
         shortcutFocused = true
         savedShortcut = false
         preferences.recordingShortcut = true
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { event in
+            guard preferences.shortcutEnabled else { stopRecording(); return event }
+            if event.type == .flagsChanged {
+                heldKeys = HoldShortcut.modifierLabel(event.modifierFlags)
+                return event
+            }
             if event.isARepeat { return nil }
             if event.keyCode == 53 {
                 stopRecording()
@@ -306,21 +319,9 @@ struct PreferencesView: View {
     private func stopRecording() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        heldKeys = ""
         invalidShortcut = false
         preferences.recordingShortcut = false
-    }
-}
-
-private struct DoneButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(DesktopStyle.fieldLabel)
-            .foregroundStyle(.white)
-            .padding(.horizontal, 16)
-            .frame(minWidth: 68, minHeight: DesktopStyle.iconSize)
-            .background(Color.blue.mix(with: .black, by: configuration.isPressed ? 0.32 : 0.14),
-                        in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .contentShape(Rectangle())
     }
 }
 

@@ -14,7 +14,7 @@ struct CursorInsertion {
     }
     static let permissionHint = "Allow Accessibility to type in other apps."
     static let changed = "The cursor moved. Text stayed in LipSync."
-    static let unavailable = "Place the cursor in an editable text field."
+    static let unavailable = "Click a text field."
     static let unsupported = "This field doesn’t support direct typing."
 
     static let unconfirmed = "Couldn’t confirm typing. Check the editor before trying again."
@@ -28,7 +28,7 @@ struct CursorInsertion {
     static func capture() -> (@MainActor (String) async -> String?)? {
         guard let front = NSWorkspace.shared.frontmostApplication else { return { _ in unavailable } }
         let pid = front.processIdentifier
-        guard pid != getpid() else { return { _ in "Click in another app’s text field before starting." } }
+        guard pid != getpid() else { return { _ in "Click where you want to type." } }
         guard authorized(for: front.bundleIdentifier) else { return { _ in permissionHint } }
         guard !IsSecureEventInputEnabled() else { return { _ in unavailable } }
         let application = AXUIElementCreateApplication(pid)

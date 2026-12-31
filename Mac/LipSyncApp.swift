@@ -56,7 +56,26 @@ private struct ViewerScreen: View {
                             access: desktop.access)
                     .transition(.opacity)
             } else {
-                workspace.transition(.opacity)
+                workspace
+                    .allowsHitTesting(!settings)
+                    .accessibilityHidden(settings)
+                    .overlay(alignment: .topTrailing) {
+                        if settings {
+                            ZStack(alignment: .topTrailing) {
+                                Color.black.opacity(0.06)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture { settings = false }
+                                    .transition(.opacity)
+                                PreferencesView(preferences: desktop.preferences, access: desktop.access, viewer: viewer,
+                                                dismiss: { settings = false })
+                                    .padding([.horizontal, .bottom], DesktopStyle.inset)
+                                    .padding(.top, 52)
+                                    .transition(reduceMotion ? .opacity : .scale(scale: 0.97, anchor: .topTrailing).combined(with: .opacity))
+                            }
+                        }
+                    }
+                    .animation(reduceMotion ? nil : .smooth(duration: 0.16), value: settings)
+                    .transition(.opacity)
             }
         }
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: inSetup)
@@ -76,6 +95,7 @@ private struct ViewerScreen: View {
         .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 480, minHeight: 410)
         .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
+        .background { ViewerWindowLevel().frame(width: 0, height: 0) }
         .onAppear {
             desktop.attach { openWindow(id: "viewer") }
             desktop.access.refresh()
@@ -88,6 +108,7 @@ private struct ViewerScreen: View {
             }
         }
         .onDisappear {
+            settings = false
             if viewer.showingSetup { viewer.cancelSetup(dismiss: true) }
             desktop.setSetupVisible(false)
         }
@@ -102,9 +123,6 @@ private struct ViewerScreen: View {
             #endif
         }
         .onChange(of: session.history.first?.id, initial: true) { previousNewest = session.history.first?.id }
-        .sheet(isPresented: $settings) {
-            PreferencesView(preferences: desktop.preferences, access: desktop.access, viewer: viewer)
-        }
         .onChange(of: session.phase) { _, phase in
             if case .pairing = phase { settings = false }
             if phase == .recording, viewer.showingSetup, !viewer.searching {
@@ -179,16 +197,19 @@ private struct ViewerScreen: View {
             }
             .labelsHidden()
             .pickerStyle(.segmented)
+            .tint(Color(white: 0.44))
             .fixedSize()
             .frame(maxWidth: .infinity)
 
             HStack(spacing: DesktopStyle.actionSpacing) {
                 ConnectionControls(viewer: viewer)
-                Button("Settings", systemImage: "gearshape") { settings = true }
-                    .labelStyle(DesktopActionIcon())
-                    .buttonStyle(.borderless)
-                    .keyboardShortcut(",", modifiers: .command)
-                    .help("Settings (⌘,)")
+                Button { settings.toggle() } label: {
+                    Label { Text("Settings") } icon: { SettingsIcon() }
+                }
+                .labelStyle(DesktopActionIcon())
+                .buttonStyle(.plain)
+                .keyboardShortcut(",", modifiers: .command)
+                .help("Settings (⌘,)")
             }
             .padding(.trailing, DesktopStyle.inset)
         }
@@ -264,12 +285,23 @@ private struct ReadingPanel: View {
         HStack(spacing: 14) {
             if case let .pairing(code) = session.phase {
                 PairingPrompt(session: session, code: code)
-            } else if active && !session.transcript.isEmpty {
+            } else if active {
                 draft.transition(.identity)
+            } else if viewer.phonePaused {
+                Text("iPhone disconnected.")
+                Spacer(minLength: 0)
+                Button("Reconnect", action: viewer.reconnectPhone)
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.tint)
+                    .font(DesktopStyle.fieldLabel)
+                    .fixedSize()
             } else if session.phase == .off {
                 connection
             } else {
-                status.transition(promptTransition)
+                // Only the handoff from a completed draft should delay the
+                // prompt. Keep its container mounted when tracking changes.
+                HStack(spacing: 14) { status }
+                    .transition(promptTransition)
             }
         }
         .frame(maxWidth: .infinity, minHeight: DesktopStyle.plateHeight - 2 * DesktopStyle.rowPadding,
@@ -366,7 +398,7 @@ private struct ReadingPanel: View {
 
     @ViewBuilder private var status: some View {
         if session.phase == .ready, !session.canStart {
-            Label("Face your iPhone to begin.", systemImage: "viewfinder")
+            Label("Face your iPhone", systemImage: "viewfinder")
         } else if let message = session.message, viewer.link == .connected {
             Label(message, systemImage: "info.circle")
         } else if session.phase == .ready, let issue = session.insertionIssue,
@@ -381,30 +413,18 @@ private struct ReadingPanel: View {
             }
         } else {
             switch session.phase {
-            case .preparing, .connecting, .decoding, .finishing:
+            case .preparing, .connecting:
                 ProgressView().controlSize(.small)
-                Text(progressLabel)
-                if session.phase == .preparing || session.phase == .connecting {
-                    Spacer(minLength: 0)
-                    Button("Cancel") { session.disable() }
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(.secondary)
-                        .fixedSize()
-                }
-            case .recording:
-                Label("Reading", systemImage: "waveform")
+                Text(session.phase == .preparing ? "Preparing lip reading" : "Pairing with iPhone")
+                Spacer(minLength: 0)
+                Button("Cancel") { session.disable() }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
             case .ready:
                 ready
-            case .off, .pairing: EmptyView()
+            case .off, .pairing, .recording, .finishing, .decoding: EmptyView()
             }
-        }
-    }
-
-    private var progressLabel: String {
-        switch session.phase {
-        case .preparing: "Preparing lip reading"
-        case .connecting: "Pairing with iPhone"
-        default: "Transcribing"
         }
     }
 
@@ -419,11 +439,12 @@ private struct ReadingPanel: View {
                 .accessibilityLabel("Change shortcut")
                 .accessibilityValue(preferences.shortcut.label)
                 .help("Change keyboard shortcut")
-                Text("or click the floating pill to read.")
             } else {
-                Text("Click the pill or hold the iPhone screen to read.")
+                Text("Hold the iPhone screen to read.")
             }
         }
+        .frame(minHeight: 24)
+        .animation(nil, value: preferences.shortcutEnabled)
     }
 
     private var draft: some View {
@@ -432,28 +453,64 @@ private struct ReadingPanel: View {
                 .font(DesktopStyle.phrase)
                 .lineSpacing(2)
                 .textSelection(.enabled)
+                .contentTransition(.opacity)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: session.transcript)
                 .accessibilityLabel("Live preview")
                 .accessibilityValue(session.transcript)
+                .accessibilityHidden(session.transcript.isEmpty)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { draftHeight = $0 }
         }
         .defaultScrollAnchor(.bottom)
+        .defaultScrollAnchor(.center, for: .alignment)
         .scrollBounceBehavior(.basedOnSize)
         .frame(height: min(DesktopStyle.draftTextHeight, max(22, draftHeight)))
+        .animation(reduceMotion ? nil : .smooth(duration: 0.16), value: draftHeight)
         .padding(.trailing, DesktopStyle.actionWidth + DesktopStyle.actionMargin)
         .overlay(alignment: .trailing) {
             if session.phase == .recording {
-                Image(systemName: "waveform")
-                    .font(.title3)
-                    .frame(width: DesktopStyle.iconSize)
-                    .foregroundStyle(.tint)
-                    .accessibilityLabel("Reading")
+                ReadingWaveform(viewer: viewer)
             } else {
                 ProgressView("Transcribing").labelsHidden().controlSize(.small)
                     .frame(width: DesktopStyle.iconSize)
             }
         }
         .onDisappear { draftHeight = 0 }
+    }
+}
+
+/// Keep tracking updates local to the icon while the draft stays selectable.
+private struct ReadingWaveform: View {
+    let viewer: Viewer
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var motion = LipMotion()
+
+    var body: some View {
+        let response = reduceMotion ? LipMotion.Response() : viewer.compactMotion ?? motion.response
+        let level = response.activity
+        let opening = Double(response.opening)
+        let heights: [Double] = [
+            4 + 3 * level, 8 + 5 * level, 12 + 5 * opening,
+            7 + 3 * opening + 4 * level, 4 + 2 * level
+        ]
+        HStack(spacing: 2) {
+            ForEach(heights.indices, id: \.self) { index in
+                Capsule().frame(width: 2, height: heights[index])
+            }
+        }
+        .foregroundStyle(.tint)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.12), value: response)
+        .phaseAnimator([false, true], trigger: reduceMotion ? "" : viewer.reading.transcript) { bars, pulse in
+            bars.scaleEffect(x: 1, y: pulse ? 1.13 : 1)
+        } animation: { pulse in
+            .easeOut(duration: pulse ? 0.09 : 0.18)
+        }
+        .frame(width: DesktopStyle.iconSize, height: DesktopStyle.iconSize)
+        .onChange(of: reduceMotion || viewer.compactMotion != nil ? nil : viewer.frame.timestamp, initial: true) {
+            if !reduceMotion, viewer.compactMotion == nil { motion.update(viewer.frame) }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Reading")
     }
 }
 
@@ -468,39 +525,47 @@ private struct ConnectionControls: View {
         }
     }
 
-    @ViewBuilder var body: some View {
-        // A saved phone can be forgotten even when it's no longer plugged in.
-        if connected || (viewer.reading.phase == .off && viewer.reading.remembersPhone) {
-            let title = connected ? "Paired" : "Offline"
-            Menu(title) {
-                #if LIPSYNC_CLIP_PREVIEW
-                if !connected {
-                    Button("Show QR Code", action: viewer.presentSetup)
-                    Divider()
-                }
-                #else
-                Button("iPhone Setup", action: viewer.presentSetup)
-                    .disabled(![.ready, .off].contains(viewer.reading.phase))
-                Divider()
-                #endif
-                if viewer.reading.remembersPhone {
-                    Button("Forget iPhone") { confirmingForget = true }
-                } else {
-                    Button("End Pairing") { viewer.reading.disable() }
-                }
+    var body: some View {
+        Group {
+            if connected {
+                DisconnectButton(action: viewer.disconnectPhone)
+                    .accessibilityValue(viewer.nearby ? "Connected over Wi-Fi" : "Connected over USB")
+                    .contextMenu { connectionOptions }
+            } else if viewer.reading.phase == .off && viewer.reading.remembersPhone {
+                Menu("Offline") { connectionOptions }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .modifier(DesktopActionAppearance())
+                    .accessibilityLabel("iPhone pairing")
+                    .accessibilityValue("Offline")
             }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .modifier(DesktopActionAppearance())
-            .accessibilityLabel("iPhone pairing")
-            .accessibilityValue(title)
-            .help(connected ? (viewer.nearby ? "iPhone paired over Wi-Fi" : "iPhone paired over USB") : "iPhone disconnected")
-            .alert("Forget this iPhone?", isPresented: $confirmingForget) {
-                Button("Forget iPhone", role: .destructive) { viewer.forgetPhone() }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("You’ll need to compare codes to pair again.")
-            }
+        }
+        .alert("Forget this iPhone?", isPresented: $confirmingForget) {
+            Button("Forget iPhone", role: .destructive) { viewer.forgetPhone() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("You’ll need to compare codes to pair again.")
+        }
+    }
+
+    @ViewBuilder private var connectionOptions: some View {
+        if viewer.phonePaused {
+            Button("Reconnect", action: viewer.reconnectPhone)
+        }
+        #if LIPSYNC_CLIP_PREVIEW
+        if !connected {
+            Button("Show QR Code", action: viewer.presentSetup)
+            Divider()
+        }
+        #else
+        Button("iPhone Setup", action: viewer.presentSetup)
+            .disabled(![.ready, .off].contains(viewer.reading.phase))
+        Divider()
+        #endif
+        if viewer.reading.remembersPhone {
+            Button("Forget iPhone") { confirmingForget = true }
+        } else {
+            Button("End Pairing", action: viewer.disconnectPhone)
         }
     }
 }

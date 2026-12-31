@@ -1,5 +1,9 @@
 import SwiftUI
 
+extension Font {
+    static let readingPrompt = Font.subheadline.weight(.medium)
+}
+
 /// The reader revises a full draft at a time. Keep the start just below
 /// the wave for short phrases and follow the latest line as they grow.
 struct LiveCaption: View {
@@ -44,7 +48,7 @@ struct ReadingGuide: View {
 
     private var title: String {
         if camera.link == .finishing { return "Transcribing…" }
-        if !camera.tracked { return "Face the camera" }
+        if !camera.tracked { return "Face your iPhone" }
         switch camera.input {
         case .idle: return "Hold anywhere to read"
         case .holding: return "Slide up to lock"
@@ -73,7 +77,7 @@ struct ReadingGuide: View {
             .font(.body.weight(.semibold))
             .accessibilityHidden(true)
             Text(title)
-                .font(.body.weight(.medium))
+                .font(.readingPrompt)
                 .contentTransition(.identity)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.white.opacity(camera.input == .idle ? 0.78 : 0.96))

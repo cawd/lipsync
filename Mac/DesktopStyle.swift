@@ -20,11 +20,11 @@ enum DesktopStyle {
     static let sheetWidth: CGFloat = 448
     static let sheetInset: CGFloat = 24
 
-    static let phrase: Font = .title3
-    static let sheetTitle: Font = .title2.weight(.semibold)
-    static let fieldLabel: Font = .body.weight(.medium)
+    static let phrase: Font = .body
+    static let fieldLabel: Font = phrase.weight(.medium)
     static let surface = RoundedRectangle(cornerRadius: surfaceRadius, style: .continuous)
     static let hover = Color.primary.opacity(0.045)
+    static let destructive = Color.red.mix(with: .primary, by: 0.2)
 
     static var separator: some View {
         Rectangle()
@@ -49,10 +49,11 @@ struct DesktopKeycap: ViewModifier {
     }
 }
 
-/// Apply to the full tap target so hovering in the padding also highlights the icon.
+/// Apply to the full tap target so the padding responds to hover too.
 struct DesktopActionAppearance: ViewModifier {
     var highlighted = false
     var highlightColor: Color? = nil
+    var idleColor: Color = Color(nsColor: .secondaryLabelColor)
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isEnabled) private var enabled
     @Environment(\.isFocused) private var focused
@@ -62,10 +63,10 @@ struct DesktopActionAppearance: ViewModifier {
     func body(content: Content) -> some View {
         let active = highlighted || hovered || focused
         let ink = highlightColor ?? (scheme == .dark ? Color.white : .black)
-        let idle = Color(nsColor: enabled ? .secondaryLabelColor : .disabledControlTextColor)
+        let idle = enabled ? idleColor : Color(nsColor: .disabledControlTextColor)
         content
             .foregroundStyle(active && enabled ? ink : idle)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: active)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: active)
             .onHover { hovered = $0 }
     }
 }
@@ -83,29 +84,26 @@ struct DesktopActionIcon: LabelStyle {
     }
 }
 
-/// An unfilled 14-point pencil, with a separate line for the cap.
-struct EditPencil: View {
-    var highlighted = false
-
+/// A six-tooth outline drawn at toolbar size.
+struct SettingsIcon: View {
     var body: some View {
-        Path { stroke in
-            stroke.move(to: CGPoint(x: 1, y: 13))
-            stroke.addLine(to: CGPoint(x: 1.8, y: 9.6))
-            stroke.addLine(to: CGPoint(x: 9.8, y: 1.6))
-            stroke.addCurve(to: CGPoint(x: 12.4, y: 4.2),
-                            control1: CGPoint(x: 11.5, y: -0.1),
-                            control2: CGPoint(x: 14.1, y: 2.5))
-            stroke.addLine(to: CGPoint(x: 4.4, y: 12.2))
-            stroke.closeSubpath()
-            stroke.move(to: CGPoint(x: 8.4, y: 3))
-            stroke.addLine(to: CGPoint(x: 11, y: 5.6))
+        Path { path in
+            for tooth in 0..<6 {
+                let angle = Double(tooth) * .pi / 3
+                func point(_ offset: Double, _ radius: Double) -> CGPoint {
+                    CGPoint(x: 8 + sin(angle + offset) * radius, y: 8 - cos(angle + offset) * radius)
+                }
+                if tooth == 0 { path.move(to: point(-0.34, 5.3)) }
+                path.addLine(to: point(-0.18, 7.2))
+                path.addLine(to: point(0.18, 7.2))
+                path.addLine(to: point(0.34, 5.3))
+                path.addLine(to: point(.pi / 3 - 0.34, 5.3))
+            }
+            path.closeSubpath()
+            path.addEllipse(in: CGRect(x: 5.65, y: 5.65, width: 4.7, height: 4.7))
         }
-        .stroke(style: StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round))
-        .frame(width: 14, height: 14)
-        .frame(width: DesktopStyle.iconSize, height: DesktopStyle.iconSize)
-        .contentShape(Rectangle())
-        .modifier(DesktopActionAppearance(highlighted: highlighted))
-        .accessibilityHidden(true)
+        .stroke(style: StrokeStyle(lineWidth: 1.2, lineJoin: .round))
+        .frame(width: 16, height: 16)
     }
 }
 

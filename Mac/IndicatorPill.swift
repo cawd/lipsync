@@ -82,6 +82,7 @@ struct IndicatorPill: View {
     }
 
     private var status: String {
+        if viewer.phonePaused { return "iPhone disconnected" }
         if inserted { return "Text inserted" }
         if let issue = viewer.reading.insertionIssue { return issue }
         switch viewer.link {
@@ -95,7 +96,7 @@ struct IndicatorPill: View {
         case .off: return "Ready to pair"
         case .preparing, .connecting: return "Connecting"
         case .pairing: return "Check the pairing code"
-        case .ready: return viewer.reading.canStart ? "Ready" : "Face the camera"
+        case .ready: return viewer.reading.canStart ? "Ready" : "Face your iPhone"
         case .recording: return "Reading"
         case .finishing, .decoding: return "Transcribing"
         }

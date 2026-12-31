@@ -125,6 +125,26 @@ import Synchronization
         precondition(phoneStore.load() != nil && macStore.load() == phoneStore.load() && viewer.nearby)
         print("Direct pairing and real reader warmup", begin.duration(to: .now))
         try await hold(start: 1, fromPhone: true, count: 56)
+        let credential = macStore.load()
+        viewer.disconnectPhone()
+        try await wait { state.withLock { $0 == .listening } }
+        precondition(viewer.phonePaused && !viewer.tracked && session.phase == .off)
+        viewer.reconnectPreview() // app activation or wake
+        viewer.presentSetup()
+        viewer.cancelSetup(dismiss: true)
+        precondition(viewer.phonePaused && viewer.link == .disconnected && session.receiver == nil)
+        let paused = Viewer(reading: ReadingSession(pairingStore: macStore), defaults: defaults)
+        paused.launch(offerClip: true)
+        paused.reconnectPreview()
+        precondition(paused.phonePaused && paused.reading.receiver == nil && !paused.showingSetup)
+        viewer.reconnectPhone()
+        viewer.reconnectPhone()
+        try await wait { state.withLock { if case .restoring = $0 { true } else { false } } }
+        guard case .restoring(let resume) = state.withLock({ $0 }) else { fatalError() }
+        phone.resume(resume)
+        try await wait(90, until: ready)
+        precondition(!session.canStart && !viewer.phonePaused && !viewer.showingSetup && macStore.load() == credential)
+        print("Manual disconnect survived wake, setup cancellation and relaunch. Reconnected without a code.")
         try await hold(start: 5, fromPhone: false, count: 40, drop: true)
         try await hold(start: 8, fromPhone: false, count: 46)
         phone.stop()
