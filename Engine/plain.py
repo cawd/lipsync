@@ -6,6 +6,8 @@ the per-layer attention caches whenever a beam branches.
 import json
 import math
 from pathlib import Path
+import re
+import unicodedata
 
 import mlx.core as mx
 import numpy as np
@@ -103,3 +105,100 @@ class Plain:
             indices = mx.array(parents.astype(np.int32))
             cache = [(k[indices], v[indices]) for k, v in cache]
         return [(text, score) for score, text in sorted(finished, reverse=True)[:beam]]
+
+    def _teacher(self, tokens, context):
+        """Log probabilities for every position of a batch at once, under a causal mask."""
+        batch, length = tokens.shape
+        x = self.table[tokens] + self.positions[:length]
+        future = mx.triu(mx.full((length, length), -mx.inf, dtype=mx.float32), k=1)
+        for i, memory in enumerate(context):
+            layer = f"layers.{i}."
+            for attention in ("self_attn", "encoder_attn"):
+                name = layer + attention
+                z = self._norm(x, name + "_layer_norm")
+                q = self._heads(z, name + ".q_proj")
+                if attention == "self_attn":
+                    k, v = self._kv(z, name)
+                    scores = ((q * (q.shape[-1] ** -0.5)) @ k.swapaxes(-2, -1)).astype(mx.float32) + future
+                    y = (mx.softmax(scores, axis=-1, precise=True).astype(v.dtype) @ v)
+                else:
+                    k, v = memory
+                    scores = (q * (q.shape[-1] ** -0.5)) @ k.swapaxes(-2, -1)
+                    y = mx.softmax(scores, axis=-1, precise=True) @ v
+                y = y.transpose(0, 2, 1, 3).reshape(batch, length, -1)
+                x = x + self._linear(y, name + ".out_proj")
+            z = self._norm(x, layer + "final_layer_norm")
+            x = x + self._linear(mx.maximum(self._linear(z, layer + "fc1"), 0), layer + "fc2")
+        logits = (self._norm(x, "layer_norm") @ self.table.T).astype(mx.float32)
+        return logits - mx.logsumexp(logits, axis=-1, keepdims=True)
+
+    def tokenize(self, text) -> list[int] | None:
+        """Split normalized text into pieces, or None if the vocabulary cannot spell it."""
+        if not hasattr(self, "_index"):
+            self._index = {piece: i for i, piece in enumerate(self.pieces) if i >= 4}
+            self._longest = max(map(len, self._index))
+            self._spelled = {}
+        ids = []
+        for word in normalize(text).split():
+            if word not in self._spelled:
+                if len(self._spelled) > 4096:
+                    self._spelled.clear()
+                self._spelled[word] = _segment("▁" + word, self._index, self._longest)
+            if self._spelled[word] is None:
+                return None
+            ids.extend(self._spelled[word])
+        return ids or None
+
+    def score(self, features, texts) -> list[tuple[str, float]]:
+        """Forced scoring of given phrases in the same units as `candidates`.
+
+        Returns normalized text with its mean token log probability. Phrases the
+        vocabulary cannot spell or that exceed the decoder's length limit are omitted.
+        """
+        if features.ndim != 2 or features.shape[1] != 768 or not features.shape[0]:
+            raise ValueError("Expected visual features of shape [T, 768]")
+        limit = min(128, features.shape[0] + 5)
+        rows = {}
+        for text in texts:
+            ids = self.tokenize(text)
+            if ids and len(ids) < limit:
+                rows.setdefault(normalize(text), ids + [2])
+        if not rows:
+            return []
+        memory = features.astype(self.table.dtype)[None, :, :]
+        context = [self._kv(memory, f"layers.{i}.encoder_attn") for i in range(6)]
+        width = max(map(len, rows.values()))
+        target = np.full((len(rows), width), 2, dtype=np.int32)
+        for row, ids in zip(target, rows.values()):
+            row[:len(ids)] = ids
+        source = np.concatenate([np.full((len(rows), 1), 2, dtype=np.int32), target[:, :-1]], axis=1)
+        logp = self._teacher(mx.array(source), context)
+        actual = np.asarray(mx.take_along_axis(logp, mx.array(target)[:, :, None], axis=-1)[:, :, 0])
+        return [(text, float(row[:len(ids)].mean()))
+                for (text, ids), row in zip(rows.items(), actual)]
+
+
+def normalize(text) -> str:
+    """Map free text onto the lowercase letters, digits and apostrophes FLARE emits."""
+    text = unicodedata.normalize("NFKD", text.replace("’", "'").replace("‘", "'"))
+    text = "".join(c for c in text if not unicodedata.combining(c)).casefold()
+    kept = []
+    for word in re.split(r"[\s\-–—/_,;:]+", text):
+        word = word.strip(".!?\"“”()[]…*")
+        if word:
+            kept.append(word)
+    return " ".join(kept)
+
+
+def _segment(word, index, longest):
+    """Approximate unigram segmentation. Pieces are ordered by frequency."""
+    best = [(0.0, [])] + [None] * len(word)
+    for end in range(1, len(word) + 1):
+        for start in range(max(0, end - longest), end):
+            piece = index.get(word[start:end])
+            if piece is None or best[start] is None:
+                continue
+            cost = best[start][0] + 3.0 + math.log(piece)
+            if best[end] is None or cost < best[end][0]:
+                best[end] = (cost, best[start][1] + [piece])
+    return best[-1][1] if best[-1] else None

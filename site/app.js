@@ -69,7 +69,7 @@
   const stage = $('#stage'), win = $('#win'), side = $('#side'), toggle = $('#toggle'), conn = $('#conn');
   const plate = $('#plate'), pane = $('#pane'), pill = $('#pill'), live = $('#live');
   const L = { pulse: 0, done: 0 };
-  let section = 'history', phase = 'idle', connected = true, shortcut = true, confirming = false;
+  let section = 'history', phase = 'idle', connected = true, shortcut = true, improve = false, confirming = false;
   let n = 0, words = [], shown = 0, tick, cap, fin, back, landT, auto = false, autoT, played = 0;
 
   side.innerHTML = ['history', 'shortcuts', 'settings'].map((k) => `<button data-go="${k}">${I[k]}${k[0].toUpperCase() + k.slice(1)}</button>`).join('');
@@ -126,9 +126,11 @@
       pane.innerHTML = `<div class="rules"><header>Insert a quick replacement.</header>${RULES.map(([a, b]) => `<div class="rule"><b>${esc(a)}</b>${I.right}<span>${esc(b)}</span></div>`).join('')}</div>`;
     } else {
       pane.innerHTML = `<div class="prefs">
-        <div class="pref"><b>Keyboard shortcut</b>${shortcut ? KEYS : ''}<button class="switch" role="switch" aria-checked="${shortcut}" aria-label="Keyboard shortcut"></button></div>
+        <div class="pref"><b>Keyboard shortcut</b>${shortcut ? KEYS : ''}<button class="switch" id="kbd" role="switch" aria-checked="${shortcut}" aria-label="Keyboard shortcut"></button></div>
         <p class="hint">${shortcut ? 'Hold to read in any app. Release to finish.' : 'Click the pill or hold the iPhone screen to read.'}</p><hr>
         <div class="pref"><b class="tight">Type at cursor</b><span class="ok">${I.check}Allowed</span></div><hr>
+        <div class="pref"><b>Self improvement</b><button class="switch" id="improve" role="switch" aria-checked="${improve}" aria-label="Self improvement"></button></div>
+        <p class="hint">When LipSync is unsure, check the phrase beside the pill. Your corrections help with similar words next time and stay on this Mac.</p>${improve ? '<p class="hint">No corrections yet</p>' : ''}<hr>
         <div class="pref"><b>History</b><button class="clear" ${history.length ? '' : 'disabled'}>${confirming ? 'Confirm clear' : 'Clear History'}</button></div>
         <small>${esc(R.name)} ${esc(R.version)}${R.build ? ` (${esc(R.build)})` : ''}</small></div>`;
     }
@@ -148,7 +150,10 @@
       b.innerHTML = I.check; row.classList.add('copied');
       setTimeout(() => { b.innerHTML = I.copy; row.classList.remove('copied'); }, 1000);
     } else if (b.dataset.del) { history.splice(b.dataset.del, 1); render(); }
-    else if (b.classList.contains('switch')) { shortcut = !shortcut; render(); pane.querySelector('.switch').focus(); }
+    else if (b.classList.contains('switch')) {
+      if (b.id === 'improve') improve = !improve; else shortcut = !shortcut;
+      render(); $('#' + b.id).focus({ preventScroll: true });
+    }
     else if (b.classList.contains('clear')) { if (confirming) history = []; confirming = !confirming; render(); }
   };
 

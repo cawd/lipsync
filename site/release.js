@@ -35,6 +35,7 @@ window.RELEASE = {
         'Your iPhone connects to your Mac over Wi-Fi and reconnects on its own',
         'Live captions while you dictate',
         'Shortcuts that expand a few words into a full message',
+        'Optional self improvement that learns from your corrections',
         'History of your last 50 phrases, kept on your Mac',
       ],
     },

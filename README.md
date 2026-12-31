@@ -74,6 +74,26 @@ In **Shortcuts**, click **+** or press ⌘N to add a row. Click the phrase on th
 
 **History** keeps the last 50 completed phrases, identifiers and timestamps in `~/Library/Application Support/LipSync/History.json`. Hover over a phrase or right-click it to copy or remove it. To remove all saved phrases, open **Settings → Clear History** and confirm.
 
+### Self improvement
+
+Turn on **Settings → Self improvement** to teach LipSync from your corrections. It is off by default, and while it is off reading works exactly as before.
+
+When the reader is unsure of a finished phrase, LipSync types it right away as usual and opens a prompt beside the pill. You can ignore the prompt and keep working. It closes on its own, keeps the phrase and teaches nothing. Clicking **×** does the same.
+
+- **Yes** (⌃⌥Return) confirms the phrase.
+- **Edit** (⌃⌥E), or a click on a word, lets you fix it. Return saves and Escape goes back. The correction replaces the entry in **History** and the text LipSync typed.
+- **Discard** (⌃⌥Delete) removes the phrase from the text field and from History without teaching LipSync.
+
+With VoiceOver these shortcuts use ⌃⌘.
+
+Before changing typed text, LipSync checks that the same field is focused, that you haven’t clicked elsewhere or moved the cursor, and that the exact words it typed are still there. It reads back only that span. If any check fails or the editor doesn’t allow it, the field is left alone and the prompt tells you. A correction then stays in History, and a phrase that couldn’t be discarded stays in both places. The iPhone shows the phrase as first read.
+
+Starting another phrase while the prompt is open keeps the earlier one and closes the prompt. To redo a phrase, discard it first.
+
+Each correction is split into the individual words or short spans that were wrong. LipSync stores those spans with a compact summary of the movement behind them in `~/Library/Application Support/LipSync/Corrections.json`, readable only by your account. It never saves images. On later readings with similar movement, saved corrections can bring back the right words even inside a different sentence. Drafts are unaffected. Review, remove or clear saved corrections in Settings. They remain available there after you turn the setting off.
+
+The prompt shows your words before any text replacement. Very long hands-free readings, beyond about a minute, skip the prompt. Run `sh Tools/test-self-improvement.sh` to check this flow with test data.
+
 The [local engine guide](Engine/README.md) explains how previews and finals work. This development build looks for Engine next to the Mac source folder. Rebuild after moving the checkout, or set `LIPSYNC_ENGINE` to its absolute path.
 
 For the older green-mesh iPhone app that shows “Image sharing paused”, build **LipSync Mac** with `SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) LIPSYNC_MESH_PHONE'`. That phone finishes on Stop and disconnects if it receives Ready. Both versions send the same live pairing handshake. Use the default Mac build with the newer iPhone app, or initiate pairing from the newer phone when using the compatibility build.
@@ -138,7 +158,7 @@ Add `--include-mesh` after `--measurements` or use `FaceMeasurements(frame, incl
 
 ## Scope
 
-This build supports visual-only English transcription. It has no voice mode or personal training. [Reference](Reference/) preserves the original prototype. Neither app builds that code. The MLX tests use the archived PyTorch runner for numerical comparisons.
+This build supports visual-only English transcription. It has no voice mode and does not retrain the models. Optional [self improvement](#self-improvement) only reuses your saved corrections. [Reference](Reference/) preserves the original prototype. Neither app builds that code. The MLX tests use the archived PyTorch runner for numerical comparisons.
 
 ## Website
 
