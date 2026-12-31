@@ -529,16 +529,20 @@ private struct ReadingPanel: View {
     }
 
     private var draft: some View {
-        ScrollView {
-            Text(verbatim: session.transcript)
+        // Only a few lines fit. History keeps the complete text.
+        let text = LongText.tail(session.transcript, minimum: 1000, maximum: 1500)
+        // Crossfading a long draft costs more than a frame.
+        let fade = !reduceMotion && text.utf8.count <= 400
+        return ScrollView {
+            Text(verbatim: text)
                 .font(DesktopStyle.phrase)
                 .lineSpacing(2)
                 .textSelection(.enabled)
-                .contentTransition(.opacity)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: session.transcript)
+                .contentTransition(fade ? .opacity : .identity)
+                .animation(fade ? .easeOut(duration: 0.12) : nil, value: text)
                 .accessibilityLabel("Live preview")
-                .accessibilityValue(session.transcript)
-                .accessibilityHidden(session.transcript.isEmpty)
+                .accessibilityValue(text)
+                .accessibilityHidden(text.isEmpty)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { draftHeight = $0 }
         }

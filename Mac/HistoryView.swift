@@ -60,7 +60,10 @@ struct HistoryView: View {
             // first frame as it drops from the reading bar.
             VStack(spacing: DesktopStyle.rowSpacing) {
                 ForEach(session.history) { entry in
-                    HistoryRow(entry: entry, landing: arriving == entry.id) { session.removeHistory(entry) }
+                    HistoryRow(entry: entry, landing: arriving == entry.id,
+                               collapsed: { position.scrollTo(id: entry.id, anchor: .top) }) {
+                        session.removeHistory(entry)
+                    }
                         .background {
                             // Hold the same line in view when a new phrase
                             // arrives while browsing older entries.
@@ -122,9 +125,21 @@ struct HistoryView: View {
 private struct HistoryRow: View {
     let entry: ReadingSession.HistoryEntry
     let landing: Bool
+    let collapsed: () -> Void
     let remove: () -> Void
+    private let preview: String?
     @State private var hovered = false
     @State private var copied = false
+    @State private var blocks: [Substring]?
+
+    init(entry: ReadingSession.HistoryEntry, landing: Bool, collapsed: @escaping () -> Void,
+         remove: @escaping () -> Void) {
+        self.entry = entry
+        self.landing = landing
+        self.collapsed = collapsed
+        self.remove = remove
+        preview = LongText.preview(entry.text, limit: 700, keep: 450)
+    }
 
     private var timestamp: String {
         let calendar = Calendar.current
@@ -139,14 +154,26 @@ private struct HistoryRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: DesktopStyle.actionMargin) {
-            Text(verbatim: entry.text)
-                .font(DesktopStyle.phrase)
-                .textSelection(.enabled)
-                .lineSpacing(2)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityAction(named: "Copy phrase", copy)
-                .accessibilityAction(named: "Remove phrase", remove)
+            if let preview {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let blocks {
+                        // Lay out only the visible part of a very long entry.
+                        LazyVStack(alignment: .leading, spacing: 2) {
+                            ForEach(blocks.indices, id: \.self) { phrase(String(blocks[$0])) }
+                        }
+                    } else {
+                        phrase(preview)
+                    }
+                    Button(blocks == nil ? "Show more" : "Show less", action: toggle)
+                        .buttonStyle(.borderless)
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                        .opacity(landing ? 0 : 1)
+                }
+            } else {
+                phrase(entry.text)
+            }
             Text(timestamp)
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
@@ -174,7 +201,31 @@ private struct HistoryRow: View {
         .onHover { hovered = $0 }
         .contextMenu {
             Button("Copy Phrase", systemImage: "doc.on.doc", action: copy)
+            if preview != nil {
+                Button(blocks == nil ? "Show More" : "Show Less",
+                       systemImage: blocks == nil ? "chevron.down" : "chevron.up", action: toggle)
+            }
             Button("Remove Phrase", systemImage: "trash", role: .destructive, action: remove)
+        }
+    }
+
+    private func phrase(_ text: String) -> some View {
+        Text(verbatim: text)
+            .font(DesktopStyle.phrase)
+            .textSelection(.enabled)
+            .lineSpacing(2)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityAction(named: "Copy phrase", copy)
+            .accessibilityAction(named: "Remove phrase", remove)
+    }
+
+    private func toggle() {
+        if blocks == nil {
+            blocks = LongText.blocks(entry.text, size: 2000)
+        } else {
+            blocks = nil
+            collapsed()
         }
     }
 

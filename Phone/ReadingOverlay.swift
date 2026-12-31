@@ -13,7 +13,8 @@ struct LiveCaption: View {
 
     var body: some View {
         ScrollView {
-            Text(verbatim: camera.caption)
+            // More than fits on screen, at a steady layout cost.
+            Text(verbatim: LongText.tail(camera.caption, minimum: 1000, maximum: 1600))
                 .font(.title2.weight(.medium))
                 .lineSpacing(3)
                 .multilineTextAlignment(.center)
