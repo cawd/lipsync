@@ -1,0 +1,80 @@
+import AppKit
+import SwiftUI
+
+/// The viewer and worker live as long as the application, even without a window.
+@MainActor
+final class DesktopController: NSObject, NSApplicationDelegate {
+    let viewer = Viewer()
+    let preferences = LipPreferences()
+    let access = TypingAccess()
+    private let monitor = ShortcutMonitor()
+    private var indicator: FloatingIndicator?
+    private var openViewer: (() -> Void)?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+        let session = viewer.reading
+        session.expand = { [preferences] in preferences.expand($0) }
+        session.captureInsertion = { CursorInsertion.capture() }
+        session.onPairing = { [weak self] in self?.showViewer() }
+        session.onShortcutEnded = { [weak monitor] in monitor?.endHold() }
+        monitor.isReading = { [weak session] in
+            session?.phase == .recording && session?.shortcutStarted == true
+        }
+        installShortcut()
+        viewer.start()
+        let panel = FloatingIndicator(viewer: viewer, toggle: { [weak self] in
+            if !session.toggleIndicator() { self?.showViewer() }
+        }, open: { [weak self] in self?.showViewer() })
+        indicator = panel
+        panel.show()
+    }
+
+    func attach(_ action: @escaping () -> Void) {
+        openViewer = action
+    }
+
+    func showViewer() {
+        NSApp.activate(ignoringOtherApps: true)
+        openViewer?()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showViewer()
+        return false
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        monitor.unregister()
+        indicator?.close()
+        viewer.stop()
+    }
+
+    private func installShortcut() {
+        let prefs = preferences
+        let shortcut = withObservationTracking {
+            prefs.shortcutEnabled && !prefs.recordingShortcut ? prefs.shortcut : nil
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.installShortcut() }
+        }
+        monitor.unregister()
+        prefs.shortcutError = nil
+        guard let shortcut else { return }
+        let session = viewer.reading
+        do {
+            try monitor.register(shortcut, pressed: { [weak self] in
+                guard let self, !prefs.recordingShortcut else { return }
+                if session.canStart { session.pressShortcut() }
+                else if session.phase == .off || session.phase == .ready { self.showViewer() }
+            }, released: {
+                if session.shortcutStarted { session.release() }
+            }, cancelled: {
+                if session.shortcutStarted { session.cancelHold() }
+            })
+        } catch {
+            prefs.shortcutError = error.localizedDescription
+        }
+    }
+}

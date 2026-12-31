@@ -1,0 +1,66 @@
+# Local FLARE and Qwen3.5 reader
+
+Follow [Read a phrase](../README.md#read-a-phrase) for normal use. Setup requires Apple silicon, Python 3.12 via uv, and network access for dependencies and weights. Inference uses MLX and runs offline. The Mac starts a local child process, keeps the models loaded between holds, and exchanges raw bytes over private pipes. The worker has no network endpoint.
+
+## Model path
+
+- [VisualCropper](../Shared/VisualCropper.swift) samples the same sensor exposure twice at 25 Hz. Eye centers establish scale and rotation. The face view includes a margin around the mesh. The mouth view has a nominal 54.3-pixel inter-eye distance. These are engineering approximations to the [FLARE input recipe](https://github.com/jxzhanggg/FLARE/blob/7c8f76c788a01f9270a3badfd2eeab45a979c44a/flare_llm/README.md#L49-L52). Both views sample the central 88 pixels of a virtual 96-pixel square. Closed lips are preserved.
+- The wire carries face then lips, one byte per grayscale pixel. [runner.py](runner.py) unpacks them and checks for localized motion. A guard rejects still or corrupted inputs but cannot reliably distinguish speech from other mouth movements.
+- [visual.py](visual.py) takes uint8 arrays shaped `[frames, 88, 88]`. Each view is normalized once with `(pixel / 255 − 0.421) / 0.165`. The shared visual front end, distinct view projections and 18 context layers produce a 768-component vector per frame. There is no microphone input.
+- [plain.py](plain.py) uses FLARE Large’s six-layer attention decoder to produce complete phrases from these features.
+- [rerank.py](rerank.py) uses [Qwen3.5-9B, 4-bit MLX](https://huggingface.co/mlx-community/Qwen3.5-9B-4bit) to score the text of each candidate. Only a complete FLARE phrase can win. This is a custom combination. The paper’s FLARE-LLM results refer to a different decoder trained with Qwen2.5.
+
+## Live reading
+
+During a hold the Mac submits a snapshot after 16 frames and then at most once per 10 new frames. FLARE decodes the entire prefix with beam width 6. If inference falls behind, the Mac skips superseded drafts. The mesh and crops continue to stream. Qwen runs only for complete windows and the final tail.
+
+Phone holds and locked readings can span multiple windows without interrupting the 25 Hz stream. Once 185 frames are buffered the Mac finalizes the first 175, leaving at least 10 for a possible immediate release. Each window has independent decoder context, so a word spanning a boundary can be less accurate. A stalled reader cancels the hold if two more windows fill while it is busy. The Mac joins the results for one insertion and history entry on release. Updated phones receive the latest draft and final spoken words over the paired channel before any shortcut expansion.
+
+Release stops new capture and waits for pending frames. FLARE uses beam width 12 on the original views. If there is a completed phrase, FLARE also tries contrast-adjusted views padded with three repeats of each boundary frame. The ten highest-scoring distinct phrases go to Qwen. Each gets its FLARE mean token log probability plus 0.25 times its Qwen mean token log probability. This is a ranking heuristic. The winner may still be wrong. Cancelling, losing tracking during capture or disconnecting discards provisional text. The worker never opens a recording folder.
+
+[prepare.py](prepare.py) pins the [FLARE visual checkpoint](https://huggingface.co/Anony94/FLARE-checkpoints/tree/4274a85d71186eda7ac425e13e0de27596b3265a), its exports and Qwen3.5. Check the installed files offline from the repository root.
+
+```sh
+uv run --project Engine --frozen --offline Engine/prepare.py --check
+```
+
+## Existing evaluation clips
+
+Replay an existing consented manifest to print aggregate word error, exact matches and final processing times. Times include the motion check and exclude capture, USB, setup and UI. Only the scorer reads the reference phrases.
+
+```sh
+uv run --project Engine --frozen --offline Engine/evaluate.py score Engine/runs/precision-01/mouthed.jsonl
+```
+
+In one replay of 40 silently mouthed phrases, this reader made 104 edits across 204 words with 9 exact phrases. The prior two-pass Qwen2.5 reader made 106 edits with 10 exact. The first 20 clips informed the reranking settings. The remaining 20 went from 58 edits to 53. The difference is inconclusive and there were no idle controls.
+
+### Legacy comparisons
+
+The older [decoder.py](decoder.py) and FLARE-LLM adapter are retained for offline research. The legacy scripts below require separately installed Qwen2.5 weights. Only use `prepare.py --bits 4` or `--bits 8` to reproduce those studies. The live reader never loads them. The paired comparison requires both precisions.
+
+```sh
+uv run --project Engine --frozen Engine/compare_study.py Engine/runs/pilot/manifest.jsonl
+uv run --project Engine --frozen Engine/evaluate.py score Engine/runs/pilot/manifest.jsonl --precision 4
+```
+
+Use `paired_stats.py` for paired phrase bootstrap intervals. Use `ablate.py` for development comparisons on a range of speech rows. The indices start at zero and the stop index is exclusive. Keep a separate set of phrases for checking the chosen method.
+
+```sh
+uv run --project Engine --frozen Engine/paired_stats.py Engine/runs/pilot/manifest.jsonl
+uv run --project Engine --frozen Engine/ablate.py Engine/runs/pilot/manifest.jsonl --stop 20 base refine geometry:face_mid registration:fused_both fuse joint:rgb:0.5
+```
+
+## Checks
+
+```sh
+uv run --project Engine --frozen python -m pytest -q Engine
+swift test
+swift test -c release
+sh Tools/test-phone-loopback.sh
+xcrun swiftc -swift-version 6 Shared/FaceFrame.swift Shared/ReadingWire.swift Mac/ReadingSession.swift Tools/ReadingSessionCheck.swift -o .build/reading-check
+.build/reading-check
+xcrun swiftc -swift-version 6 Shared/ReadingWire.swift Mac/ReaderProcess.swift Tools/ReaderProcessCheck.swift -o .build/reader-process-check
+.build/reader-process-check
+```
+
+Some model comparisons require local weights. Inference tests need access to Metal. The loopback and recording tests use synthetic samples. See the [initial measurements](../docs/research/flare-mlx.md) for the limits of the available evidence.

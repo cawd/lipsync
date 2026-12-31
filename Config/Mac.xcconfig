@@ -1,0 +1,5 @@
+#include? "Local.xcconfig"
+
+// Keep a consistent designated requirement across development builds.
+CODE_SIGN_STYLE = Manual
+CODE_SIGN_IDENTITY = Apple Development

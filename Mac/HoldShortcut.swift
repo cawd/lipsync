@@ -1,0 +1,190 @@
+import AppKit
+import Carbon.HIToolbox
+
+/// Carbon binds a physical key. Keep its display name from the keyboard layout
+/// used when recording, without including the Option or Shift transformations.
+struct HoldShortcut: Codable, Equatable {
+    fileprivate let code: UInt32
+    fileprivate let modifiers: UInt32
+    private let key: String
+
+    static let defaultValue = HoldShortcut(code: UInt32(kVK_Space),
+                                           modifiers: UInt32(controlKey | optionKey), key: "Space")
+
+    private init(code: UInt32, modifiers: UInt32, key: String) {
+        self.code = code
+        self.modifiers = modifiers
+        self.key = key
+    }
+
+    init?(event: NSEvent) {
+        guard event.type == .keyDown, !event.isARepeat,
+              !event.modifierFlags.contains(.function) else { return nil }
+        let flags = event.modifierFlags
+        var modifiers: UInt32 = 0
+        if flags.contains(.control) { modifiers |= UInt32(controlKey) }
+        if flags.contains(.option) { modifiers |= UInt32(optionKey) }
+        if flags.contains(.command) { modifiers |= UInt32(cmdKey) }
+        guard modifiers != 0 else { return nil }
+        if flags.contains(.shift) { modifiers |= UInt32(shiftKey) }
+        let key: String
+        if event.keyCode == kVK_Space {
+            key = "Space"
+        } else {
+            guard let text = event.characters(byApplyingModifiers: []), text.count == 1,
+                  text.rangeOfCharacter(from: .controlCharacters.union(.whitespacesAndNewlines)) == nil
+            else { return nil }
+            key = text.uppercased()
+        }
+        // Don't turn a common editing or app command into a recording gesture.
+        guard modifiers != cmdKey || !"ACFHMNOQSVWXZ,.".contains(key) else { return nil }
+        self.init(code: UInt32(event.keyCode), modifiers: modifiers, key: key)
+    }
+
+    var label: String {
+        var prefix = ""
+        if modifiers & UInt32(controlKey) != 0 { prefix += "⌃" }
+        if modifiers & UInt32(optionKey) != 0 { prefix += "⌥" }
+        if modifiers & UInt32(shiftKey) != 0 { prefix += "⇧" }
+        if modifiers & UInt32(cmdKey) != 0 { prefix += "⌘" }
+        return prefix + key
+    }
+}
+
+/// Subscribe only to the registered chord. No event tap, recording permission
+/// or global stream of unrelated keystrokes is needed.
+@MainActor
+final class ShortcutMonitor {
+    private static let signature: OSType = 0x4C53594E // LSYN
+    private var handler: EventHandlerRef?
+    private var hotKey: EventHotKeyRef?
+    private var escapes: [EventHotKeyRef] = []
+    private var identifier: UInt32 = 0
+    private var modifiers: UInt32 = 0
+    private var pressed: (() -> Void)?
+    private var released: (() -> Void)?
+    private var cancelled: (() -> Void)?
+    private var keyDown = false
+    private var active = false
+    private var timeout: Task<Void, Never>?
+    var isReading: () -> Bool = { true }
+
+    private struct Unavailable: LocalizedError {
+        let errorDescription: String? = "Shortcut unavailable. Try a different combination."
+    }
+
+    func register(_ shortcut: HoldShortcut, pressed: @escaping () -> Void,
+                  released: @escaping () -> Void, cancelled: @escaping () -> Void) throws {
+        unregister()
+        let target = GetApplicationEventTarget()
+        guard shortcut.modifiers & UInt32(controlKey | optionKey | cmdKey) != 0,
+              !reserved(shortcut.code, shortcut.modifiers) else { throw Unavailable() }
+        var events = [kEventHotKeyPressed, kEventHotKeyReleased].map {
+            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0))
+        }
+        let status = InstallEventHandler(target, { _, event, context in
+            guard let context, let event else { return OSStatus(eventNotHandledErr) }
+            var key = EventHotKeyID()
+            guard GetEventParameter(event, EventParamName(kEventParamDirectObject),
+                                    EventParamType(typeEventHotKeyID), nil,
+                                    MemoryLayout<EventHotKeyID>.size, nil, &key) == noErr
+            else { return OSStatus(eventNotHandledErr) }
+            let monitor = Unmanaged<ShortcutMonitor>.fromOpaque(context).takeUnretainedValue()
+            let down = GetEventKind(event) == kEventHotKeyPressed
+            return MainActor.assumeIsolated { monitor.handle(key, down: down) }
+        }, events.count, &events, Unmanaged.passUnretained(self).toOpaque(), &handler)
+        guard status == noErr else { throw Unavailable() }
+        identifier &+= 2
+        guard let ref = bind(shortcut.code, shortcut.modifiers, identifier) else {
+            unregister()
+            throw Unavailable()
+        }
+        self.hotKey = ref
+        self.modifiers = shortcut.modifiers
+        self.pressed = pressed
+        self.released = released
+        self.cancelled = cancelled
+    }
+
+    private func bind(_ code: UInt32, _ modifiers: UInt32, _ id: UInt32) -> EventHotKeyRef? {
+        let key = EventHotKeyID(signature: Self.signature, id: id)
+        var ref: EventHotKeyRef?
+        guard RegisterEventHotKey(code, modifiers, key, GetApplicationEventTarget(),
+                                  OptionBits(kEventHotKeyExclusive), &ref) == noErr else { return nil }
+        return ref
+    }
+
+    private func reserved(_ code: UInt32, _ modifiers: UInt32) -> Bool {
+        // Force Quit and Force Quit Front Application must stay available.
+        if code == kVK_Escape, modifiers & ~UInt32(shiftKey) == UInt32(cmdKey | optionKey) {
+            return true
+        }
+        var keys: Unmanaged<CFArray>?
+        guard CopySymbolicHotKeys(&keys) == noErr,
+              let values = keys?.takeRetainedValue() as? [[String: Any]] else { return false }
+        return values.contains {
+            $0[kHISymbolicHotKeyEnabled as String] as? Bool == true &&
+            $0[kHISymbolicHotKeyCode as String] as? UInt32 == code &&
+            $0[kHISymbolicHotKeyModifiers as String] as? UInt32 == modifiers
+        }
+    }
+
+    private func handle(_ key: EventHotKeyID, down: Bool) -> OSStatus {
+        guard key.signature == Self.signature else { return OSStatus(eventNotHandledErr) }
+        if key.id == (identifier | 1) {
+            if down, active {
+                endHold()
+                cancelled?()
+            }
+            return noErr
+        }
+        guard key.id == identifier, keyDown != down else { return noErr }
+        keyDown = down
+        if down {
+            pressed?()
+            guard keyDown, isReading() else { return noErr }
+            active = true
+            let escape = UInt32(kVK_Escape)
+            // Escape can arrive with the original modifiers still down.
+            for flags in [modifiers, 0] where !reserved(escape, flags) {
+                if let ref = bind(escape, flags, identifier | 1) { escapes.append(ref) }
+            }
+            // The same limit as the reader. Escape must never stay registered
+            // if macOS loses the key-up event during sleep or a session switch.
+            timeout = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(8))
+                guard !Task.isCancelled, let self else { return }
+                self.keyDown = false
+                self.endHold()
+            }
+        } else if active {
+            endHold()
+            released?()
+        }
+        return noErr
+    }
+
+    func endHold() {
+        active = false
+        timeout?.cancel()
+        timeout = nil
+        escapes.forEach { UnregisterEventHotKey($0) }
+        escapes.removeAll()
+    }
+
+    func unregister() {
+        let cancel = active ? cancelled : nil
+        endHold()
+        keyDown = false
+        if let hotKey { UnregisterEventHotKey(hotKey) }
+        if let handler { RemoveEventHandler(handler) }
+        hotKey = nil
+        handler = nil
+        pressed = nil
+        released = nil
+        cancelled = nil
+        cancel?()
+    }
+
+    isolated deinit { unregister() }
+}
