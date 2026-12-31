@@ -432,8 +432,7 @@ import simd
         try send(.end(fromButton))
         await waitUntil { waitingForConfirmation }
         precondition(receiver.sent.isEmpty && session.phase == .decoding)
-        // The finished text is saved before typing starts.
-        precondition(session.history.count == 2 && !session.canDiscard)
+        precondition(session.history.count == 1 && !session.canDiscard)
         confirm = true
         try await expectReady()
         precondition(inserted == ["expanded Final 16", "expanded Final 12"])
@@ -615,8 +614,8 @@ import simd
         precondition(session.insertionIssue?.hasPrefix("The reader fell behind.") == true)
         print("Live captions, uninterrupted multi-window capture, final correction and bounded backlog passed")
 
-        // Expensive inference can complete after a disconnect. Drop its output,
-        // then resume the same trusted phone with no draft, hold or stale face.
+        // A reading released before a disconnect is still decoded for History.
+        // Resume the same trusted phone with no draft, hold or stale face.
         session.disconnected()
         let store = TestPairingStore()
         let credential = Data(repeating: 7, count: 32)
@@ -647,7 +646,9 @@ import simd
         session.disconnected()
         ReaderProcess.delay = false
         await waitUntil { !ReaderProcess.busy }
-        precondition(receiver.sent.isEmpty && inserted.isEmpty && session.history.isEmpty)
+        await waitUntil { session.history.map(\.text) == ["Final 16"] }
+        precondition(receiver.sent.isEmpty && inserted.isEmpty)
+        session.clearHistory()
         try await reconnect()
         let idleCancels = ReaderProcess.cancellations
         let lostHold = try begin()
@@ -678,8 +679,6 @@ import simd
         session.receiver = receiver
         var inserted = [String]()
         session.captureInsertion = { { inserted.append($0); return nil } }
-        var escapes = [Bool]()
-        session.onIndicatorReading = { escapes.append($0) }
         var phone = ReadingChannel(role: .phone)
         var id: UInt64 = 0
         var sequence: UInt64 = 0
@@ -711,6 +710,7 @@ import simd
             }
         }
         func connect() async throws {
+            receiver.sent = []
             phone = ReadingChannel(role: .phone)
             session.receive(Data(try phone.resumeOffer().dropFirst(8)))
             session.receive(Data(try phone.resumeApproval(for: receiver.take(), using: credential).dropFirst(8)))
@@ -765,7 +765,7 @@ import simd
             try await finish()
             precondition(inserted.last == "Final 175 Final 110" && session.insertionIssue == nil)
         }
-        precondition(inserted.count == 3 && escapes.first == true && escapes.last == false)
+        precondition(inserted.count == 3)
 
         // More than 64 KiB of text no longer ends the reading.
         ReaderProcess.filler = String(repeating: "a", count: 70_000)
@@ -851,7 +851,7 @@ import simd
         try await Task.sleep(for: .milliseconds(10))
         precondition(session.phase == .ready && session.history.count == saved && inserted.count == typed)
 
-        // Disconnecting saves finished text and explains it after reconnecting.
+        // Disconnecting saves finished text at once, then adds the tail.
         try start("shortcut")
         try await commit()
         session.disconnected()
@@ -859,7 +859,34 @@ import simd
         precondition(session.history.count == saved && session.history.first?.text == "Final 175")
         precondition(session.message == ReadingSession.connectionEnded && inserted.count == typed)
         try await connect()
+        precondition(session.history.count == saved && session.history.first?.text == "Final 175 Final 10")
         precondition(session.stoppedEarly && session.insertionIssue?.hasPrefix("The connection ended.") == true)
+        // The window in flight and the backlog survive a disconnect too.
+        try start("shortcut")
+        ReaderProcess.holdFinals = true
+        try feed(400)
+        await wait { ReaderProcess.windows.count == 1 }
+        time += 1
+        try feed(20)
+        session.disconnected()
+        ReaderProcess.holdFinals = false
+        try await connect()
+        saved += 1
+        precondition(session.history.count == saved && inserted.count == typed)
+        precondition(session.history.first?.text == "Final 175 Final 175 Final 50 Final 20")
+        precondition(session.insertionIssue?.hasPrefix("The connection ended.") == true)
+        // So does a final pass that was still running.
+        try start("phone")
+        ReaderProcess.holdFinals = true
+        try feed(30)
+        try send(.end(id))
+        await wait { ReaderProcess.windows.count == 1 }
+        session.disconnected()
+        ReaderProcess.holdFinals = false
+        try await connect()
+        saved += 1
+        precondition(session.history.count == saved && session.history.first?.text == "Final 30")
+        precondition(ReaderProcess.windows.count == 1 && inserted.count == typed)
         print("Faults, reader retry, discard and disconnect handling passed")
 
         // Losing the phone while typing neither drops nor cuts off the text.
@@ -877,8 +904,9 @@ import simd
         try feed(12)
         try send(.end(id))
         await wait { typingNow }
-        precondition(session.history.first?.text == "Final 12" && session.history.count == saved + 1)
+        precondition(session.history.count == saved && session.transcript == "Final 12")
         session.disconnected()
+        precondition(session.history.first?.text == "Final 12" && session.history.count == saved + 1)
         receiver.sent = []
         try await connect()
         let insertedBefore = session.insertedCount
@@ -949,6 +977,7 @@ import simd
             try await finish()
         }
         ReaderProcess.empty = false
+        // Words without sustained mouth movement do not keep it alive.
         try start("pill")
         try await commit()
         await wait { session.phase == .finishing }
@@ -956,6 +985,66 @@ import simd
         precondition(session.insertionIssue?.hasPrefix("Stopped after no words") == true)
         ReaderProcess.emptyDrafts = false
         session.disconnected()
+
+        func clip(moving: Int) -> Data {
+            let side = ReadingWire.cropWidth
+            var data = Data(count: 175 * ReadingWire.cropBytes)
+            data.withUnsafeMutableBytes { (bytes: UnsafeMutableRawBufferPointer) in
+                bytes.initializeMemory(as: UInt8.self, repeating: 100)
+                for index in 0..<moving where (index / 4) % 2 == 1 {
+                    for row in 28..<60 {
+                        for column in 16..<72 {
+                            bytes[index * ReadingWire.cropBytes + side * side + row * side + column] = 160
+                        }
+                    }
+                }
+            }
+            return data
+        }
+        let talking = clip(moving: 60)
+        precondition(SpeechActivity.isSpeech("see you at noon", frames: talking))
+        precondition(!SpeechActivity.isSpeech("thank you", frames: talking))
+        precondition(!SpeechActivity.isSpeech("you you you you", frames: talking))
+        precondition(!SpeechActivity.isSpeech("see you at noon", frames: clip(moving: 6)))
+        precondition(!SpeechActivity.isSpeech("see you at noon", frames: clip(moving: 0)))
+
+        // Text being typed is on disk before History shows it.
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appending(path: "History.json")
+        let durable = ReadingSession(historyURL: file, pairingStore: store)
+        durable.nearby = true
+        durable.receiver = receiver
+        phone = ReadingChannel(role: .phone)
+        durable.receive(Data(try phone.resumeOffer().dropFirst(8)))
+        durable.receive(Data(try phone.resumeApproval(for: receiver.take(), using: credential).dropFirst(8)))
+        await wait { durable.phase == .ready }
+        drain()
+        durable.trackGeneration(2)
+        (typingNow, finishTyping) = (false, false)
+        durable.captureInsertion = {
+            { _ in
+                typingNow = true
+                while !finishTyping { await Task.yield() }
+                return nil
+            }
+        }
+        durable.pressShortcut()
+        drain()
+        for n in 0..<12 {
+            let size = ReadingWire.cropBytes / 2
+            let pair = Data(repeating: UInt8(n), count: size) + Data(repeating: UInt8(n + 1), count: size)
+            let packet = try phone.packet(.sample(holdID: id, sequence: UInt64(n), timestamp: Double(n) * 0.04,
+                                                  fitGeneration: 2, cropPair: pair))
+            durable.receive(Data(packet.dropFirst(8)))
+        }
+        durable.receive(Data(try phone.packet(.end(id)).dropFirst(8)))
+        await wait { typingNow }
+        precondition(durable.history.isEmpty && ReadingSession(historyURL: file).history.map(\.text) == ["Final 12"])
+        finishTyping = true
+        await wait { durable.phase == .ready }
+        precondition(durable.history == ReadingSession(historyURL: file).history && durable.history.count == 1)
+        durable.shutDown()
         print("Lease renewal and the hands-free unattended timeout passed")
     }
 }

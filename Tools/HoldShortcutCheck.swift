@@ -42,12 +42,8 @@ import Carbon.HIToolbox
         monitor.abandonHold()
         monitor.holdChanged(down: true)
         precondition(events.suffix(2) == ["press", "press"])
-        monitor.bindHandsFreeEscape {}
         monitor.unregister()
         precondition(events.last == "release")
-        monitor.bindHandsFreeEscape(nil)
-        monitor.bindHandsFreeEscape {}
-        monitor.bindHandsFreeEscape(nil)
-        print("Held shortcut, lost key-up, cancel and hands-free Escape checks passed")
+        print("Held shortcut, lost key-up and cancel checks passed")
     }
 }

@@ -108,9 +108,6 @@ final class ShortcutMonitor {
     var isReading: () -> Bool = { true }
     var watchInterval = Duration.milliseconds(250)
     var probe: ((_ code: UInt32, _ modifiers: UInt32) -> (key: Bool, modifiers: Bool))?
-    private var handsFreeEscape: EventHotKeyRef?
-    private var handsFreeCancel: (() -> Void)?
-    private static let handsFreeID: UInt32 = 0xFFFF_FFFF
 
     private struct Unavailable: LocalizedError {
         let errorDescription: String? = "Shortcut unavailable. Try a different combination."
@@ -119,24 +116,9 @@ final class ShortcutMonitor {
     func register(_ shortcut: HoldShortcut, pressed: @escaping () -> Void,
                   released: @escaping () -> Void, cancelled: @escaping () -> Void) throws {
         unregister()
-        guard shortcut.modifiers & UInt32(controlKey | optionKey | cmdKey) != 0,
-              !reserved(shortcut.code, shortcut.modifiers), installHandler() else { throw Unavailable() }
-        identifier &+= 2
-        guard let ref = bind(shortcut.code, shortcut.modifiers, identifier) else {
-            unregister()
-            throw Unavailable()
-        }
-        self.hotKey = ref
-        self.code = shortcut.code
-        self.modifiers = shortcut.modifiers
-        self.pressed = pressed
-        self.released = released
-        self.cancelled = cancelled
-    }
-
-    private func installHandler() -> Bool {
-        guard handler == nil else { return true }
         let target = GetApplicationEventTarget()
+        guard shortcut.modifiers & UInt32(controlKey | optionKey | cmdKey) != 0,
+              !reserved(shortcut.code, shortcut.modifiers) else { throw Unavailable() }
         var events = [kEventHotKeyPressed, kEventHotKeyReleased].map {
             EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0))
         }
@@ -151,28 +133,18 @@ final class ShortcutMonitor {
             let down = GetEventKind(event) == kEventHotKeyPressed
             return MainActor.assumeIsolated { monitor.handle(key, down: down) }
         }, events.count, &events, Unmanaged.passUnretained(self).toOpaque(), &handler)
-        if status != noErr { handler = nil }
-        return status == noErr
-    }
-
-    private func removeIdleHandler() {
-        guard hotKey == nil, handsFreeEscape == nil, let handler else { return }
-        RemoveEventHandler(handler)
-        self.handler = nil
-    }
-
-    /// Bind plain Escape while a hands-free reading captures, even when
-    /// the hold shortcut is turned off. Nil releases the binding.
-    func bindHandsFreeEscape(_ cancel: (() -> Void)?) {
-        if let handsFreeEscape { UnregisterEventHotKey(handsFreeEscape) }
-        handsFreeEscape = nil
-        handsFreeCancel = nil
-        defer { removeIdleHandler() }
-        let escape = UInt32(kVK_Escape)
-        guard let cancel, !reserved(escape, 0), installHandler(),
-              let ref = bind(escape, 0, Self.handsFreeID) else { return }
-        handsFreeEscape = ref
-        handsFreeCancel = cancel
+        guard status == noErr else { throw Unavailable() }
+        identifier &+= 2
+        guard let ref = bind(shortcut.code, shortcut.modifiers, identifier) else {
+            unregister()
+            throw Unavailable()
+        }
+        self.hotKey = ref
+        self.code = shortcut.code
+        self.modifiers = shortcut.modifiers
+        self.pressed = pressed
+        self.released = released
+        self.cancelled = cancelled
     }
 
     private func bind(_ code: UInt32, _ modifiers: UInt32, _ id: UInt32) -> EventHotKeyRef? {
@@ -200,19 +172,11 @@ final class ShortcutMonitor {
 
     private func handle(_ key: EventHotKeyID, down: Bool) -> OSStatus {
         guard key.signature == Self.signature else { return OSStatus(eventNotHandledErr) }
-        if key.id == Self.handsFreeID {
-            if down, let cancel = handsFreeCancel {
-                bindHandsFreeEscape(nil)
-                cancel()
-            }
-            return noErr
-        }
         if key.id == (identifier | 1) {
             if down { cancelHold() }
             return noErr
         }
-        guard key.id == identifier else { return noErr }
-        holdChanged(down: down)
+        if key.id == identifier { holdChanged(down: down) }
         return noErr
     }
 
@@ -283,8 +247,9 @@ final class ShortcutMonitor {
         let finish = active ? released : nil
         abandonHold()
         if let hotKey { UnregisterEventHotKey(hotKey) }
+        if let handler { RemoveEventHandler(handler) }
         hotKey = nil
-        removeIdleHandler()
+        handler = nil
         pressed = nil
         released = nil
         cancelled = nil
@@ -293,7 +258,6 @@ final class ShortcutMonitor {
 
     isolated deinit {
         abandonHold()
-        bindHandsFreeEscape(nil)
         unregister()
     }
 }

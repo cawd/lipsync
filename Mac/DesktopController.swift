@@ -49,9 +49,6 @@ final class DesktopController: NSObject, NSApplicationDelegate {
         monitor.isReading = { [weak session] in
             session?.phase == .recording && session?.shortcutStarted == true
         }
-        session.onIndicatorReading = { [weak monitor, weak session] reading in
-            monitor?.bindHandsFreeEscape(reading ? { session?.discardReading() } : nil)
-        }
         installShortcut()
         followReading()
         for name in [NSWorkspace.willSleepNotification,
@@ -77,7 +74,6 @@ final class DesktopController: NSObject, NSApplicationDelegate {
     // Nobody can release a key or click the pill from here on.
     @objc private func leaveDesktop() {
         monitor.abandonHold()
-        monitor.bindHandsFreeEscape(nil)
         viewer.reading.interruptReading("Reading stopped when this Mac locked or went to sleep.")
     }
 
@@ -133,9 +129,8 @@ final class DesktopController: NSObject, NSApplicationDelegate {
         ClipCode.preview.stop()
         #endif
         // Save finished text before the shortcut lets go.
-        viewer.reading.disconnected()
+        viewer.reading.shutDown()
         monitor.abandonHold()
-        monitor.bindHandsFreeEscape(nil)
         monitor.unregister()
         indicator?.close()
         viewer.stop()

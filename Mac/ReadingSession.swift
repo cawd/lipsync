@@ -53,6 +53,10 @@ final class ReadingSession {
 
     func clearHistory() {
         clearLatestFinal()
+        pendingEntry = nil
+        // Nothing from before this point may reappear.
+        salvageEntry = UUID()
+        salvaged = ""
         history.removeAll()
         historyUnreadable = false
         saveHistory()
@@ -66,7 +70,8 @@ final class ReadingSession {
             let directory = historyURL.deletingLastPathComponent()
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
-            let data = try JSONEncoder().encode(history)
+            let entries = pendingEntry.map { Array(([$0] + history).prefix(Self.historyLimit)) } ?? history
+            let data = try JSONEncoder().encode(entries)
             try data.write(to: historyURL, options: .atomic)
             historyError = nil
         } catch {
@@ -88,8 +93,6 @@ final class ReadingSession {
     @ObservationIgnored private var insertion: Insertion?
     @ObservationIgnored var onPairing: () -> Void = {}
     @ObservationIgnored var onShortcutEnded: () -> Void = {}
-    /// Reports whether a hands-free reading started on this Mac is capturing.
-    @ObservationIgnored var onIndicatorReading: (Bool) -> Void = { _ in }
     @ObservationIgnored weak var receiver: (any ReadingReceiver)?
     @ObservationIgnored var nearby = false
     @ObservationIgnored var pairingAllowed = false
@@ -146,6 +149,15 @@ final class ReadingSession {
     @ObservationIgnored private var interruption: String?
     @ObservationIgnored private var ignoreSamples = false
     @ObservationIgnored private var settled = false
+    @ObservationIgnored private var lastSpeech = ""
+    // Written to disk at once, shown when typing ends.
+    @ObservationIgnored private var pendingEntry: HistoryEntry?
+    // The decode in flight outlives its connection so its text can be kept.
+    @ObservationIgnored private var inFlight: (task: Task<String, Error>, pass: Pass, id: UInt64)?
+    @ObservationIgnored private var salvage: Task<Void, Never>?
+    @ObservationIgnored private var salvageEntry: UUID?
+    @ObservationIgnored private var salvaged = ""
+    @ObservationIgnored private var quitting = false
     @ObservationIgnored private var typing: Task<String?, Never>?
     @ObservationIgnored private var savedNotice: String?
     private(set) var canDiscard = false
@@ -243,6 +255,8 @@ final class ReadingSession {
         message = nil
         phase = .preparing
         work = Task {
+            // Finish decoding what an interrupted reading left behind.
+            await salvage?.value
             guard !Task.isCancelled else { return }
             do {
                 try await reader.warmUp()
@@ -316,6 +330,7 @@ final class ReadingSession {
 
     func disable(_ reason: String? = nil, keepIdleReader: Bool = false) {
         pendingResume = nil
+        revealPendingEntry()
         saveInterrupted()
         let pairedOrPending = channel != nil
         if phoneRequestedPairing {
@@ -337,19 +352,34 @@ final class ReadingSession {
         channel = nil
         work?.cancel()
         work = nil
+        if salvage == nil { inFlight?.task.cancel() }
+        inFlight = nil
         idleExpiry?.cancel()
         idleExpiry = nil
-        if keepIdleReader {
-            idleExpiry = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(45)) } catch { return }
-                guard !Task.isCancelled else { return }
-                self?.reader.cancel()
-            }
+        if keepIdleReader || salvage != nil {
+            expireIdleReader()
         } else {
             reader.cancel()
         }
         discardFrames()
         if pairedOrPending { receiver?.resetConnection() }
+    }
+
+    private func expireIdleReader() {
+        idleExpiry = Task { [weak self] in
+            await self?.salvage?.value
+            do { try await Task.sleep(for: .seconds(45)) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.reader.cancel()
+        }
+    }
+
+    /// Quitting saves the text already decoded and stops the reader.
+    func shutDown() {
+        quitting = true
+        salvage?.cancel()
+        salvage = nil
+        disable()
     }
 
     func forgetPhone() {
@@ -376,8 +406,8 @@ final class ReadingSession {
         // already have opened by the time the UI processes the disconnect.
         channel = nil
         phoneRequestedPairing = false
-        // Losing a hold drops its frames and never schedules a final.
-        // Reuse a warm worker only when it has no inference in flight.
+        // Losing a hold never types. Reuse a warm worker when it has no
+        // inference in flight or still has video to decode for History.
         let idle = work == nil && (phase == .ready || phase == .recording || phase == .finishing)
         disable(Self.connectionEnded, keepIdleReader: idle)
     }
@@ -633,7 +663,6 @@ final class ReadingSession {
             schedule(.milliseconds(7500)) { $0.release() }
         }
         insertion = captureInsertion()
-        if origin == .indicator { onIndicatorReading(true) }
     }
 
     private func declineContinuous() {
@@ -668,7 +697,6 @@ final class ReadingSession {
         guard phase == .recording, let holdID, send(.stop(holdID)) else { return }
         phase = .finishing
         if shortcutStarted { onShortcutEnded() }
-        if indicatorStarted { onIndicatorReading(false) }
         // Keep the live draft provisional until the phone flushes its last samples.
         schedule(.seconds(bridgesGaps || awaitingAcceptance ? 6 : 2)) { $0.failConnection() }
     }
@@ -754,17 +782,87 @@ final class ReadingSession {
     private func notice(_ reason: String) -> String { reason + " Your text is saved in History." }
 
     private func saveInterrupted() {
-        guard holdID != nil, !discarded, !settled, !committed.isEmpty else { return }
-        let text = expand(committed)
-        guard !text.isEmpty else { return }
-        addToHistory(text)
-        savedNotice = notice(interruption ?? "The connection ended.")
+        guard let id = holdID, !discarded, !settled else { return }
+        let reason = interruption ?? "The connection ended."
+        let released = phase == .finishing || phase == .decoding
+        let keepRest = !quitting && (hasProgress || interruption != nil || released)
+        salvaged = committed
+        salvageEntry = nil
+        recordSalvage(reason)
+        guard keepRest else { return }
+
+        let running = inFlight
+        var windows = [Data]()
+        let current = running.flatMap { $0.id == id && $0.pass != .preview ? $0.task : nil }
+        // A final pass in flight already covers the buffered frames.
+        let runs = current != nil && running?.pass == .final ? [] : [frames] + laterRuns
+        let size = ReadingWire.cropBytes
+        for run in runs {
+            var rest = run[...]
+            while rest.count >= (Self.segmentFrames + 10) * size {
+                windows.append(Data(rest.prefix(Self.segmentFrames * size)))
+                rest = rest.dropFirst(Self.segmentFrames * size)
+            }
+            if rest.count >= 10 * size { windows.append(Data(rest)) }
+        }
+        guard current != nil || !windows.isEmpty else { return }
+        salvage = Task { [weak self, reader] in
+            defer { if !Task.isCancelled { self?.salvage = nil } }
+            // The reader serves one request at a time.
+            let first = try? await running?.task.value
+            guard !Task.isCancelled else { return }
+            if current != nil, let first { self?.appendSalvage(first, reason) }
+            for window in windows {
+                guard let reply = try? await reader.transcribe(window, preview: false),
+                      !Task.isCancelled else { return }
+                self?.appendSalvage(reply, reason)
+            }
+        }
     }
 
-    private func addToHistory(_ text: String) {
-        history.insert(HistoryEntry(id: UUID(), date: Date(), text: text), at: 0)
+    private func appendSalvage(_ reply: String, _ reason: String) {
+        let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        salvaged = [salvaged, text].filter { !$0.isEmpty }.joined(separator: " ")
+        recordSalvage(reason)
+    }
+
+    private func recordSalvage(_ reason: String) {
+        let text = salvaged.isEmpty ? "" : expand(salvaged)
+        guard !text.isEmpty else { return }
+        if let salvageEntry {
+            // Respect an entry the user removed in the meantime.
+            guard let index = history.firstIndex(where: { $0.id == salvageEntry }) else { return }
+            history[index] = HistoryEntry(id: salvageEntry, date: history[index].date, text: text)
+            saveHistory()
+            return
+        }
+        salvageEntry = addToHistory(text)
+        savedNotice = notice(reason)
+        if phase == .ready {
+            insertionIssue = savedNotice
+            stoppedEarly = true
+            savedNotice = nil
+        }
+    }
+
+    @discardableResult
+    private func addToHistory(_ text: String) -> UUID {
+        let entry = HistoryEntry(id: UUID(), date: Date(), text: text)
+        show(entry)
+        return entry.id
+    }
+
+    private func revealPendingEntry() {
+        guard let entry = pendingEntry else { return }
+        pendingEntry = nil
+        show(entry, save: false)
+    }
+
+    private func show(_ entry: HistoryEntry, save: Bool = true) {
+        history.insert(entry, at: 0)
         if history.count > Self.historyLimit { history.removeLast() }
-        saveHistory()
+        if save { saveHistory() }
         probe("history success=\(historyError == nil && !historyUnreadable)")
     }
 
@@ -804,16 +902,19 @@ final class ReadingSession {
         }
 
         segmentInFlight = pass == .segment
+        let decoding = Task { try await decode(snapshot, pass: pass, id: id) }
+        inFlight = (decoding, pass, id)
         work = Task {
             guard !Task.isCancelled else { return }
             do {
-                let reply = try await decode(snapshot, pass: pass, id: id)
+                let reply = try await decoding.value
                 guard !Task.isCancelled else { return }
+                inFlight = nil
                 segmentInFlight = false
                 if holdID == id, !discarded {
                     let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
                     let spoken = [committed, text].filter { !$0.isEmpty }.joined(separator: " ")
-                    if pass != .final { noteProgress(text, pass: pass) }
+                    if pass == .segment { noteProgress(text, frames: snapshot) }
                     switch pass {
                     case .final:
                         // Only the Mac gets saved shortcut expansions. A phone
@@ -822,7 +923,11 @@ final class ReadingSession {
                         let target = settle(result)
                         // The text is complete. Neither a lost phone nor its
                         // finish timeout may drop it or cut typing short.
-                        if !result.isEmpty { addToHistory(result) }
+                        // History shows it once typing ends.
+                        if !result.isEmpty {
+                            pendingEntry = HistoryEntry(id: UUID(), date: Date(), text: result)
+                            saveHistory()
+                        }
                         let delivered = sendCaption(spoken, final: true)
                         if delivered {
                             probe("final isEmpty=\(spoken.isEmpty)")
@@ -837,6 +942,7 @@ final class ReadingSession {
                             insertionIssue = issue
                         }
                         guard delivered else { return }
+                        revealPendingEntry()
                         work = nil
                         finishReading(sentFinal: true)
                         return
@@ -853,6 +959,7 @@ final class ReadingSession {
             } catch {
                 guard !Task.isCancelled else { return }
                 work = nil
+                inFlight = nil
                 segmentInFlight = false
                 if holdID != id || discarded { updateTextIfNeeded(); return }
                 if pass == .preview {
@@ -890,9 +997,11 @@ final class ReadingSession {
         }
     }
 
-    private func noteProgress(_ text: String, pass: Pass) {
-        if !text.isEmpty { lastWords = .now }
-        guard pass == .segment else { return }
+    private func noteProgress(_ text: String, frames window: Data) {
+        if handsFree, !text.isEmpty {
+            if text != lastSpeech, SpeechActivity.isSpeech(text, frames: window) { lastWords = .now }
+            lastSpeech = text
+        }
         // Leave the reader free for full passes until it catches up.
         catchingUp = bufferedFrames > 75
         // Progress keeps the phone waiting while a long backlog decodes.
@@ -959,7 +1068,6 @@ final class ReadingSession {
 
     private func discardFrames() {
         if shortcutStarted && phase != .finishing { onShortcutEnded() }
-        if indicatorStarted { onIndicatorReading(false) }
         laterRuns = []
         runClosed = false
         bridgesGaps = false
@@ -972,6 +1080,7 @@ final class ReadingSession {
         interruption = nil
         ignoreSamples = false
         settled = false
+        lastSpeech = ""
         canDiscard = false
         origin = nil
         insertion = nil
@@ -1005,5 +1114,64 @@ final class ReadingSession {
 
     private func failConnection() {
         disable("Couldn’t verify the reading stream. Reconnect and try again.")
+    }
+}
+
+/// Decides whether a finished window shows someone talking. The decoder
+/// invents a few words from incidental movement, so a window counts only
+/// with several distinct words and sustained motion around the mouth.
+enum SpeechActivity {
+    static func isSpeech(_ text: String, frames: Data) -> Bool {
+        let count = frames.count / ReadingWire.cropBytes
+        guard count >= 10 else { return false }
+        // Per seven seconds: three distinct words and half a second of
+        // motion. Mouthed test windows had at least ten words and three seconds.
+        let scale = min(1, Double(count) / 175)
+        let words = Set(text.lowercased().split(whereSeparator: \.isWhitespace))
+        guard words.count >= max(2, Int((3 * scale).rounded(.up))) else { return false }
+        return movingFrames(frames, enough: max(4, Int(12 * scale)))
+    }
+
+    /// Follows the engine's motion gate: pooled cells of the lip crop,
+    /// compared 120 ms apart after removing global change. Sampling half
+    /// the pixels and frames keeps this cheap on the main actor.
+    private static func movingFrames(_ frames: Data, enough: Int) -> Bool {
+        let side = ReadingWire.cropWidth, cells = side / 4, total = cells * cells
+        let count = frames.count / ReadingWire.cropBytes
+        let needed = (enough + 1) / 2
+        var grid = [Float](repeating: 0, count: total)
+        var delta = [Float](repeating: 0, count: total)
+        return frames.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> Bool in
+            func pool(_ index: Int, _ sign: Float) {
+                let base = index * ReadingWire.cropBytes + side * side
+                for row in stride(from: 0, to: side, by: 2) {
+                    for column in stride(from: 0, to: side, by: 2) {
+                        grid[(row >> 2) * cells + (column >> 2)] += sign * Float(bytes[base + row * side + column])
+                    }
+                }
+            }
+            var moving = 0
+            for index in stride(from: 3, to: count, by: 2) {
+                for cell in 0..<total { grid[cell] = 0 }
+                pool(index, 0.25)
+                pool(index - 3, -0.25)
+                delta = grid.sorted()
+                let median = (delta[total / 2 - 1] + delta[total / 2]) / 2
+                var inner: Float = 0, outer: Float = 0
+                for row in 7..<15 {
+                    for column in 4..<18 { inner += abs(grid[row * cells + column] - median) }
+                }
+                for cell in 0..<(4 * cells) {
+                    outer += abs(grid[cell] - median) + abs(grid[total - 1 - cell] - median)
+                }
+                inner /= 8 * 14
+                outer /= Float(8 * cells)
+                if inner > 2.3 && inner > 1.15 * outer + 0.65 {
+                    moving += 1
+                    if moving >= needed { return true }
+                }
+            }
+            return false
+        }
     }
 }
