@@ -36,6 +36,7 @@ window.RELEASE = {
         'Live captions while you dictate',
         'Shortcuts that expand a few words into a full message',
         'Optional self improvement that learns from your corrections',
+        'Typing for very long readings in browsers, with long entries collapsed in History',
         'History of your last 50 phrases, kept on your Mac',
       ],
     },

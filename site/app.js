@@ -35,6 +35,7 @@
     copy: svg('<rect x="5.5" y="5.5" width="8" height="8" rx="1.8"/><path d="M10.5 5.5V4.3a1.8 1.8 0 0 0-1.8-1.8H4.3a1.8 1.8 0 0 0-1.8 1.8v4.4a1.8 1.8 0 0 0 1.8 1.8h1.2"/>', 14),
     trash: svg('<path d="M2.8 4.3h10.4M6.3 4.3V2.8h3.4v1.5M4.2 4.3l.6 9h6.4l.6-9M6.8 7v3.8M9.2 7v3.8"/>', 14),
     check: svg('<path d="m3.5 8.5 3 3 6-7"/>', 13),
+    x: svg('<path d="m4 4 8 8m0-8-8 8"/>', 11),
     right: svg('<path d="M3 8h10M9 4l4 4-4 4"/>', 11),
     left: '<svg class="arrow" viewBox="0 0 19 12" width="19" height="12" aria-hidden="true"><path d="M18 6H5m4-4L5 6l4 4"/></svg>',
     quote: svg('<path d="M3 3.5v9M6.5 5h7M6.5 8h7M6.5 11h4.5"/>', 26),
@@ -70,6 +71,7 @@
   const plate = $('#plate'), pane = $('#pane'), pill = $('#pill'), live = $('#live');
   const L = { pulse: 0, done: 0 };
   let section = 'history', phase = 'idle', connected = true, shortcut = true, improve = false, confirming = false;
+  let review = null, reviewT, learned = [], managing = false, forgetting = false;
   let n = 0, words = [], shown = 0, tick, cap, fin, back, landT, auto = false, autoT, played = 0;
 
   side.innerHTML = ['history', 'shortcuts', 'settings'].map((k) => `<button data-go="${k}">${I[k]}${k[0].toUpperCase() + k.slice(1)}</button>`).join('');
@@ -86,7 +88,7 @@
   toggle.onclick = () => setSidebar(win.dataset.sidebar !== 'open');
   side.onclick = (e) => {
     const b = e.target.closest('[data-go]'); if (!b) return;
-    section = b.dataset.go; confirming = false; drawPlate(); render();
+    section = b.dataset.go; confirming = forgetting = managing = false; drawPlate(); render();
     if (narrow.matches) setSidebar(false);
   };
 
@@ -101,7 +103,7 @@
     plate.classList.remove('back');
     if (!connected) plate.innerHTML = `<b>Connect your iPhone</b>${I.left}`;
     else if (phase === 'idle') {
-      plate.innerHTML = shortcut ? `<span>Hold</span>${KEYS}` : '<span>Hold the iPhone screen to read.</span>';
+      plate.innerHTML = review ? '<span>Check the last phrase beside the pill.</span>' : shortcut ? `<span>Hold</span>${KEYS}` : '<span>Hold the iPhone screen to read.</span>';
       if (returning) { void plate.offsetWidth; plate.classList.add('back'); }
     } else {
       const text = words.slice(0, shown).join(' ');
@@ -130,7 +132,7 @@
         <p class="hint">${shortcut ? 'Hold to read in any app. Release to finish.' : 'Click the pill or hold the iPhone screen to read.'}</p><hr>
         <div class="pref"><b class="tight">Type at cursor</b><span class="ok">${I.check}Allowed</span></div><hr>
         <div class="pref"><b>Self improvement</b><button class="switch" id="improve" role="switch" aria-checked="${improve}" aria-label="Self improvement"></button></div>
-        <p class="hint">When LipSync is unsure, check the phrase beside the pill. Your corrections help with similar words next time and stay on this Mac.</p>${improve ? '<p class="hint">No corrections yet</p>' : ''}<hr>
+        <p class="hint">When LipSync is unsure, check the phrase beside the pill. Your corrections help with similar words next time and stay on this Mac.</p>${improve || (managing && learned.length) ? `<div class="learned">${learned.length ? `<div class="pref"><span class="hint">${learned.length} correction${learned.length > 1 ? 's' : ''}</span><button class="clear" id="forget">${forgetting ? 'Confirm clear' : 'Clear All'}</button></div>` + learned.map(lesson).join('') : '<p class="hint">No corrections yet</p>'}</div>` : learned.length ? '<button class="manage">Manage Saved Corrections</button>' : ''}<hr>
         <div class="pref"><b>History</b><button class="clear" ${history.length ? '' : 'disabled'}>${confirming ? 'Confirm clear' : 'Clear History'}</button></div>
         <small>${esc(R.name)} ${esc(R.version)}${R.build ? ` (${esc(R.build)})` : ''}</small></div>`;
     }
@@ -149,17 +151,100 @@
       try { await navigator.clipboard.writeText(h.text); } catch { return; }
       b.innerHTML = I.check; row.classList.add('copied');
       setTimeout(() => { b.innerHTML = I.copy; row.classList.remove('copied'); }, 1000);
-    } else if (b.dataset.del) { history.splice(b.dataset.del, 1); render(); }
+    } else if (b.dataset.del) { const [gone] = history.splice(b.dataset.del, 1); if (review && review.entry === gone) closeReview(); render(); }
+    else if (b.dataset.forget) { learned.splice(b.dataset.forget, 1); forgetting = false; render(); }
+    else if (b.id === 'forget') { if (forgetting) learned = []; forgetting = !forgetting; render(); }
+    else if (b.classList.contains('manage')) { managing = true; render(); }
     else if (b.classList.contains('switch')) {
-      if (b.id === 'improve') improve = !improve; else shortcut = !shortcut;
+      if (b.id === 'improve') { improve = !improve; managing = forgetting = false; if (!improve) closeReview(); } else shortcut = !shortcut;
       render(); $('#' + b.id).focus({ preventScroll: true });
     }
-    else if (b.classList.contains('clear')) { if (confirming) history = []; confirming = !confirming; render(); }
+    else if (b.classList.contains('clear')) { if (confirming) { history = []; closeReview(); } confirming = !confirming; render(); }
   };
 
-  conn.onclick = () => { stop(); connected = false; setPhase('idle'); drawPlate(); render(); };
+  conn.onclick = () => { stop(); closeReview(); connected = false; setPhase('idle'); drawPlate(); render(); };
 
   const stop = () => { clearInterval(tick); clearTimeout(cap); clearTimeout(fin); clearTimeout(back); stage.classList.remove('done'); };
+  /* Optional Self improvement prompt beside the pill. */
+  const box = $('#review');
+  const clean = (s) => s.trim().split(/\s+/).join(' ');
+  const expand = (s) => (RULES.find((r) => r[0] === s) || [s, s])[1];
+  function lesson([from, to], i) {
+    const body = from && to ? `<s>${esc(from)}</s>${I.right}<b>${esc(to)}</b>` : to ? `<em>Add</em><b>${esc(to)}</b>` : `<em>Leave out</em><s>${esc(from)}</s>`;
+    return `<div class="lesson">${body}<button class="act del" data-forget="${i}" aria-label="Remove correction" title="Remove correction">${I.trash}</button></div>`;
+  }
+  function recall(s) {
+    return learned.reduce((t, [from, to]) => (from && to ? ` ${t} `.split(` ${from} `).join(` ${to} `).trim() : t), s);
+  }
+  function closeReview() {
+    clearTimeout(reviewT); review = null; box.hidden = true; box.innerHTML = '';
+    stage.classList.remove('asking');
+    if (phase === 'idle') drawPlate();
+  }
+  function expire(ms) {
+    clearTimeout(reviewT);
+    reviewT = setTimeout(() => (box.matches(':hover') || box.contains(document.activeElement) ? expire(4000) : closeReview()), ms || Math.min(15, 7 + review.said.split(' ').length * 0.35) * 1000);
+  }
+  function ask(said, entry) {
+    review = { said, entry }; stage.classList.add('asking'); box.hidden = false;
+    drawReview(false); drawPlate(); expire();
+  }
+  function drawReview(editing) {
+    box.innerHTML = `<header><i></i>${editing ? 'What did you say?' : 'Is this right?'}${editing ? '' : `<button class="act" data-r="close" aria-label="Dismiss" title="Keep the phrase and close">${I.x}</button>`}</header>
+      <textarea rows="1" maxlength="200" aria-label="${editing ? 'Corrected phrase' : 'Phrase'}" ${editing ? '' : 'readonly tabindex="-1" title="Click a word to fix it"'}>${esc(review.said)}</textarea>
+      <div class="rbar">${editing ? '<span>Fix any misread words</span><button class="q" data-r="cancel">Cancel</button><button class="p" data-r="save">Looks right</button>'
+        : `<button class="q" data-r="discard">Discard</button><span></span><button data-r="edit">Edit</button><button class="p" data-r="yes">${I.check}Yes</button>`}</div>`;
+    const input = box.querySelector('textarea');
+    const fit = () => { input.style.height = 'auto'; input.style.height = input.scrollHeight + 'px'; };
+    fit();
+    if (!editing) { input.onclick = () => drawReview(true); return; }
+    clearTimeout(reviewT); input.focus({ preventScroll: true });
+    input.setSelectionRange(input.value.length, input.value.length);
+    input.oninput = () => {
+      fit();
+      const v = clean(input.value), changed = v !== review.said;
+      box.querySelector('.rbar span').textContent = !v ? 'Type what you said' : changed ? 'LipSync will learn from this' : 'Fix any misread words';
+      const save = box.querySelector('.p'); save.disabled = !v; save.textContent = changed ? 'Save' : 'Looks right';
+    };
+    input.onkeydown = (e) => {
+      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); if (clean(input.value)) answer('save'); }
+      if (e.key === 'Escape') { e.preventDefault(); answer('cancel'); }
+    };
+  }
+  // Keep only the span that changed, as the app does.
+  function diff(from, to) {
+    const x = from.split(' '), y = to.split(' ');
+    let i = 0, j = 0;
+    while (i < x.length && i < y.length && x[i] === y[i]) i++;
+    while (j < x.length - i && j < y.length - i && x[x.length - 1 - j] === y[y.length - 1 - j]) j++;
+    return [x.slice(i, x.length - j).join(' '), y.slice(i, y.length - j).join(' ')];
+  }
+  function answer(k) {
+    if (!review) return;
+    const keyed = box.contains(document.activeElement);
+    if (k === 'close') { closeReview(); if (keyed) pill.focus({ preventScroll: true }); return; }
+    if (k === 'edit') return drawReview(true);
+    if (k === 'cancel') { drawReview(false); if (keyed) box.querySelector('[data-r="edit"]').focus({ preventScroll: true }); return expire(); }
+    const { said, entry } = review;
+    let msg = 'Got it';
+    if (k === 'discard') { history = history.filter((h) => h !== entry); msg = 'Discarded'; }
+    if (k === 'save') {
+      const v = clean(box.querySelector('textarea').value);
+      if (v !== said) {
+        const d = diff(said, v);
+        learned = [d, ...learned.filter((l) => l[0] !== d[0] || l[1] !== d[1])];
+        entry.text = expand(v); msg = 'Correction saved';
+      }
+    }
+    const h = box.offsetHeight;
+    closeReview(); render(); live.textContent = msg;
+    if (keyed) pill.focus({ preventScroll: true });
+    box.innerHTML = `<div class="res${k === 'discard' ? ' gone' : ''}" style="min-height:${h - 32}px">${k === 'discard' ? I.trash : I.check}${msg}</div>`; box.hidden = false;
+    reviewT = setTimeout(closeReview, 900);
+  }
+  box.onclick = (e) => { const b = e.target.closest('[data-r]'); if (b) answer(b.dataset.r); };
+  box.onkeydown = (e) => { if (e.key === 'Escape' && !e.defaultPrevented) answer('close'); };
+
   let free = false;
   function step() {
     if (shown < words.length) {
@@ -170,7 +255,7 @@
   }
   function start(isFree) {
     if (phase !== 'idle' || !connected) return false;
-    stop();
+    stop(); if (!box.hidden) closeReview();
     words = SAY[n++ % SAY.length].split(' '); shown = 0; free = isFree;
     setPhase('reading'); drawPlate();
     tick = setInterval(step, 280); cap = setTimeout(finish, 7500);
@@ -180,14 +265,14 @@
     if (phase !== 'reading') return;
     stop(); shown = words.length; setPhase('finishing'); drawPlate();
     fin = setTimeout(() => {
-      const said = words.join(' '), rule = RULES.find((r) => r[0] === said);
-      const text = rule ? rule[1] : said;
+      const said = improve ? recall(words.join(' ')) : words.join(' '), text = expand(said);
       history = [{ text, at: new Date() }, ...history].slice(0, 50);
       setPhase('idle'); drawPlate(true);
       if (section !== 'shortcuts') render(section === 'history');
       if (!auto) live.textContent = text;
       stage.classList.add('done'); L.done = 1;
       back = setTimeout(() => stage.classList.remove('done'), 1200);
+      if (improve) { stage.classList.remove('done'); ask(said, history[0]); }
       if (auto && ++played < SAY.length) autoT = setTimeout(autoplay, 3200);
     }, reduced ? 150 : 650);
   }
