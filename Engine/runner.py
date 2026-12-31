@@ -19,6 +19,8 @@ ROOT = Path(__file__).resolve().parent
 SIDE = 88
 PAIR_SIZE = SIDE * SIDE * 2
 MIN_FRAMES, MAX_FRAMES = 10, 200
+# MLX otherwise keeps freed GPU buffers for every clip length it has seen.
+GPU_CACHE_BYTES = 1 << 30
 CORRECTIONS = Path.home() / "Library" / "Application Support" / "LipSync" / "Corrections.json"
 RECENT_READINGS = 16
 MAX_FEEDBACK_READINGS, MAX_ID, MAX_FEEDBACK_BYTES = 8, 16, 4096
@@ -100,20 +102,38 @@ def _adjustment(memory, text, features):
 
 class LiveReader:
     """FLARE's native attention decoder supplies every word, including drafts."""
+    streams = None
 
     def __init__(self, root: Path):
+        import mlx.core as mx
         from plain import Plain
         from rerank import Reranker
-        from visual import Visual
+        from visual import StreamCache, Visual
 
+        mx.set_cache_limit(GPU_CACHE_BYTES)
         self.visual = Visual(root / "visual.safetensors")
+        self.streams = StreamCache(self.visual)
         self.decoder = Plain(root / "visual.safetensors")
         self.reranker = Reranker(root / "qwen35-9b")
 
+    def _encode(self, lips, face, *, draft=False):
+        """Encode the original views. Drafts leave features for the next, longer request."""
+        cache = self.streams
+        if cache is not None and cache.visual is self.visual:
+            return cache.encode(lips, face, keep=draft)
+        self._forget()
+        return self.visual.encode(lips, face=face)
+
+    def _forget(self):
+        if self.streams is not None:
+            self.streams.clear()
+
     def transcribe(self, lips, face, *, refine=True) -> str:
         if not motion_gate(lips):
+            if refine:
+                self._forget()
             return ""
-        features = self.visual.encode(lips, face=face)
+        features = self._encode(lips, face, draft=not refine)
         if not refine:
             draft = self.decoder.decode(features, beam=6)
             return "" if "<unk>" in draft else " ".join(draft.split())
@@ -127,8 +147,9 @@ class LiveReader:
     def evidence(self, lips, face=None):
         """Encode and search both views once. `choose` can then reuse the result."""
         if not motion_gate(lips):
+            self._forget()
             return None
-        features = self.visual.encode(lips, face=face)
+        features = self._encode(lips, face)
         first = list(self.decoder.candidates(features, beam=12))
         adjusted, second = None, []
         if first:
