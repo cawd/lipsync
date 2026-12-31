@@ -133,48 +133,33 @@ struct CursorInsertion {
         // Rich web editors can acknowledge an AX write without updating their
         // input model. Deliver real text input events to the pinned process.
         if !web, AXUIElementIsAttributeSettable(field, key, &writable) == .success, writable.boolValue {
-            if text.utf16.count > Self.directPiece {
-                let outcome = await writePieces(text, limit: Self.directPiece) { piece, _ in
-                    // A large write can outlast the usual 100 ms. Waiting for
-                    // the caret after a timeout never repeats the write.
-                    AXUIElementSetMessagingTimeout(field, 1)
-                    let status = AXUIElementSetAttributeValue(field, key, piece as CFString)
-                    AXUIElementSetMessagingTimeout(field, 0.10)
-                    switch status {
-                    case .success, .cannotComplete: return .sent
-                    case .attributeUnsupported, .notImplemented: return .unsupported
-                    default: return .failed
-                    }
-                }
-                guard outcome == .unsupported else { return outcome.issue }
-            } else {
-                let status = AXUIElementSetAttributeValue(field, key, text as CFString)
-                if status == .success { return await confirm(text) }
-                guard status == .attributeUnsupported || status == .notImplemented else { return Self.unconfirmed }
-            }
+            let status = AXUIElementSetAttributeValue(field, key, text as CFString)
+            if status == .success { return await confirm(text) }
+            guard status == .attributeUnsupported || status == .notImplemented else { return Self.unconfirmed }
         }
         for _ in 0..<12 {
             if Self.modifiersUp { break }
             try? await Task.sleep(for: .milliseconds(20))
         }
-        if text.utf16.count > Self.typedPiece {
-            guard CGPreflightPostEventAccess(), Self.typable(text),
-                  let source = CGEventSource(stateID: .privateState) else { return Self.unsupported }
-            guard unchanged() else { return Self.changed }
-            return await writePieces(text, limit: Self.typedPiece) { piece, first in
+        guard CGPreflightPostEventAccess(), let plan = Self.plan(text, single: web),
+              let source = CGEventSource(stateID: .privateState) else { return Self.unsupported }
+        guard unchanged() else { return Self.changed }
+        let target = PieceTarget(
+            safe: safe,
+            focused: focused,
+            read: { Position(caret: field.caret, length: field.attribute(kAXNumberOfCharactersAttribute) as? Int) },
+            write: { piece, first in
                 guard let chunks = Self.chunks(piece, single: web) else { return .failed }
                 switch await type(chunks, from: source, patient: true) {
                 case nil: return .sent
                 case Self.changed where first: return .changed
                 default: return .failed
                 }
-            }.issue
+            })
+        return await Self.run(plan, from: Position(caret: caret, length: length), pieces: target) { chunks in
+            if let issue = await type(chunks, from: source) { return issue }
+            return await confirm(text)
         }
-        guard CGPreflightPostEventAccess(), let chunks = Self.chunks(text, single: web),
-              let source = CGEventSource(stateID: .privateState) else { return Self.unsupported }
-        guard unchanged() else { return Self.changed }
-        if let issue = await type(chunks, from: source) { return issue }
-        return await confirm(text)
     }
 
     private func type(_ chunks: [[UInt16]], from source: CGEventSource, patient: Bool = false) async -> String? {
@@ -217,38 +202,35 @@ struct CursorInsertion {
             NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
     }
 
-    private func writePieces(_ text: String, limit: Int,
-                             write: @escaping @MainActor (String, Bool) async -> Delivery) async -> Outcome {
-        let target = PieceTarget(
-            safe: safe,
-            focused: focused,
-            read: { Position(caret: field.caret, length: field.attribute(kAXNumberOfCharactersAttribute) as? Int) },
-            write: write)
-        return await Self.deliver(Self.pieces(text, limit: limit), from: Position(caret: caret, length: length),
-                                  to: target)
+    static let singleLimit = 4096
+    static let typedPiece = 1024
+
+    enum Plan: Equatable {
+        case single([[UInt16]])
+        case pieces([String])
     }
 
-    static let typedPiece = 1024
-    static let directPiece = 4096
+    /// Some editors accept text without reporting exact caret movement, so
+    /// anything that fit in one insertion before still goes in whole.
+    static func plan(_ text: String, single: Bool) -> Plan? {
+        if text.utf16.count <= singleLimit { return chunks(text, single: single).map(Plan.single) }
+        return typable(text) ? .pieces(pieces(text, limit: typedPiece)) : nil
+    }
+
+    static func run(_ plan: Plan, from origin: Position, pieces target: PieceTarget,
+                    single: ([[UInt16]]) async -> String?) async -> String? {
+        switch plan {
+        case .single(let chunks): await single(chunks)
+        case .pieces(let pieces): await deliver(pieces, from: origin, to: target)
+        }
+    }
 
     struct Position: Equatable {
         var caret: Int?
         var length: Int?
     }
 
-    enum Delivery { case sent, unsupported, changed, failed }
-
-    enum Outcome: Equatable {
-        case done, unsupported, changed, unconfirmed
-        @MainActor var issue: String? {
-            switch self {
-            case .done: nil
-            case .unsupported: CursorInsertion.unsupported
-            case .changed: CursorInsertion.changed
-            case .unconfirmed: CursorInsertion.unconfirmed
-            }
-        }
-    }
+    enum Delivery { case sent, changed, failed }
 
     struct PieceTarget {
         var safe: @MainActor () -> Bool
@@ -260,15 +242,14 @@ struct CursorInsertion {
 
     /// Write consecutive pieces, each only after the previous one moved the
     /// caret by its exact size. Stop at the first doubt and never resend.
-    static func deliver(_ pieces: [String], from origin: Position, to target: PieceTarget) async -> Outcome {
+    static func deliver(_ pieces: [String], from origin: Position, to target: PieceTarget) async -> String? {
         let step = 15, stall = 1500, limit = 10_000
         var start = origin
         for (index, piece) in pieces.enumerated() {
             switch await target.write(piece, index == 0) {
             case .sent: break
-            case .unsupported where index == 0: return .unsupported
-            case .changed where index == 0: return .changed
-            default: return .unconfirmed
+            case .changed where index == 0: return changed
+            default: return unconfirmed
             }
             let size = piece.utf16.count
             let last = index == pieces.count - 1
@@ -279,7 +260,7 @@ struct CursorInsertion {
                 await target.pause(.milliseconds(step))
                 waited += step
                 idle += step
-                guard target.safe() else { return .unconfirmed }
+                guard target.safe() else { return unconfirmed }
                 guard target.focused() else { continue }
                 let now = target.read()
                 // Continue only from a known caret, never over a selection.
@@ -291,10 +272,10 @@ struct CursorInsertion {
                     idle = 0
                 }
             }
-            guard let end = confirmed else { return .unconfirmed }
+            guard let end = confirmed else { return unconfirmed }
             start = end
         }
-        return .done
+        return nil
     }
 
     /// Split on character boundaries. Prefer ending on the last letter of a
@@ -356,7 +337,7 @@ struct CursorInsertion {
     }
 
     static func chunks(_ text: String, single: Bool = false) -> [[UInt16]]? {
-        guard !text.isEmpty, text.utf16.count <= 4096,
+        guard !text.isEmpty, text.utf16.count <= singleLimit,
               !text.unicodeScalars.contains(where: {
                   $0.properties.generalCategory == .control || CharacterSet.newlines.contains($0)
                     || (0xF700...0xF8FF).contains($0.value)
