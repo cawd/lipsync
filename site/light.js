@@ -3,8 +3,8 @@
 (function () {
   const FRAG = `precision highp float;
 uniform vec2 uRes;
-uniform float uTime, uLive, uPulse, uDone, uIntro, uScale, uTop, uWide, uClimb, uGrain;
-uniform vec2 uCenter, uTouch;
+uniform float uTime, uLive, uDone, uIntro, uScale, uTop, uWide, uClimb, uGrain;
+uniform vec2 uCenter;
 
 const vec3 DEEP  = vec3(0.05,0.05,0.20);
 const vec3 IRIS  = vec3(0.45,0.34,1.0);
@@ -26,7 +26,7 @@ mat2 rot(float a){float s=sin(a),c=cos(a);return mat2(c,-s,s,c);}
 void silk(inout vec3 col, vec2 p, float x0, float w, float seed, vec3 a, vec3 b, vec3 hi, float alpha, float soft){
   float t = uTime;
   float y = p.y;
-  float c = x0 + (0.30+0.10*uLive)*sin(y*(0.9+0.5*fract(seed*0.37))+t*0.4+seed) + 0.08*sin(y*2.7-t*0.6+seed*2.3);
+  float c = x0 + 0.30*sin(y*(0.9+0.5*fract(seed*0.37))+t*0.4+seed) + 0.08*sin(y*2.7-t*0.6+seed*2.3);
   float tw = 0.5+0.5*sin(y*1.1-t*0.35+seed*1.7);
   float hw = w*(0.45+0.75*tw);
   float d = (p.x-c)/hw;           // -1 trailing edge, +1 leading edge
@@ -49,9 +49,6 @@ void main(){
   vec2 frag = gl_FragCoord.xy;
   vec2 p = (frag-uCenter)/uScale;
   float t = uTime;
-  vec2 tp = (uTouch-uCenter)/uScale;
-  vec2 dm = p-tp;
-  float near = exp(-dot(dm,dm)*2.5);
   float W = uWide;
 
   vec3 col = GROUND;
@@ -62,9 +59,8 @@ void main(){
 
   vec2 q = rot(-0.42)*vec2(p.x/mix(1.,W,0.75), p.y*0.8);
   q += 0.07*(vec2(noise(p*1.5+t*0.18),noise(p*1.5+9.-t*0.15))-0.5);
-  q.x += 0.10*near*(dm.x+0.3) + 0.05*uPulse*sin(q.y*3.+t*4.);
 
-  float g = 1.-0.10*uLive;
+  float g = 1.-0.02*uLive;
   vec2 q2 = rot(0.28)*q, q3 = rot(-0.25)*q;
   silk(col,q2,-1.85*g,0.60,1.0,DEEP,IRIS*0.75,BLUE,0.85,0.6);
   silk(col,q3, 1.80*g,0.60,7.0,DEEP,IRIS*0.8,mix(IRIS,BLUSH,0.6),0.85,0.6);
@@ -78,9 +74,8 @@ void main(){
   silk(col,q2, 0.30*g,0.30,11.2,mix(IRIS,CORAL,0.3)*0.8,mix(CORAL,BLUSH,0.35),PEARL,0.9,0.08);
   silk(col,q3, 0.00,0.16,12.7,IRIS*0.8,ICE,PEARL,0.9,0.04);
 
-  col = mix(col, col*vec3(0.75,1.05,1.0)+vec3(0.,0.08,0.06), uDone*0.5*glow(p,vec2(0.),vec2(1.4,0.9)));
-  col += IRIS*near*0.10;
-  col += ICE*uPulse*0.06*glow(p,vec2(0.),vec2(0.9,0.7));
+  col = mix(col, col*vec3(0.75,1.05,1.0)+vec3(0.,0.08,0.06), uDone*0.2*glow(p,vec2(0.),vec2(1.4,0.9)));
+  col += IRIS*uLive*0.03*glow(p,vec2(0.),vec2(1.2,0.9));
 
   // A calm clearing behind the copy; light climbs the sides around it.
   float wob = 0.12*(noise(vec2(p.x*1.3+t*0.1,p.y+1.))-0.5);
@@ -92,7 +87,7 @@ void main(){
   col = mix(col, col*0.45, glow(p,vec2(0.,uTop),vec2(1.0,0.16))*0.8);
   col = mix(GROUND,col,top*side*uIntro*mix(0.35,1.,navFade));
   col = col/(1.+max(col-0.92,0.)*0.8);
-  col += (hash(frag+fract(t)*91.)-0.5)*uGrain;
+  col += (hash(frag)-0.5)*uGrain;
   gl_FragColor = vec4(col,1.);
 }
 `;
@@ -116,8 +111,8 @@ void main(){
     const a = gl.getAttribLocation(pr, 'a');
     gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
     const U = {};
-    const F = ['uTime', 'uLive', 'uPulse', 'uDone', 'uIntro', 'uScale', 'uTop', 'uWide', 'uClimb', 'uGrain'];
-    for (const n of ['uRes', 'uCenter', 'uTouch', ...F]) U[n] = gl.getUniformLocation(pr, n);
+    const F = ['uTime', 'uLive', 'uDone', 'uIntro', 'uScale', 'uTop', 'uWide', 'uClimb', 'uGrain'];
+    for (const n of ['uRes', 'uCenter', ...F]) U[n] = gl.getUniformLocation(pr, n);
     let k = 1, budget = 700000, grain = 0.02;
     const dbg = gl.getExtension('WEBGL_debug_renderer_info');
     if (dbg && /swiftshader|llvmpipe|software/i.test(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL))) { budget = 90000; grain = 0.008; }
@@ -134,7 +129,6 @@ void main(){
         const H = canvas.height;
         for (const n of F) if (n !== 'uGrain') gl.uniform1f(U[n], n === 'uScale' ? s[n] * k : s[n]);
         gl.uniform2f(U.uCenter, s.cx * k, H - s.cy * k);
-        gl.uniform2f(U.uTouch, s.tx * k, H - s.ty * k);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       },
     };

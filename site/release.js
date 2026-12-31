@@ -1,8 +1,8 @@
 // Everything the site shows about releases. This file is public.
 window.RELEASE = {
   name: 'LipSync',
-  version: '1.0', // MARKETING_VERSION in LipSync.xcodeproj
-  build: '1',     // CURRENT_PROJECT_VERSION in LipSync.xcodeproj
+  version: '1.0', // Matches the app's marketing version
+  build: '1',     // Matches the app's build number
 
   // Set `url` to a public download to turn the button into a direct link.
   // While it is null, the button explains that the download is coming soon.
