@@ -13,7 +13,7 @@ build() {
     "$work/$out"
 }
 build session Shared/FaceFrame.swift Shared/ReadingWire.swift Shared/PairingStore.swift \
-    Mac/ReadingSession.swift Mac/SelfImprovement.swift Mac/TypedText.swift Tools/SelfImprovementCheck.swift
+    Mac/ReadingSession.swift Mac/WindowJoiner.swift Mac/SelfImprovement.swift Mac/TypedText.swift Tools/SelfImprovementCheck.swift
 build reader Shared/ReadingWire.swift Mac/ReaderProcess.swift Mac/SelfImprovement.swift \
     Tools/ReaderLearningCheck.swift
 build preferences Mac/LipPreferences.swift Mac/HoldShortcut.swift Tools/PreferencesCheck.swift

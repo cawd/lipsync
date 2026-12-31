@@ -1,5 +1,5 @@
 // Run both sides with sh Tools/test-phone-loopback.sh or just the Mac check with
-// xcrun swiftc -swift-version 6 Shared/{FaceFrame,ReadingWire,PairingStore}.swift Mac/{ReadingSession,SelfImprovement}.swift Tools/{TestPairingStore,ReadingSessionCheck}.swift -o /tmp/reading-check
+// xcrun swiftc -swift-version 6 Shared/{FaceFrame,ReadingWire,PairingStore}.swift Mac/{ReadingSession,WindowJoiner,SelfImprovement}.swift Tools/{TestPairingStore,ReadingSessionCheck}.swift -o /tmp/reading-check
 // /tmp/reading-check
 //
 // Exercise the production recording state machine and codec without an iPhone,
@@ -21,20 +21,34 @@ import simd
     static var holdFinals = false
     static var emptyDrafts = false
     static var filler = ""
+    static var timed = 0
+    static var script = [ScoredReading]()
+    static var anyFrames = false
     func warmUp() async throws {
         if Self.unavailable { throw CocoaError(.fileNoSuchFile) }
     }
     func cancel() { Self.cancellations += 1 }
     func retire() { cancel() }
     func transcribeLearning(_ clip: Data) async throws -> ScoredReading { fatalError("Self improvement is off") }
-    func learn(_ feedback: ReadingFeedback, readings: [String]) -> Task<Int?, Never> { fatalError() }
+    func learn(_ feedback: ReadingFeedback, readings: [String], kept: [[Int]] = []) -> Task<Int?, Never> { fatalError() }
+    func transcribeWindow(_ clip: Data, learn: Bool) async throws -> ScoredReading {
+        precondition(!learn)
+        Self.timed += 1
+        let text = try await transcribe(clip)
+        if !Self.script.isEmpty { return Self.script.removeFirst() }
+        // Place the label where no neighboring window can claim it.
+        let count = clip.count / ReadingWire.cropBytes
+        let at = Double(count == WindowJoiner.windowFrames ? WindowJoiner.windowFrames / 2 : count)
+        let words = text.split(whereSeparator: \.isWhitespace).count
+        return ScoredReading(text: text, times: Array(repeating: at, count: words))
+    }
     func corrections() async throws -> CorrectionPage { fatalError() }
     func removeCorrection(_ id: String) async throws { fatalError() }
     func clearCorrections() async throws { fatalError() }
     func transcribe(_ clip: Data, preview: Bool = false) async throws -> String {
         let stride = ReadingWire.cropBytes
         let count = clip.count / stride
-        precondition((10...200).contains(count) && clip.count == stride * count && !Self.busy)
+        precondition((10...WindowJoiner.limitFrames).contains(count) && clip.count == stride * count && !Self.busy)
         Self.busy = true
         defer { Self.busy = false }
         if !preview && Self.failures > 0 {
@@ -47,14 +61,17 @@ import simd
         }
         let size = stride / 2
         let start = clip[0]
-        for index in 0..<count {
-            precondition(clip[index * stride] == start &+ UInt8(index))
-            precondition(clip[index * stride + size] == start &+ UInt8(index + 1))
+        for index in 0..<(Self.anyFrames ? 0 : count) {
+            precondition(clip[index * stride] == start &+ UInt8(truncatingIfNeeded: index))
+            precondition(clip[index * stride + size] == start &+ UInt8(truncatingIfNeeded: index + 1))
         }
         if preview {
             Self.previews.append(count)
             while Self.delay { await Task.yield() }
-            return Self.emptyDrafts ? "" : "Draft \(count)"
+            if Self.emptyDrafts { return "" }
+            // A draft after a window begins inside it. Only its last word is new.
+            if start != 0 && count > WindowJoiner.overlapFrames { return "old old old old old Draft" }
+            return "Draft \(count)"
         }
         Self.calls += 1
         Self.windows.append((start, count))
@@ -76,6 +93,21 @@ import simd
     func resetConnection() { resets += 1 }
     func take() -> Data { sent.removeFirst() }
 }
+
+// Layout of a long reading, so these checks follow the chosen window size.
+private let W = WindowJoiner.windowFrames
+private let S = W - WindowJoiner.overlapFrames
+private let due = W + WindowJoiner.lookaheadFrames
+private func tail(_ total: Int) -> Int {
+    var joiner = WindowJoiner()
+    return joiner.remaining(Data(count: total * ReadingWire.cropBytes)).last!.count
+}
+private func layout(_ total: Int) -> [Int] {
+    var joiner = WindowJoiner()
+    return joiner.remaining(Data(count: total * ReadingWire.cropBytes)).map(\.count)
+}
+private func labels(_ total: Int) -> String { layout(total).map { "Final \($0)" }.joined(separator: " ") }
+private let F = "Final \(W)"
 
 @main struct ReadingSessionCheck {
     @MainActor static func main() async throws {
@@ -574,24 +606,29 @@ import simd
         try await expectReady()
         precondition(session.history.isEmpty && inserted.isEmpty)
 
-        // Two seven-second windows and the shortest valid tail. The worker
-        // sees every sample exactly once in a final pass. Only the Mac gets
-        // the saved replacement, and it inserts the complete phrase once.
+        // A reading that fits in one window never asks for word times.
+        precondition(ReaderProcess.timed == 0)
+        // Two full windows and the shortest valid tail. Neighboring windows
+        // overlap. Only the Mac gets the saved replacement, and it inserts
+        // the complete phrase once.
         ReaderProcess.windows = []
         let long = try begin(fromPhone: true)
-        for n in 0..<185 { try sample(long, UInt64(n)) }
+        for n in 0..<due { try sample(long, UInt64(n)) }
         try await expectCaption(long, "Draft 16")
-        try await expectCaption(long, "Final 175")
+        try await expectCaption(long, F)
         precondition(session.history.isEmpty && inserted.isEmpty)
-        for n in 185..<191 { try sample(long, UInt64(n)) }
-        try await expectCaption(long, "Final 175 Draft 16")
-        for n in 191..<360 { try sample(long, UInt64(n)) }
+        for n in due..<(W + 25) { try sample(long, UInt64(n)) }
+        await waitUntil { !receiver.sent.isEmpty }
+        guard case .caption(_, let drafted, false) = try phone.receive(receiver.take()) else { fatalError() }
+        precondition(drafted.hasPrefix(F + " ") && drafted.hasSuffix(" Draft") && ReaderProcess.previews.last == 75)
+        let total = due + S
+        for n in (W + 25)..<total { try sample(long, UInt64(n)) }
         try send(.end(long))
-        let result = "Final 175 Final 175 Final 10"
+        let result = "\(F) \(F) Final \(tail(total))"
         try await expectCaption(long, result, final: true)
         try await expectReady()
-        precondition(ReaderProcess.windows.map(\.start) == [0, 175, 94])
-        precondition(ReaderProcess.windows.map(\.count) == [175, 175, 10])
+        precondition(ReaderProcess.windows.map(\.start) == [0, S, total - tail(total)].map { UInt8(truncatingIfNeeded: $0) })
+        precondition(ReaderProcess.windows.map(\.count) == [W, W, tail(total)] && ReaderProcess.timed == 3)
         precondition(inserted == ["private expansion of " + result] && session.history.map(\.text) == inserted)
 
         let failedFinal = try begin()
@@ -614,7 +651,7 @@ import simd
         try expectStop(overrun)
         try send(.end(overrun))
         ReaderProcess.delay = false
-        try await expectCaption(overrun, "Final 175 Final 175", final: true)
+        try await expectCaption(overrun, labels(350), final: true)
         try await expectReady()
         precondition(inserted.count == 1 && session.history.count == 2 && session.stoppedEarly)
         precondition(session.insertionIssue?.hasPrefix("The reader fell behind.") == true)
@@ -749,7 +786,7 @@ import simd
         }
         func commit() async throws {
             let before = ReaderProcess.windows.count
-            try feed(185)
+            try feed(due)
             await wait { ReaderProcess.windows.count > before && !ReaderProcess.busy }
             try await Task.sleep(for: .milliseconds(5))
             drain()
@@ -767,9 +804,9 @@ import simd
         for how in ["phone", "shortcut", "pill"] {
             try start(how)
             try await commit()
-            try feed(100)
+            try feed(90)
             try await finish()
-            precondition(inserted.last == "Final 175 Final 110" && session.insertionIssue == nil)
+            precondition(inserted.last == "\(F) Final \(tail(due + 90))" && session.insertionIssue == nil)
         }
         precondition(inserted.count == 3)
 
@@ -781,6 +818,34 @@ import simd
         ReaderProcess.filler = ""
         try await finish()
         precondition(inserted.last!.utf8.count > 70_000)
+
+        // Words read twice in the shared frames are typed once. A run that
+        // follows a gap is never joined with the one before.
+        let second = W + 60
+        let shared = Double(second - tail(second)), middle = (shared + Double(W)) / 2
+        func overlapping() -> [ScoredReading] {
+            [ScoredReading(text: "see you at noon", times: [20, 60, middle - 15, middle + 15]),
+             ScoredReading(text: "at noon tomorrow", times: [middle - 14 - shared, middle + 16 - shared,
+                                                             Double(W + 30) - shared])]
+        }
+        try start("shortcut")
+        ReaderProcess.script = overlapping()
+        try await commit()
+        precondition(session.transcript == "see you at noon")
+        try feed(second - due)
+        try await finish()
+        precondition(inserted.last == "see you at noon tomorrow")
+        inserted.removeLast()
+        try start("shortcut")
+        ReaderProcess.script = overlapping() + [ScoredReading(text: "at noon", times: [5, 30])]
+        try feed(second)
+        time += 1
+        try feed(due)
+        try await finish()
+        precondition(inserted.last == "see you at noon tomorrow at noon Final \(tail(due))", inserted.last!)
+        inserted.removeLast()
+        session.removeHistory(session.history[0])
+        session.removeHistory(session.history[0])
 
         // A lost face, a new track and a hiccup each close the current run.
         try start("shortcut")
@@ -809,7 +874,7 @@ import simd
         try send(.reject(id))
         await wait { session.phase == .ready }
         drain()
-        precondition(finals.last == "Final 175 Final 10" && session.history.first?.text == finals.last)
+        precondition(finals.last == labels(due) && session.history.first?.text == finals.last)
         precondition(session.insertionIssue?.contains("saved in History") == true && inserted.count == typed)
 
         // One failed window is retried. A second failure keeps earlier text.
@@ -818,10 +883,10 @@ import simd
         try await commit()
         precondition(session.phase == .recording)
         ReaderProcess.failures = 1
-        try feed(175)
+        try feed(S)
         await wait { session.phase == .finishing }
         try await finish()
-        precondition(finals.last == "Final 175" && inserted.count == typed)
+        precondition(finals.last == F && inserted.count == typed)
         precondition(session.insertionIssue?.hasPrefix("The reader stopped working.") == true)
 
         try start("pill")
@@ -838,6 +903,15 @@ import simd
         await wait { session.phase == .ready }
         drain()
         precondition(session.history.count == saved && finals.last == "")
+
+        // A longer fault before the first window is finished keeps the text.
+        try start("shortcut")
+        try feed(200)
+        try send(.reject(id))
+        await wait { session.phase == .ready }
+        drain()
+        precondition(finals.last == "Final 200" && session.history.count == saved + 1 && inserted.count == typed)
+        saved += 1
 
         // Discarding drops everything, while recording and while decoding.
         try start("pill")
@@ -862,16 +936,17 @@ import simd
         try await commit()
         session.disconnected()
         saved += 1
-        precondition(session.history.count == saved && session.history.first?.text == "Final 175")
+        precondition(session.history.count == saved && session.history.first?.text == F)
         precondition(session.message == ReadingSession.connectionEnded && inserted.count == typed)
         try await connect()
-        await wait { session.history.first?.text == "Final 175 Final 10" }
+        await wait { session.history.first?.text == labels(due) }
         precondition(session.history.count == saved)
         precondition(session.stoppedEarly && session.insertionIssue?.hasPrefix("The connection ended.") == true)
         // The window in flight and the backlog survive a disconnect too.
         try start("shortcut")
         ReaderProcess.holdFinals = true
-        try feed(400)
+        let backlog = W + S + 50
+        try feed(backlog)
         await wait { ReaderProcess.windows.count == 1 }
         time += 1
         try feed(20)
@@ -879,9 +954,30 @@ import simd
         ReaderProcess.holdFinals = false
         try await connect()
         saved += 1
-        await wait { session.history.first?.text == "Final 175 Final 175 Final 50 Final 20" }
+        await wait { session.history.first?.text == labels(backlog) + " Final 20" }
         precondition(session.history.count == saved && inserted.count == typed)
         precondition(session.insertionIssue?.hasPrefix("The connection ended.") == true)
+        // Leftover video is joined like a live reading, both with text saved
+        // before the disconnect and with the window that was in flight.
+        for inFlight in [false, true] {
+            try start("shortcut")
+            ReaderProcess.script = overlapping()
+            if inFlight {
+                ReaderProcess.holdFinals = true
+                try feed(second)
+                await wait { ReaderProcess.windows.count == 1 }
+            } else {
+                try await commit()
+                try feed(second - due)
+            }
+            session.disconnected()
+            if !inFlight { precondition(session.history.first?.text == "see you at noon") }
+            ReaderProcess.holdFinals = false
+            try await connect()
+            await wait { session.history.first?.text == "see you at noon tomorrow" }
+            precondition(ReaderProcess.windows.count == 2 && session.history.count == saved + 1)
+            session.removeHistory(session.history[0])
+        }
         // So does a final pass that was still running.
         try start("phone")
         ReaderProcess.holdFinals = true
@@ -900,22 +996,41 @@ import simd
         // and each interrupted reading keeps its own entry in order.
         try start("shortcut")
         ReaderProcess.holdFinals = true
-        try feed(400)
+        try feed(backlog)
         await wait { ReaderProcess.windows.count == 1 }
         session.disconnected()
         try await connect()
         try start("phone")
         try feed(20)
         ReaderProcess.holdFinals = false
-        await wait { session.history.first?.text == "Final 175" }
+        await wait { session.history.first?.text == F }
         try await Task.sleep(for: .milliseconds(10))
         precondition(ReaderProcess.windows.isEmpty)
         try await finish()
-        await wait { session.history[1].text == "Final 175 Final 175 Final 50" }
+        await wait { session.history[1].text == labels(backlog) }
         precondition(session.history[0].text == "Final 20" && inserted.last == "Final 20")
+        // Its notice does not attach to the newer reading, even when the
+        // leftover text is first saved after that reading finished.
+        precondition(session.insertionIssue == nil && !session.stoppedEarly)
         try start("shortcut")
         ReaderProcess.holdFinals = true
-        try feed(400)
+        ReaderProcess.script = [ScoredReading(text: "")]
+        try feed(backlog)
+        await wait { ReaderProcess.windows.count == 1 }
+        session.disconnected()
+        try await connect()
+        try start("phone")
+        try feed(20)
+        ReaderProcess.holdFinals = false
+        await wait { ReaderProcess.script.isEmpty && !ReaderProcess.busy }
+        try await finish()
+        let late = String(labels(backlog).dropFirst(F.count + 1))
+        await wait { session.history[1].text == late }
+        precondition(session.history[0].text == "Final 20" && session.insertionIssue == nil && !session.stoppedEarly)
+        inserted.removeLast()
+        try start("shortcut")
+        ReaderProcess.holdFinals = true
+        try feed(backlog)
         await wait { ReaderProcess.windows.count == 1 }
         session.disconnected()
         try await connect()
@@ -925,11 +1040,11 @@ import simd
         session.disconnected()
         try await connect()
         ReaderProcess.holdFinals = false
-        await wait { session.history.prefix(2).map(\.text) == ["Final 30", "Final 175 Final 175 Final 50"] }
+        await wait { session.history.prefix(2).map(\.text) == ["Final 30", labels(backlog)] }
         // Clearing History also drops what is still waiting.
         try start("shortcut")
         ReaderProcess.holdFinals = true
-        try feed(400)
+        try feed(backlog)
         await wait { ReaderProcess.windows.count == 1 }
         session.disconnected()
         try await connect()
@@ -982,20 +1097,20 @@ import simd
         session.timing.backlogFrames = 600
         try start("shortcut")
         ReaderProcess.holdFinals = true
-        try feed(185)
+        try feed(due)
         await wait { ReaderProcess.busy }
         try feed(601)
         drain()
-        precondition(stops == 1 && session.frameCount == 775)
+        precondition(stops == 1 && session.frameCount == W + 600)
         try send(.end(id))
         ReaderProcess.holdFinals = false
         await wait { session.phase == .ready }
         drain()
-        precondition(ReaderProcess.windows.map(\.count) == [175, 175, 175, 175, 75] && inserted.count == typedNow + 2)
+        precondition(ReaderProcess.windows.map(\.count) == layout(W + 600) && inserted.count == typedNow + 2)
         // Falling behind pauses drafts until the reader catches up.
         try start("shortcut")
         ReaderProcess.holdFinals = true
-        try feed(185)
+        try feed(due)
         await wait { ReaderProcess.busy }
         try feed(90)
         ReaderProcess.previews = []
@@ -1004,7 +1119,7 @@ import simd
         try feed(20)
         try await Task.sleep(for: .milliseconds(20))
         precondition(ReaderProcess.previews.isEmpty)
-        try feed(70)
+        try feed(S - 105)
         await wait { ReaderProcess.windows.count == 2 }
         try await Task.sleep(for: .milliseconds(10))
         try feed(10)
@@ -1035,6 +1150,44 @@ import simd
         await wait { session.phase == .finishing }
         try await finish()
         precondition(session.insertionIssue?.hasPrefix("Stopped after no words") == true)
+
+        // Speech in finished windows keeps a hands-free reading alive.
+        // Words seen only in the shared frames do not.
+        ReaderProcess.anyFrames = true
+        func moving(_ count: Int) throws {
+            let side = ReadingWire.cropWidth
+            for _ in 0..<count {
+                var pair = Data(repeating: 100, count: ReadingWire.cropBytes)
+                if (sequence / 4) % 2 == 1 {
+                    for row in 28..<60 {
+                        let at = side * side + row * side
+                        pair.replaceSubrange((at + 16)..<(at + 72), with: repeatElement(UInt8(160), count: 56))
+                    }
+                }
+                try send(.sample(holdID: id, sequence: sequence, timestamp: time, fitGeneration: fit, cropPair: pair))
+                sequence += 1
+                time += 0.04
+            }
+        }
+        func window(_ text: String, at: Double) async throws {
+            let before = ReaderProcess.windows.count
+            ReaderProcess.script = [ScoredReading(text: text, times: Array(repeating: at, count: 4))]
+            try moving(before == 0 ? due : S)
+            await wait { ReaderProcess.windows.count > before && !ReaderProcess.busy }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        session.timing.unattended = .milliseconds(400)
+        try start("pill")
+        for text in ["see you at noon", "bring the blue folder", "call me after lunch", "we leave on friday"] {
+            try await window(text, at: Double(W / 2))
+            try await Task.sleep(for: .milliseconds(150))
+            precondition(session.phase == .recording)
+        }
+        try await window("only in shared frames", at: 2)
+        await wait { session.phase == .finishing }
+        try await finish()
+        precondition(session.insertionIssue?.hasPrefix("Stopped after no words") == true)
+        ReaderProcess.anyFrames = false
         ReaderProcess.emptyDrafts = false
         session.disconnected()
 

@@ -17,9 +17,13 @@ check_phone_stream
 check_phone_stream -D APPCLIP
 xcrun swiftc -swift-version 6 -target "$(uname -m)-apple-macosx15.0" \
     -module-cache-path "$work/cache" \
-    Shared/FaceFrame.swift Shared/ReadingWire.swift Shared/PairingStore.swift Mac/ReadingSession.swift Mac/SelfImprovement.swift \
+    Shared/FaceFrame.swift Shared/ReadingWire.swift Shared/PairingStore.swift Mac/ReadingSession.swift Mac/WindowJoiner.swift Mac/SelfImprovement.swift \
     Tools/TestPairingStore.swift Tools/ReadingSessionCheck.swift -o "$work/session"
 "$work/session"
+xcrun swiftc -swift-version 6 -target "$(uname -m)-apple-macosx15.0" \
+    -module-cache-path "$work/cache" \
+    Shared/ReadingWire.swift Mac/WindowJoiner.swift Tools/WindowJoinerCheck.swift -o "$work/joiner"
+"$work/joiner"
 xcrun swiftc -swift-version 6 -target "$(uname -m)-apple-macosx15.0" \
     -module-cache-path "$work/cache" \
     Phone/ReadingTouch.swift Tools/ReadingTouchCheck.swift -o "$work/touch"

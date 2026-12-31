@@ -349,9 +349,9 @@ def test_learning_releases_pixels():
 def test_cli_accepts_corrections_path(monkeypatch, tmp_path):
     seen = []
     monkeypatch.setattr(sys, "argv", ["runner.py", "--corrections", str(tmp_path / "c.json")])
-    monkeypatch.setattr(runner, "LiveReader", lambda root: None)
+    monkeypatch.setattr(runner, "LiveReader", lambda root: SimpleNamespace(idle=lambda: None))
     monkeypatch.setattr(runner, "serve", lambda reader, source, sink, learning: seen.append(learning.path))
-    monkeypatch.setattr(sys, "stdin", SimpleNamespace(buffer=None))
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(fileno=lambda: 0))
     monkeypatch.setattr(sys, "stdout", SimpleNamespace(buffer=None))
     runner.main()
     assert seen == [tmp_path / "c.json"]

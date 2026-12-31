@@ -2,12 +2,14 @@ import Foundation
 import Observation
 
 /// One final window from the reader. The extra fields exist only when the
-/// request asked to learn and the engine supplied them.
+/// request asked to learn or to time its words and the engine supplied them.
 struct ScoredReading: Equatable, Sendable {
     var text: String
     var confidence: Double? = nil
     var low = false
     var reading: String? = nil
+    /// The frame within the window at which each word falls.
+    var times: [Double]? = nil
 }
 
 enum ReadingFeedback: Equatable, Sendable {
@@ -58,8 +60,30 @@ struct ReviewEvidence {
     private(set) var low = false
     private var complete = true
     private var windows = 0
+    // Parallel to `readings`: the words each window contributed.
+    private var spans = [(kept: Range<Int>, total: Int)]()
+    private var latestContributed = false
 
-    mutating func add(_ window: ScoredReading, silent: Bool = false) {
+    /// Word ranges to send with feedback, or empty when every window is whole.
+    var kept: [[Int]] {
+        spans.allSatisfy { $0.kept == 0..<$0.total } ? [] : spans.map { [$0.kept.lowerBound, $0.kept.upperBound] }
+    }
+
+    /// A later, overlapping window replaced the end of the latest one.
+    mutating func trimLatest(to end: Int) {
+        guard latestContributed, let span = spans.last else { return }
+        let start = min(span.kept.lowerBound, end)
+        if start == end {
+            readings.removeLast()
+            spans.removeLast()
+            latestContributed = false
+        } else {
+            spans[spans.count - 1].kept = start..<end
+        }
+    }
+
+    mutating func add(_ window: ScoredReading, silent: Bool = false, kept: Range<Int>? = nil, total: Int = 0) {
+        latestContributed = false
         // Silence before the first words need not be remembered.
         guard complete, !(silent && readings.isEmpty) else { return }
         windows += 1
@@ -70,6 +94,8 @@ struct ReviewEvidence {
               let score = window.confidence, score.isFinite,
               readings.count < ReviewLimits.maxReadings else { return drop() }
         readings.append(id)
+        spans.append((kept ?? 0..<total, total))
+        latestContributed = true
         confidence = min(confidence, min(max(score, 0), 1))
         low = low || window.low
     }
@@ -82,6 +108,8 @@ struct ReviewEvidence {
     private mutating func drop() {
         complete = false
         readings = []
+        spans = []
+        latestContributed = false
     }
 
     func reviewable(_ phrase: String) -> Bool {
@@ -99,6 +127,7 @@ struct PhraseReview: Identifiable, Equatable {
     let phrase: String
     let confidence: Double
     let readings: [String]
+    var kept = [[Int]]()
 }
 
 /// What became of a phrase typed while Self improvement is on.
