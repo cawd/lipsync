@@ -12,32 +12,33 @@ window.RELEASE = {
     notify: null, // optional link for updates, e.g. 'mailto:…' or a waitlist URL
   },
 
-  // The "New" badge above the headline. Set to null to hide it.
-  highlight: 'Wireless lip reading over local Wi-Fi',
+  // The "New" badge above the headline. `note` is the id of the changelog
+  // note it points to. Set `highlight` to null to hide the badge.
+  highlight: { text: 'Learns from your corrections', note: 'self-improvement' },
 
   requirements: {
-    mac: 'macOS 15 or later on Apple silicon',
+    summary: ['macOS 15+', 'iPhone with Face ID'], // Shown under the download button
     list: [
-      ['iPhone', 'iOS 18 or later with a TrueDepth camera'],
-      ['Storage', 'About 12 GB free during setup'],
+      ['Mac', 'Apple silicon, macOS 15 or later'],
+      ['iPhone', 'iPhone with Face ID, iOS 18 or later'],
+      ['Storage', 'About 12 GB free for setup, including 6.8 GB of models'],
       ['Connection', 'Both devices on the same Wi-Fi'],
       ['Language', 'English'],
     ],
   },
 
-  // Newest first.
+  // Newest first. Each note is [lead, detail] or [lead, detail, id].
   changelog: [
     {
       version: '1.0',
       date: '2026-12-31',
       notes: [
-        'Dictate silently and have the text typed at your cursor',
-        'Your iPhone connects to your Mac over Wi-Fi and reconnects on its own',
-        'Live captions while you dictate',
-        'Shortcuts that expand a few words into a full message',
-        'Optional self improvement that learns from your corrections',
-        'Typing for very long readings in browsers, with long entries collapsed in History',
-        'History of your last 50 phrases, kept on your Mac',
+        ['Silent dictation.', 'Live captions as you mouth a phrase, then the text is typed at your cursor.'],
+        ['Self improvement.', 'Correct a misread word and LipSync remembers it next time. Off until you turn it on.', 'self-improvement'],
+        ['No time limit.', 'Keep reading for as long as you like. Long readings type through in full, and finished text is kept if the connection drops.'],
+        ['Shortcuts.', 'A few words expand into a full message.'],
+        ['Wireless pairing.', 'Your iPhone connects over Wi-Fi and reconnects on its own.'],
+        ['History.', 'Your last 50 phrases, kept on your Mac.'],
       ],
     },
   ],

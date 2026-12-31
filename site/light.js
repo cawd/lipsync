@@ -1,93 +1,116 @@
-// Procedural light: silk folds sweeping up behind the demo.
+// Procedural light: a few silk folds on one diagonal behind the demo.
+// All geometry is in CSS pixels, measured from the top left of the canvas.
 
 (function () {
   const FRAG = `precision highp float;
-uniform vec2 uRes;
-uniform float uTime, uLive, uDone, uIntro, uScale, uTop, uWide, uClimb, uGrain;
-uniform vec2 uCenter;
+uniform vec2 uRes;     // canvas size
+uniform float uK;      // device pixels per CSS pixel
+uniform vec4 uWin;     // window: center x, top, half width, height
+uniform vec4 uCopy;    // copy: half width, top, bottom, button center y
+uniform float uTime, uLive, uIntro, uGrain;
 
 const vec3 DEEP  = vec3(0.05,0.05,0.20);
 const vec3 IRIS  = vec3(0.45,0.34,1.0);
 const vec3 BLUE  = vec3(0.25,0.52,1.0);
 const vec3 ICE   = vec3(0.70,0.83,1.0);
 const vec3 PEARL = vec3(0.99,0.97,0.99);
-const vec3 CORAL = vec3(1.0,0.38,0.24);
-const vec3 BLUSH = vec3(1.0,0.72,0.82);
+const vec3 CORAL = vec3(1.0,0.36,0.20);
+const vec3 EMBER = vec3(1.0,0.62,0.40);
 const vec3 GROUND= vec3(0.027,0.027,0.075);
 
 float hash(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p,p+45.32); return fract(p.x*p.y); }
-float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
-  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x), mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x), f.y); }
-float sq(float x){return x*x;}
+float sq(float x){ return x*x; }
 float glow(vec2 p, vec2 c, vec2 r){ vec2 d=(p-c)/r; return exp(-dot(d,d)); }
-mat2 rot(float a){float s=sin(a),c=cos(a);return mat2(c,-s,s,c);}
+float box(vec2 p, vec2 c, vec2 h){ vec2 d=abs(p-c)-h; return length(max(d,0.))+min(max(d.x,d.y),0.); }
 
-// One flowing fold of light. Folds all travel the same diagonal way.
-void silk(inout vec3 col, vec2 p, float x0, float w, float seed, vec3 a, vec3 b, vec3 hi, float alpha, float soft){
+const vec2 DIR = vec2(0.5270,-0.8499); // up and to the right
+
+// One fold. Its lit edge passes through o. The body trails off to the left
+// and the fold tapers to nothing over len.x below and len.y above o.
+void silk(inout vec3 col, vec2 p, vec2 o, float w, vec2 len, float seed, vec3 a, vec3 b, vec3 hi, float alpha, float soft){
+  vec2 r = p-o;
+  float s = dot(r,DIR);
+  float n = dot(r,vec2(-DIR.y,DIR.x));
+  float u = s>0. ? s/len.y : -s/len.x;
+  if (u>1.) return;
+  float env = 1.-smoothstep(0.25,1.,u);
   float t = uTime;
-  float y = p.y;
-  float c = x0 + 0.30*sin(y*(0.9+0.5*fract(seed*0.37))+t*0.4+seed) + 0.08*sin(y*2.7-t*0.6+seed*2.3);
-  float tw = 0.5+0.5*sin(y*1.1-t*0.35+seed*1.7);
-  float hw = w*(0.45+0.75*tw);
-  float d = (p.x-c)/hw;           // -1 trailing edge, +1 leading edge
-  if (d > 1.6 || d < -1.6) return;
-  float v = clamp(d*0.5+0.5,0.,1.);
-  float cov = smoothstep(1.+soft*0.4,1.-soft*0.4,d)*smoothstep(-1.-soft,-0.2,d);
-  float along = exp(-sq((y-0.5*sin(seed*2.1))/(2.2+0.3*uLive)));
-  vec3 cc = mix(a,b,smoothstep(0.1,0.7,v));
-  cc = mix(cc,hi,smoothstep(0.62,1.,v)*(0.55+0.45*tw));
-  cc += 0.025*sin(v*14.+y*2.+seed*3.+sin(y*3.+v*4.));
-  float k = along*alpha;
+  // Peak speed of the edge is 16*0.5 + 4*0.5 = 10 px per unit of uTime.
+  float c = 46.*sin(s*0.0042+seed) + 16.*sin(s*0.006+t*0.5+seed*1.3) + 4.*sin(s*0.011-t*0.5+seed*2.3);
+  float tw = 0.5+0.5*sin(s*0.005+t*0.35+seed*1.7);
+  float hw = w*(0.55+0.45*tw)*mix(0.35,1.,env);
+  float d = (n-c)/hw;              // 0 at the lit edge, -1 at the tail
+  if (d>0.6 || d<-1.3) return;
+  float aa = max(soft, 1.5/(hw*uK));
+  float v = clamp(d+1.,0.,1.);
+  float cov = smoothstep(aa*0.5,-aa*0.5,d)*smoothstep(0.,0.75,v);
+  vec3 cc = mix(a,b,smoothstep(0.15,0.75,v));
+  cc = mix(cc,hi,smoothstep(0.72,1.,v)*(0.5+0.5*tw));
+  cc += 0.018*sin(v*13.+s*0.008+seed*3.+sin(s*0.01+v*4.));
+  float k = env*alpha;
   col = mix(col,cc,cov*k);
-  float rw = 0.025+soft*0.25;
-  float e = (d-1.)*hw/0.3;
-  vec3 rim = exp(-abs(vec3(e-rw,e,e+rw))/rw);
-  col += rim*vec3(0.6,0.38,0.5)*k*(0.3+0.7*tw)*0.8;
+  float rw = max(2.2+soft*60., 1.2/uK);
+  float e = (n-c)/rw;
+  vec3 rim = exp(-abs(vec3(e-0.5,e,e+0.5)));
+  col += rim*mix(hi,vec3(0.9,0.8,1.),0.4)*k*(0.25+0.6*tw)*(1.-smoothstep(0.05,0.4,soft))*0.7;
 }
 
 void main(){
   vec2 frag = gl_FragCoord.xy;
-  vec2 p = (frag-uCenter)/uScale;
-  float t = uTime;
-  float W = uWide;
+  vec2 p = vec2(frag.x/uK, uRes.y-frag.y/uK);
+  float cx=uWin.x, top=uWin.y, hw=uWin.z, H=uWin.w, bot=top+H;
+  float L=cx-hw, R=cx+hw;
+  float room = L;                                   // space beside the window
+  float wide = smoothstep(90.,280.,room);
+  float m = clamp(room,120.,420.);
 
   vec3 col = GROUND;
-  col = mix(col, DEEP*1.4, glow(p,vec2(0.,0.2),vec2(1.6*W,1.5)));
-  col = mix(col, IRIS*0.8, glow(p,vec2(0.1*sin(t*0.3),0.),vec2(1.0*W,0.8))*0.9);
-  col = mix(col, BLUE*0.85, glow(p,vec2(-0.7*W,0.3),vec2(0.55*W,0.9))*0.75);
-  col = mix(col, CORAL*0.9, glow(p,vec2(0.75*W,0.0),vec2(0.4*W,0.6))*0.5);
+  col = mix(col, DEEP*1.6, glow(p,vec2(cx,top+H*0.35),vec2(hw+m*1.2,H*1.1)));
+  col = mix(col, IRIS*0.75, glow(p,vec2(cx+hw*0.4,top+mix(140.,40.,wide)),vec2(hw*1.15,230.))*0.75);
+  col = mix(col, BLUE*0.6, glow(p,vec2(L+20.,top+H*0.5),vec2(280.,280.))*0.55);
 
-  vec2 q = rot(-0.42)*vec2(p.x/mix(1.,W,0.75), p.y*0.8);
-  q += 0.07*(vec2(noise(p*1.5+t*0.18),noise(p*1.5+9.-t*0.15))-0.5);
+  // Desktop composition, anchored to the window edges.
+  vec3 A = col;
+  float up = 680., dn = 460.;
+  silk(A,p,vec2(R+m*0.9,top-60.),  m*1.0, vec2(dn*1.3,up), 1.0, DEEP,IRIS*0.7,BLUE, 0.9,0.45);
+  silk(A,p,vec2(L-m*0.45,top+H*0.45), m*0.75, vec2(dn,up*0.9), 4.2, DEEP,IRIS*0.7,BLUE*0.9, 0.9,0.4);
+  silk(A,p,vec2(L-m*0.02,top+H*0.5), m*0.7, vec2(dn,330.), 2.3, IRIS*0.4,BLUE,ICE, 0.95,0.04);
+  silk(A,p,vec2(R+m*0.36,top+H*0.32), m*0.75, vec2(dn*1.1,up*1.05), 5.1, IRIS*0.4,mix(IRIS,BLUE,0.55),ICE, 0.95,0.04);
+  silk(A,p,vec2(R-hw*0.15,top+20.), 170., vec2(dn,260.), 6.2, IRIS*0.5,mix(BLUE,ICE,0.3),PEARL, 0.85,0.06);
+  silk(A,p,vec2(R+m*0.42,top+H*0.72), 110., vec2(220.,200.), 8.4, IRIS*0.5,CORAL,EMBER, 0.95,0.05);
 
-  float g = 1.-0.02*uLive;
-  vec2 q2 = rot(0.28)*q, q3 = rot(-0.25)*q;
-  silk(col,q2,-1.85*g,0.60,1.0,DEEP,IRIS*0.75,BLUE,0.85,0.6);
-  silk(col,q3, 1.80*g,0.60,7.0,DEEP,IRIS*0.8,mix(IRIS,BLUSH,0.6),0.85,0.6);
-  silk(col,q,-1.40*g,0.48,2.3,IRIS*0.45,BLUE,ICE,0.92,0.16);
-  silk(col,q2, 1.35*g,0.50,5.1,IRIS*0.5,mix(IRIS,BLUE,0.5),ICE,0.92,0.2);
-  silk(col,q3,-1.05*g,0.20,9.3,BLUE*0.6,mix(BLUE,ICE,0.5),PEARL,0.9,0.05);
-  silk(col,q, 1.05*g,0.36,8.4,mix(IRIS,CORAL,0.35)*0.8,CORAL,mix(BLUSH,PEARL,0.3),0.92,0.08);
-  silk(col,q2,-0.70*g,0.40,3.3,IRIS*0.55,mix(IRIS,BLUE,0.6),ICE,0.9,0.12);
-  silk(col,q3, 0.72*g,0.18,4.4,IRIS*0.6,mix(IRIS,BLUSH,0.55),PEARL,0.88,0.06);
-  silk(col,q,-0.30*g,0.36,6.2,BLUE*0.65,mix(BLUE,ICE,0.55),PEARL,0.92,0.06);
-  silk(col,q2, 0.30*g,0.30,11.2,mix(IRIS,CORAL,0.3)*0.8,mix(CORAL,BLUSH,0.35),PEARL,0.9,0.08);
-  silk(col,q3, 0.00,0.16,12.7,IRIS*0.8,ICE,PEARL,0.9,0.04);
+  // Narrow composition: one fold beside the button, one below the window.
+  vec3 B = col;
+  float by = uCopy.w;
+  silk(B,p,vec2(R+60.,top+H*0.5), 220., vec2(380.,460.), 1.0, DEEP,IRIS*0.7,BLUE, 0.85,0.5);
+  silk(B,p,vec2(L+120.,top+H*0.6), 200., vec2(380.,380.), 4.2, DEEP,IRIS*0.6,BLUE*0.9, 0.8,0.5);
+  silk(B,p,vec2(cx+max(165.,hw*0.75),by+10.), 110., vec2(320.,190.), 3.14, IRIS*0.4,mix(IRIS,BLUE,0.55),ICE, 0.95,0.05);
+  silk(B,p,vec2(cx-hw*0.3,top+60.), 150., vec2(220.,100.), 6.2, IRIS*0.4,BLUE,ICE, 0.85,0.07);
+  silk(B,p,vec2(cx+hw*0.1,bot+30.), 150., vec2(200.,260.), 2.3, IRIS*0.4,BLUE,ICE, 0.95,0.05);
+  silk(B,p,vec2(cx+hw*0.62,bot+22.), 70., vec2(110.,120.), 8.4, IRIS*0.5,CORAL,EMBER, 0.95,0.06);
 
-  col = mix(col, col*vec3(0.75,1.05,1.0)+vec3(0.,0.08,0.06), uDone*0.2*glow(p,vec2(0.),vec2(1.4,0.9)));
-  col += IRIS*uLive*0.03*glow(p,vec2(0.),vec2(1.2,0.9));
+  col = mix(B,A,wide);
 
-  // A calm clearing behind the copy; light climbs the sides around it.
-  float wob = 0.12*(noise(vec2(p.x*1.3+t*0.1,p.y+1.))-0.5);
-  float ax = abs(p.x)/W;
-  float climb = smoothstep(0.35,1.4,ax)*uClimb;
-  float top = smoothstep(uTop+0.25,uTop-0.55,p.y+wob-climb);
-  float side = smoothstep(2.1,1.0,ax);
-  float navFade = smoothstep(0.,0.16,1.-frag.y/uRes.y);
-  col = mix(col, col*0.45, glow(p,vec2(0.,uTop),vec2(1.0,0.16))*0.8);
-  col = mix(GROUND,col,top*side*uIntro*mix(0.35,1.,navFade));
+  // A gentle lift near the window while reading.
+  float dw = box(p,vec2(cx,top+H*0.5),vec2(hw,H*0.5));
+  col *= 1.+0.07*uLive*exp(-max(dw,0.)/260.);
+
+  // Keep the copy on calm ground with soft elliptical falloffs.
+  float dc = box(p,vec2(cx,(uCopy.y+uCopy.z)*0.5-20.),vec2(uCopy.x*0.8,(uCopy.z-uCopy.y)*0.5));
+  float calm = smoothstep(0.,260.,dc);
+  vec2 mc = vec2(cx,uCopy.z-10.);
+  float meta = smoothstep(0.15,0.75,glow(p,mc,vec2(240.,mix(60.,70.,wide))));
+  float above = smoothstep(by-170.,by+20.,p.y);
+  float keep = mix(mix(0.1,1.,above)*mix(1.,0.5,meta), mix(0.15,1.,calm)*mix(1.,0.2,meta), wide);
+
+  // Long fade out below the window.
+  float down = 1.-smoothstep(bot-mix(30.,150.,wide), min(uRes.y-8.,bot+mix(170.,400.,wide)), p.y);
+  down = mix(down, down*down, 0.6);
+  float navFade = smoothstep(20.,190.,p.y);
+  float sides = 1.-smoothstep(hw+m*0.9,hw+m*1.9,abs(p.x-cx));
+  col = mix(GROUND,col,keep*down*mix(0.2,1.,navFade)*sides*uIntro);
   col = col/(1.+max(col-0.92,0.)*0.8);
-  col += (hash(frag)-0.5)*uGrain;
+  col += (hash(frag)-0.5)*uGrain*smoothstep(0.,0.1,down);
   gl_FragColor = vec4(col,1.);
 }
 `;
@@ -111,24 +134,25 @@ void main(){
     const a = gl.getAttribLocation(pr, 'a');
     gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
     const U = {};
-    const F = ['uTime', 'uLive', 'uDone', 'uIntro', 'uScale', 'uTop', 'uWide', 'uClimb', 'uGrain'];
-    for (const n of ['uRes', 'uCenter', ...F]) U[n] = gl.getUniformLocation(pr, n);
-    let k = 1, budget = 700000, grain = 0.02;
+    const F = ['uTime', 'uLive', 'uIntro'];
+    for (const n of ['uRes', 'uK', 'uWin', 'uCopy', 'uGrain', ...F]) U[n] = gl.getUniformLocation(pr, n);
+    let budget = 1100000, grain = 0.02;
     const dbg = gl.getExtension('WEBGL_debug_renderer_info');
-    if (dbg && /swiftshader|llvmpipe|software/i.test(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL))) { budget = 90000; grain = 0.008; }
+    if (dbg && /swiftshader|llvmpipe|software/i.test(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL))) { budget = 260000; grain = 0.012; }
     return {
-      degrade() { if (budget <= 50000) return false; budget = Math.max(50000, budget * 0.6); return true; },
+      degrade() { if (budget <= 90000) return false; budget = Math.max(90000, budget * 0.6); return true; },
       resize(w, h) {
-        k = Math.min(1.5, Math.max(1, devicePixelRatio), Math.sqrt(budget / (w * h)));
+        const k = Math.min(1.5, Math.max(1, devicePixelRatio), Math.sqrt(budget / (w * h)));
         canvas.width = Math.max(1, Math.round(w * k)); canvas.height = Math.max(1, Math.round(h * k));
         gl.viewport(0, 0, canvas.width, canvas.height);
         gl.uniform1f(U.uGrain, grain);
-        gl.uniform2f(U.uRes, canvas.width, canvas.height);
+        gl.uniform1f(U.uK, canvas.height / h);
+        gl.uniform2f(U.uRes, w, h);
       },
       draw(s) {
-        const H = canvas.height;
-        for (const n of F) if (n !== 'uGrain') gl.uniform1f(U[n], n === 'uScale' ? s[n] * k : s[n]);
-        gl.uniform2f(U.uCenter, s.cx * k, H - s.cy * k);
+        for (const n of F) gl.uniform1f(U[n], s[n]);
+        gl.uniform4fv(U.uWin, s.win);
+        gl.uniform4fv(U.uCopy, s.copy);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       },
     };
