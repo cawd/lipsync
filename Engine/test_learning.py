@@ -293,7 +293,8 @@ def full_store(path):
     """The largest store corrections.py accepts."""
     wide = "w" * corrections.MAX_WORD
     rows = [dict(id=f"{i:016x}", heard=f"{wide} {wide} w{i}", corrected=f"{wide} {wide} {wide}",
-                 count=10**9, weight=1.0, order=i, examples=[dict(left="", right="")], rejects=[])
+                 count=10**9, weight=1.0, order=i, examples=[dict(left="", right="")], rejects=[],
+                 context=[" ".join([wide] * corrections.MAX_CONTEXT)] * 2 + [True, True])
             for i in range(corrections.MAX_ENTRIES)]
     path.write_text(json.dumps(dict(version=corrections.VERSION, entries=rows)))
     return [row["id"] for row in reversed(rows)]

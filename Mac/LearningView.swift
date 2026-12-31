@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The Self improvement switch and every correction LipSync has learned.
+/// The Self improvement switch and every example LipSync remembers.
 @MainActor
 struct LearningView: View {
     let preferences: LipPreferences
@@ -52,38 +52,36 @@ struct LearningView: View {
 
     private var hint: String {
         if !preferences.selfImprovement && !library.entries.isEmpty {
-            return "Off. LipSync keeps these corrections but won’t use them until you turn this on."
+            return "Off. LipSync keeps these examples but won’t use them until you turn this on."
         }
-        return "When LipSync is unsure, check the phrase beside the pill. Your corrections help with similar words next time."
+        return "LipSync remembers how you mouth these words and favors them only when it sees similar movement again."
     }
 
     @ViewBuilder private var content: some View {
         if !library.entries.isEmpty {
             CorrectionListView(
-                entries: library.entries.map {
-                    LearnedCorrection(id: $0.id, heard: $0.heard, corrected: $0.corrected, count: $0.count)
-                },
+                entries: library.entries,
                 onRemove: { library.remove($0) },
                 onClear: { library.clear() })
         } else if library.loaded {
-            DesktopEmptyState(icon: "graduationcap", title: "No corrections yet",
+            DesktopEmptyState(icon: "graduationcap", title: "Nothing learned yet",
                               detail: preferences.selfImprovement
-                                  ? "Fix a phrase when LipSync asks, and what it learns appears here. Corrections stay on this Mac."
-                                  : "Turn on Self improvement to teach LipSync from your corrections. They stay on this Mac.")
+                                  ? "When LipSync is unsure, fix the phrase beside the pill. The words it learns appear here and stay on this Mac."
+                                  : "Turn on Self improvement to teach LipSync how you mouth words. Examples stay on this Mac.")
                 .frame(maxWidth: 340)
         } else if library.error == nil {
             ProgressView()
                 .controlSize(.small)
-                .accessibilityLabel("Loading corrections")
+                .accessibilityLabel("Loading examples")
         } else {
             Color.clear
         }
     }
 }
 
-/// Word spans LipSync has learned from corrections, newest first.
+/// Remembered examples, most recently taught first.
 private struct CorrectionListView: View {
-    let entries: [LearnedCorrection]
+    let entries: [CorrectionRecord]
     let onRemove: (String) -> Void
     let onClear: () -> Void
     @State private var confirmingClear = false
@@ -122,83 +120,84 @@ private struct CorrectionListView: View {
             }
             .padding(.horizontal, -DesktopStyle.inset)
         }
-        .alert("Clear all corrections?", isPresented: $confirmingClear) {
-            Button("Clear All", role: .destructive, action: onClear)
+        .alert("Forget everything LipSync learned?", isPresented: $confirmingClear) {
+            Button("Forget All", role: .destructive, action: onClear)
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("LipSync will forget every correction it learned on this Mac.")
+            Text("This removes every example saved on this Mac.")
         }
     }
 
     private var header: some View {
         HStack {
-            Text(LearnedCorrection.summary(entries.count))
+            Text(CorrectionRecord.summary(entries.count))
                 .font(.callout.monospacedDigit())
                 .foregroundStyle(.secondary)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
-            Button("Clear All", role: .destructive) { confirmingClear = true }
+            Button("Forget All", role: .destructive) { confirmingClear = true }
                 .buttonStyle(.plain)
                 .font(.callout)
                 .fixedSize()
                 .modifier(DesktopActionAppearance(highlightColor: DesktopStyle.destructive,
                                                   idleColor: DesktopStyle.destructive.opacity(0.82)))
-                .accessibilityLabel("Clear all corrections")
+                .accessibilityLabel("Forget all examples")
         }
         .frame(minHeight: DesktopStyle.iconSize)
     }
 }
 
 private struct CorrectionRow: View {
-    let entry: LearnedCorrection
+    let entry: CorrectionRecord
     let remove: () -> Void
     @State private var hovered = false
     @FocusState private var focused: Bool
 
     var body: some View {
         HStack(alignment: .center, spacing: DesktopStyle.actionSpacing) {
-            HStack(alignment: .firstTextBaseline, spacing: DesktopStyle.actionSpacing) {
-                switch entry.kind {
-                case .replacement:
-                    heard
-                    Image(systemName: "arrow.forward")
-                        .font(.caption)
+            VStack(alignment: .leading, spacing: 3) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: DesktopStyle.actionSpacing) {
+                        title
+                        origin
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        title
+                        origin
+                    }
+                }
+                if let sentence = entry.sentence {
+                    Text(attributed(sentence))
+                        .font(.callout)
                         .foregroundStyle(.secondary)
-                    corrected
-                case .addition:
-                    Text("Add").foregroundStyle(.secondary)
-                    corrected
-                case .removal:
-                    Text("Leave out").foregroundStyle(.secondary)
-                    heard
+                        .lineLimit(2)
+                        .help(sentence.text)
                 }
             }
-            .font(DesktopStyle.phrase)
-            .lineLimit(3)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(entry.spokenDescription)
-            .accessibilityAction(named: "Remove correction", remove)
+            .accessibilityAction(named: "Forget example", remove)
 
-            if entry.count > 1 {
-                Text("\(entry.count)×")
+            if let taught = entry.taught {
+                Text(taught)
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
                     .fixedSize()
-                    .help("Learned \(entry.count) times")
+                    .help("Times you corrected or confirmed this")
                     .accessibilityHidden(true)
             }
             Button(role: .destructive, action: remove) {
-                Label("Remove correction", systemImage: "trash")
+                Label("Forget example", systemImage: "trash")
             }
             .labelStyle(DesktopActionIcon(highlightColor: DesktopStyle.destructive))
             .buttonStyle(.plain)
             .focused($focused)
             .opacity(hovered || focused ? 1 : 0.55)
-            .help("Remove correction")
-            .accessibilityLabel("Remove correction: \(entry.spokenDescription)")
+            .help("Forget this example")
+            .accessibilityLabel("Forget \(entry.title)")
         }
-        .padding(.vertical, 5)
+        .padding(.vertical, 8)
         .padding(.horizontal, DesktopStyle.inset)
         .background {
             DesktopStyle.surface.fill(hovered ? DesktopStyle.hover : .clear)
@@ -207,17 +206,22 @@ private struct CorrectionRow: View {
         .padding(.horizontal, -DesktopStyle.inset)
         .onHover { hovered = $0 }
         .contextMenu {
-            Button("Remove Correction", systemImage: "trash", role: .destructive, action: remove)
+            Button("Forget Example", systemImage: "trash", role: .destructive, action: remove)
         }
     }
 
-    private var heard: some View {
-        Text(verbatim: entry.heard)
-            .strikethrough(color: .secondary.opacity(0.7))
-            .foregroundStyle(.secondary)
+    private var title: some View {
+        Text(verbatim: entry.title).font(DesktopStyle.fieldLabel)
     }
 
-    private var corrected: some View {
-        Text(verbatim: entry.corrected).font(DesktopStyle.fieldLabel)
+    private var origin: some View {
+        Text(verbatim: entry.origin).font(.caption).foregroundStyle(.secondary)
+    }
+
+    private func attributed(_ sentence: CorrectionRecord.Sentence) -> AttributedString {
+        var span = AttributedString(sentence.span)
+        span.foregroundColor = .primary
+        span.font = .callout.weight(.medium)
+        return AttributedString(sentence.lead) + span + AttributedString(sentence.trail)
     }
 }

@@ -482,6 +482,18 @@ import simd
         await waitUntil { editor.isEmpty && session.history.count == 1 }
 
         // Corrections list.
+        let json = #"[{"id":"a1","heard":"parka","corrected":"parker","count":3,"before":"call","after":"now","cut_before":true,"cut_after":false}]"#
+        let record = try JSONDecoder().decode([CorrectionRecord].self, from: Data(json.utf8))[0]
+        precondition(record.title == "parker" && record.origin == "Misread as “parka”" && record.taught == "Taught 3×")
+        precondition(record.sentence == .init(lead: "…call ", span: "parker", trail: " now"))
+        let lengthy = CorrectionRecord(id: "d", heard: "x", corrected: "y", count: 1, before: "a b c d e f g h i")
+        precondition(lengthy.sentence?.text == "…d e f g h i y")
+        let old = try JSONDecoder().decode(CorrectionRecord.self, from: Data(#"{"id":"b","heard":"","corrected":"please","count":1}"#.utf8))
+        precondition(old.sentence == nil && old.origin == "Missed earlier" && old.taught == nil)
+        let extra = CorrectionRecord(id: "c", heard: "um", corrected: "", count: 1, before: "so", after: "yes")
+        precondition(extra.title == "Extra “um”" && extra.sentence?.text == "so yes")
+        precondition(extra.spokenDescription == "Extra um, which you removed. From so yes")
+        precondition(CorrectionRecord.summary(1) == "1 example" && CorrectionRecord.summary(300) == "300 examples")
         let library = session.corrections
         ReaderProcess.stored = ["1", "2", "3"].map { CorrectionRecord(id: $0, heard: "a", corrected: "b", count: 1) }
         await library.refresh().value

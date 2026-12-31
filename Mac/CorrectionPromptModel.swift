@@ -2,38 +2,6 @@ import Foundation
 
 enum CorrectionAnswer: Equatable, Sendable { case confirmed, corrected(String), dismissed, discarded }
 
-/// One word span LipSync learned. An empty `heard` is a word it missed,
-/// an empty `corrected` is a word it should leave out.
-struct LearnedCorrection: Identifiable, Equatable, Codable, Sendable {
-    let id: String
-    let heard: String
-    let corrected: String
-    let count: Int
-}
-
-extension LearnedCorrection {
-    enum Kind: Equatable, Sendable { case replacement, addition, removal }
-
-    var kind: Kind {
-        if heard.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .addition }
-        if corrected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .removal }
-        return .replacement
-    }
-
-    var spokenDescription: String {
-        let change = switch kind {
-        case .replacement: "\(heard), corrected to \(corrected)"
-        case .addition: "Add \(corrected)"
-        case .removal: "Leave out \(heard)"
-        }
-        return count > 1 ? "\(change). Confirmed \(count) times" : change
-    }
-
-    static func summary(_ count: Int) -> String {
-        count == 1 ? "1 correction" : "\(count) corrections"
-    }
-}
-
 /// State of one prompt. Time is passed in so the countdown is deterministic.
 struct CorrectionPromptModel: Equatable, Sendable {
     enum Phase: Equatable, Sendable { case reviewing, editing, finished(CorrectionAnswer) }

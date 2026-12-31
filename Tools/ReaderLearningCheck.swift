@@ -195,7 +195,7 @@ while True:
             log().filter { ($0["start"] as? [String])?.contains("--memory-only") == true }.count
         }
         let full = (0..<300).map { CorrectionRecord(id: String($0, radix: 16), heard: "heard \($0)",
-                                                    corrected: "fixed \($0)", count: 1) }
+                                                    corrected: "fixed \($0)", count: 1, before: "say", after: "now", cutBefore: false, cutAfter: true) }
         let saved = root.appending(path: "saved.json")
         try JSONEncoder().encode(full).write(to: saved)
         page = try await reader.corrections()

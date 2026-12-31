@@ -378,11 +378,15 @@ class Learning:
 
     def _list(self, offset=0):
         """One page, newest first. `next` is the offset of the following page."""
-        entries = list(self.memory.entries())
+        memory = self.memory
+        entries = list(getattr(memory, "listing", memory.entries)())
         shown, used = [], 96
         for entry in entries[offset:]:
             row = dict(id=str(entry["id"]), heard=str(entry["heard"]),
                        corrected=str(entry["corrected"]), count=int(entry["count"]))
+            if "before" in entry:
+                row.update(before=str(entry["before"]), after=str(entry["after"]),
+                           cut_before=bool(entry["cut_before"]), cut_after=bool(entry["cut_after"]))
             used += len(json.dumps(row, ensure_ascii=False).encode()) + 2
             if used > MAX_LIST_BYTES:
                 if not shown:
