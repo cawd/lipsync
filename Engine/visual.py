@@ -126,3 +126,57 @@ class Visual:
             x = x + 0.5 * self._mlp(self._rms(x, p + "input_layernorm3"), p + "mlp2.")
             x = self._rms(x, p + "post_layernorm")
         return x
+
+
+def _same_start(old, new):
+    if old is None or new is None:
+        return old is new
+    return (new.dtype == old.dtype and new.shape[1:] == old.shape[1:]
+            and len(new) >= len(old) and np.array_equal(old, new[:len(old)]))
+
+
+class StreamCache:
+    """Reuse front-end features while a hold grows. Holds one clip in memory only.
+
+    The front end mixes each frame with two neighbors on either side, so every
+    frame except the last two of a prefix is final once later frames arrive.
+    """
+    MARGIN = 2
+
+    def __init__(self, visual: Visual):
+        self.visual = visual
+        self._saved = None
+
+    def clear(self):
+        self._saved = None
+
+    def _weights(self):
+        return [w for name, w in self.visual.w.items() if name.startswith("feature_extractor_video_")]
+
+    def encode(self, lips: np.ndarray, face: np.ndarray | None = None, *, keep=True) -> mx.array:
+        """Same result as `Visual.encode`. `keep=False` reuses features and then forgets them."""
+        saved, self._saved = self._saved, None
+        weights = self._weights()
+        streams = None
+        if saved is not None:
+            old_lips, old_face, old_weights, old_streams = saved
+            kept = len(old_lips) - self.MARGIN
+            if (kept > self.MARGIN and len(weights) == len(old_weights)
+                    and all(a is b for a, b in zip(weights, old_weights))
+                    and (face is None or len(face) == len(lips))
+                    and _same_start(old_lips, lips) and _same_start(old_face, face)):
+                if len(lips) == len(old_lips):
+                    streams = old_streams
+                else:
+                    start = kept - self.MARGIN
+                    tail = self.visual._streams(lips[start:], None if face is None else face[start:])
+                    streams = mx.concatenate([old_streams[:kept], tail[self.MARGIN:]])
+        if streams is None:
+            if not keep:
+                return self.visual.encode(lips, face=face)
+            streams = self.visual._streams(lips, face)
+        features = self.visual._encode_streams(streams)
+        if keep:
+            mx.eval(streams, features)
+            self._saved = (lips.copy(), None if face is None else face.copy(), weights, streams)
+        return features

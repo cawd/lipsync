@@ -18,6 +18,12 @@ Phone holds and locked readings can span multiple windows without interrupting t
 
 Release stops new capture and waits for pending frames. FLARE uses beam width 12 on the original views. If there is a completed phrase, FLARE also tries contrast-adjusted views padded with three repeats of each boundary frame. The ten highest-scoring distinct phrases go to Qwen. Each gets its FLARE mean token log probability plus 0.25 times its Qwen mean token log probability. This is a ranking heuristic. The winner may still be wrong. Cancelling, losing tracking during capture or disconnecting discards provisional text. The worker never opens a recording folder.
 
+### Reusing work
+
+The worker avoids repeating computation without changing what it computes. MLX may keep at most 1 GiB of freed GPU buffers. While a hold grows, `StreamCache` in [visual.py](visual.py) keeps the front-end features of the latest draft and computes only the new frames when the next request extends exactly the same frames. Every final request drops them. Qwen evaluates its shared prompt once and reuses that state for all candidates. `Reranker._scores(texts, prefix=...)` accepts other prompt tokens and caches them separately. Both caches are rebuilt when weights are replaced; call `clear()` or `clear_cache()` after editing weights in place. If the prompt cache fails, Qwen falls back to uncached scoring. Beam search selects its top scores with `argpartition`, in the same order as a full stable sort.
+
+On an M3 Max, replaying the 40 clips below as growing holds gave the same 187 drafts and 40 final readings, with 104 edits both ways. Median final time fell from 390 ms to 259 ms. For 7-second windows joined from those clips it fell from about 700 ms to 520 ms, and draft time per window from 1.24 s to 0.88 s. Cached Qwen scores differ from uncached ones by about 0.01 on average, similar to ordinary batching noise, so a near tie can occasionally resolve differently.
+
 [prepare.py](prepare.py) pins the [FLARE visual checkpoint](https://huggingface.co/Anony94/FLARE-checkpoints/tree/4274a85d71186eda7ac425e13e0de27596b3265a), its exports and Qwen3.5. Check the installed files offline from the repository root.
 
 ```sh
