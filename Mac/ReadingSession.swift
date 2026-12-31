@@ -124,12 +124,18 @@ final class ReadingSession {
     @ObservationIgnored private var frames = Data()
     @ObservationIgnored private var lastPreviewCount = 0
     @ObservationIgnored private var committed = ""
-    private static let segmentFrames = 175
+    @ObservationIgnored private var joiner = WindowJoiner()
+    private static let legacyBacklogFrames = 350
+    // A fault after this much video keeps the reading.
+    private static let progressFrames = 185
     // Older phones renew only the readings they started. A newer phone
     // accepts the offer in the hold ID before sending any sample.
     @ObservationIgnored private var bridgesGaps = false
     @ObservationIgnored private var awaitingAcceptance = false
-    private var continuous: Bool { channel?.captions == true && (bridgesGaps || phoneStarted) }
+    // Remembered per hold, because a disconnect drops the channel before
+    // deciding whether to keep the buffered video.
+    @ObservationIgnored private var offeredContinuous = false
+    private var continuous: Bool { offeredContinuous && (bridgesGaps || phoneStarted) }
 
     struct Timing {
         var renewal = Duration.seconds(2)
@@ -154,7 +160,8 @@ final class ReadingSession {
     // Written to disk at once, shown when typing ends.
     @ObservationIgnored private var pendingEntry: HistoryEntry?
     // The decode in flight outlives its connection so its text can be kept.
-    @ObservationIgnored private var inFlight: (task: Task<ScoredReading, Error>, pass: Pass, id: UInt64)?
+    @ObservationIgnored private var inFlight: (task: Task<ScoredReading, Error>, pass: Pass, id: UInt64,
+                                               window: WindowJoiner.Window)?
     @ObservationIgnored private var readerQueue: Task<Void, Never>?
     // Video left by interrupted readings is decoded behind the next connection.
     @MainActor private final class Leftover {
@@ -162,12 +169,15 @@ final class ReadingSession {
         let learn: Bool
         let date = Date()
         var text: String
+        var joiner: WindowJoiner
         var entry: UUID?
         var cleared = false
-        init(reason: String, learn: Bool, text: String) {
+        var superseded = false
+        init(reason: String, learn: Bool, text: String, joiner: WindowJoiner) {
             self.reason = reason
             self.learn = learn
             self.text = text
+            self.joiner = joiner
         }
     }
     @ObservationIgnored private var leftovers = [Leftover]()
@@ -603,7 +613,7 @@ final class ReadingSession {
                 // Never skip or overwrite a sample. When the buffer is full,
                 // stop capturing and decode everything already received.
                 // Older phones wait for at most three passes after stopping.
-                let limit = bridges ? timing.backlogFrames : 2 * Self.segmentFrames
+                let limit = bridges ? timing.backlogFrames : Self.legacyBacklogFrames
                 guard bufferedFrames < limit else {
                     return interrupt("The reader fell behind.", otherwise: "", ignoreRest: true, always: true)
                 }
@@ -701,6 +711,7 @@ final class ReadingSession {
         learning = selfImprovement
         holdID = id
         awaitingAcceptance = offers
+        offeredContinuous = offers
         self.origin = origin
         message = nil
         transcript = ""
@@ -817,7 +828,7 @@ final class ReadingSession {
 
     private var hasProgress: Bool {
         !committed.isEmpty || segmentInFlight ||
-            (continuous && (runClosed || bufferedFrames >= Self.segmentFrames + 10))
+            (continuous && (runClosed || bufferedFrames >= Self.progressFrames))
     }
 
     private func interrupt(_ reason: String, otherwise legacy: String,
@@ -846,6 +857,8 @@ final class ReadingSession {
         } else {
             frames = Data()
             lastPreviewCount = 0
+            // A window in flight belongs to the run that just ended.
+            joiner.endRun()
         }
     }
 
@@ -854,6 +867,8 @@ final class ReadingSession {
             frames = laterRuns.removeFirst()
             runClosed = !laterRuns.isEmpty
             lastPreviewCount = 0
+            joiner.endRun()
+            joiner.close()
         }
     }
 
@@ -861,6 +876,8 @@ final class ReadingSession {
         frames = Data()
         laterRuns = []
         runClosed = false
+        joiner.endRun()
+        joiner.close()
     }
 
     private func notice(_ reason: String) -> String { reason + " Your text is saved in History." }
@@ -869,24 +886,18 @@ final class ReadingSession {
         guard let id = holdID, !discarded, !settled else { return }
         let released = phase == .finishing || phase == .decoding
         let keepRest = !quitting && (hasProgress || interruption != nil || released)
-        let leftover = Leftover(reason: interruption ?? "The connection ended.", learn: learning, text: committed)
+        let leftover = Leftover(reason: interruption ?? "The connection ended.", learn: learning, text: committed,
+                                joiner: joiner)
         recordSalvage(leftover)
         guard keepRest else { return }
 
         let running = inFlight
-        var windows = [Data]()
+        var windows = [WindowJoiner.Window]()
         let current = running.flatMap { $0.id == id && $0.pass != .preview ? $0.task : nil }
+        let currentWindow = running?.window
         // A final pass in flight already covers the buffered frames.
         let runs = current != nil && running?.pass == .final ? [] : [frames] + laterRuns
-        let size = ReadingWire.cropBytes
-        for run in runs {
-            var rest = run[...]
-            while rest.count >= (Self.segmentFrames + 10) * size {
-                windows.append(Data(rest.prefix(Self.segmentFrames * size)))
-                rest = rest.dropFirst(Self.segmentFrames * size)
-            }
-            if rest.count >= 10 * size { windows.append(Data(rest)) }
-        }
+        for run in runs { windows += joiner.remaining(run) }
         guard current != nil || !windows.isEmpty else { return }
         leftovers.append(leftover)
         let previous = salvage
@@ -896,13 +907,13 @@ final class ReadingSession {
             await previous?.value
             defer { self?.endSalvage(leftover) }
             guard !Task.isCancelled else { return }
-            if let first { self?.appendSalvage(first.text, to: leftover) }
+            if let first, let currentWindow { self?.appendSalvage(first, for: currentWindow, to: leftover) }
             for window in windows {
                 await self?.awaitIdleReader()
                 guard !Task.isCancelled, !leftover.cleared,
-                      let reply = try? await self?.read(window, learn: leftover.learn),
+                      let reply = try? await self?.read(window.frames, learn: leftover.learn, timed: window.joined),
                       !Task.isCancelled else { return }
-                self?.appendSalvage(reply.text, to: leftover)
+                self?.appendSalvage(reply, for: window, to: leftover)
             }
         }
     }
@@ -925,10 +936,12 @@ final class ReadingSession {
         for waiter in waiting { waiter.resume() }
     }
 
-    private func appendSalvage(_ reply: String, to leftover: Leftover) {
-        let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !leftover.cleared else { return }
-        leftover.text = [leftover.text, text].filter { !$0.isEmpty }.joined(separator: " ")
+    private func appendSalvage(_ reply: ScoredReading, for window: WindowJoiner.Window, to leftover: Leftover) {
+        guard !leftover.cleared else { return }
+        leftover.joiner.add(reply.text, times: reply.times, for: window)
+        let text = leftover.joiner.text
+        guard !text.isEmpty, text != leftover.text else { return }
+        leftover.text = text
         recordSalvage(leftover)
     }
 
@@ -949,6 +962,8 @@ final class ReadingSession {
         leftover.entry = entry.id
         // Newer readings may have finished while this one waited.
         show(entry, at: history.firstIndex { $0.date <= entry.date } ?? history.count)
+        // The notice would seem to describe a newer reading.
+        guard !leftover.superseded else { return }
         savedNotice = notice(leftover.reason)
         if phase == .ready {
             insertionIssue = savedNotice
@@ -974,41 +989,44 @@ final class ReadingSession {
 
     private enum Pass { case preview, segment, final }
 
-    /// FLARE needs 10...200 frames per call. Finalize a seven-second window
-    /// only once there is enough new video to decode even an immediate release.
-    /// The next window begins at the very next sample on the same hold.
+    /// Finalize a full window once a little more video follows it, so even
+    /// an immediate release leaves a tail. The next window starts inside the
+    /// one before and `WindowJoiner` merges their text. A run that fits in
+    /// one window is read whole.
     private func updateTextIfNeeded() {
         guard work == nil, !discarded, let id = holdID,
               phase == .recording || phase == .decoding else { return }
         advanceRun()
         let count = frames.count / ReadingWire.cropBytes
         let pass: Pass
-        let snapshot: Data
-        if continuous && count >= Self.segmentFrames + 10 {
+        let window: WindowJoiner.Window
+        if continuous && joiner.isDue(frames) {
             pass = .segment
-            let split = Self.segmentFrames * ReadingWire.cropBytes
-            snapshot = Data(frames.prefix(split))
-            frames = Data(frames.dropFirst(split))
+            window = joiner.next(&frames)
             lastPreviewCount = 0
         } else if runClosed {
             pass = .segment
-            snapshot = frames
+            window = joiner.last(frames)
             frames = Data()
             lastPreviewCount = 0
+        } else if phase == .recording {
+            pass = .preview
+            // First look at 640 ms, then at most once per 400 ms of new video.
+            guard !catchingUp, count >= 16,
+                  count - lastPreviewCount >= joiner.draftInterval(after: count) else { return }
+            lastPreviewCount = count
+            window = joiner.draft(frames)
         } else {
-            pass = phase == .recording ? .preview : .final
-            if pass == .preview {
-                // First look at 640 ms, then at most once per 400 ms of new video.
-                guard !catchingUp, count >= 16, count - lastPreviewCount >= 10 else { return }
-                lastPreviewCount = count
-            }
-            snapshot = frames
+            pass = .final
+            window = count >= WindowJoiner.minimumFrames ? joiner.last(frames)
+                : WindowJoiner.Window(frames: frames, start: 0, shared: 0, joined: false, endsRun: true)
         }
+        let snapshot = window.frames
 
         segmentInFlight = pass == .segment
         let learn = learning && pass != .preview
-        let decoding = Task { try await decode(snapshot, pass: pass, id: id, learn: learn) }
-        inFlight = (decoding, pass, id)
+        let decoding = Task { try await decode(snapshot, pass: pass, id: id, learn: learn, timed: window.joined) }
+        inFlight = (decoding, pass, id, window)
         work = Task {
             guard !Task.isCancelled else { return }
             do {
@@ -1019,11 +1037,19 @@ final class ReadingSession {
                 segmentInFlight = false
                 if holdID == id, !discarded {
                     let text = scored.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if learn && snapshot.count >= 10 * ReadingWire.cropBytes {
-                        evidence.add(scored, silent: text.isEmpty)
+                    let spoken: String
+                    if pass == .preview {
+                        spoken = joiner.preview(text, for: window)
+                    } else {
+                        let part = joiner.add(text, times: scored.times, for: window)
+                        spoken = joiner.text
+                        if learn && window.count >= WindowJoiner.minimumFrames {
+                            if let end = part.previousEnd { evidence.trimLatest(to: end) }
+                            evidence.add(scored, silent: part.kept.isEmpty, kept: part.kept, total: part.total)
+                        }
+                        // Only new video and its words show that someone is still talking.
+                        if pass == .segment { noteProgress(part.fresh, frames: window.fresh) }
                     }
-                    let spoken = [committed, text].filter { !$0.isEmpty }.joined(separator: " ")
-                    if pass == .segment { noteProgress(text, frames: snapshot) }
                     switch pass {
                     case .final:
                         // Only the Mac gets saved shortcut expansions. A phone
@@ -1035,7 +1061,11 @@ final class ReadingSession {
                         let pending = learning && interruption == nil && !result.isEmpty
                             && evidence.reviewable(spoken)
                             ? PhraseReview(id: entry, phrase: spoken, confidence: evidence.confidence,
-                                           readings: evidence.readings) : nil
+                                           readings: evidence.readings, kept: evidence.kept) : nil
+                        if !result.isEmpty {
+                            for leftover in leftovers { leftover.superseded = true }
+                            savedNotice = nil
+                        }
                         let target = settle(result)
                         // The text is complete. Neither a lost phone nor its
                         // finish timeout may drop it or cut typing short.
@@ -1085,7 +1115,7 @@ final class ReadingSession {
                 if pass == .preview {
                     evidence.forget()
                     if phase == .recording { showDraft(committed) }
-                    lastPreviewCount = 200
+                    lastPreviewCount = WindowJoiner.limitFrames
                     updateTextIfNeeded()
                 } else if !committed.isEmpty {
                     // Keep what was finished and stop asking the reader.
@@ -1104,27 +1134,30 @@ final class ReadingSession {
         }
     }
 
-    private func decode(_ snapshot: Data, pass: Pass, id: UInt64, learn: Bool) async throws -> ScoredReading {
+    private func decode(_ snapshot: Data, pass: Pass, id: UInt64, learn: Bool,
+                        timed: Bool = false) async throws -> ScoredReading {
         // A gap or a fault can leave nothing decodable after the last window.
         if pass == .final && snapshot.count < 10 * ReadingWire.cropBytes { return ScoredReading(text: "") }
         do {
-            return try await read(snapshot, preview: pass == .preview, learn: learn)
+            return try await read(snapshot, preview: pass == .preview, learn: learn, timed: timed)
         } catch {
             // Give a failed window one more attempt per reading.
             guard pass == .segment, bridgesGaps, !retried, !Task.isCancelled,
                   holdID == id, !discarded else { throw error }
             retried = true
             evidence.forget()
-            return try await read(snapshot, learn: learn)
+            return try await read(snapshot, learn: learn, timed: timed)
         }
     }
 
     // The reader serves one request at a time, across connections.
-    private func read(_ frames: Data, preview: Bool = false, learn: Bool) async throws -> ScoredReading {
+    private func read(_ frames: Data, preview: Bool = false, learn: Bool,
+                      timed: Bool = false) async throws -> ScoredReading {
         let previous = readerQueue
         let request = Task { [reader] () async throws -> ScoredReading in
             await previous?.value
             try Task.checkCancellation()
+            if timed && !preview { return try await reader.transcribeWindow(frames, learn: learn) }
             if learn { return try await reader.transcribeLearning(frames) }
             return ScoredReading(text: try await reader.transcribe(frames, preview: preview))
         }
@@ -1226,7 +1259,7 @@ final class ReadingSession {
         dropReview()
         switch choice {
         case .dismissed: break
-        case .confirmed: teach(.confirm, pending.readings)
+        case .confirmed: teach(.confirm, pending)
         case .corrected(let phrase):
             let text = expand(phrase)
             transcript = text
@@ -1234,7 +1267,7 @@ final class ReadingSession {
                 history[index] = HistoryEntry(id: id, date: history[index].date, text: text)
                 saveHistory()
             }
-            if phrase.utf8.count <= ReviewLimits.maxBytes { teach(.correct(phrase), pending.readings) }
+            if phrase.utf8.count <= ReviewLimits.maxBytes { teach(.correct(phrase), pending) }
             revise(id, delivery, to: text)
         case .discarded:
             revise(id, delivery, to: "")
@@ -1282,8 +1315,8 @@ final class ReadingSession {
         removeHistory(entry)
     }
 
-    private func teach(_ feedback: ReadingFeedback, _ readings: [String]) {
-        let sent = reader.learn(feedback, readings: readings)
+    private func teach(_ feedback: ReadingFeedback, _ review: PhraseReview) {
+        let sent = reader.learn(feedback, readings: review.readings, kept: review.kept)
         Task { [weak self] in
             if await sent.value != nil {
                 self?.feedbackCount += 1
@@ -1340,6 +1373,7 @@ final class ReadingSession {
         runClosed = false
         bridgesGaps = false
         awaitingAcceptance = false
+        offeredContinuous = false
         runFit = nil
         segmentInFlight = false
         catchingUp = false
@@ -1360,6 +1394,7 @@ final class ReadingSession {
         lastTimestamp = nil
         lastArrival = nil
         committed = ""
+        joiner = WindowJoiner()
         learning = false
         evidence = ReviewEvidence()
         revisable = nil

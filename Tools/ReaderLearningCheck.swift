@@ -26,6 +26,12 @@ while True:
         while flag("hold"): time.sleep(0.01)
         time.sleep(0.02)
         mode = data[0]
+        if h.get("timed"):
+            assert h["preview"] is False
+            times = "soon" if mode == 5 else [2.5, 7]
+            if h.get("learn"): reply(text="two words", ms=1, confidence=0.25, low=True, reading="t1", times=times)
+            else: reply(text="two words", ms=1, times=times)
+            continue
         if not h.get("learn"): reply(text="plain", ms=1); continue
         assert h["preview"] is False
         n += 1
@@ -229,6 +235,32 @@ while True:
         try flag("slow", false)
         try await reader.warmUp()
         precondition(starts() == 9)
+
+        // Windows of a long reading carry word times and the words kept.
+        let window = try await reader.transcribeWindow(clip(), learn: false)
+        precondition(window == ScoredReading(text: "two words", times: [2.5, 7]))
+        precondition(Set(log().last!.keys) == ["frames", "preview", "timed"])
+        let untimed = try await reader.transcribeWindow(clip(5), learn: false)
+        precondition(untimed == ScoredReading(text: "two words"))
+        let scored = try await reader.transcribeWindow(clip(), learn: true)
+        precondition(scored == ScoredReading(text: "two words", confidence: 0.25, low: true, reading: "t1",
+                                             times: [2.5, 7]))
+        let partial = await reader.learn(.correct("two"), readings: ["t1"], kept: [[0, 1]]).value
+        precondition(partial == 1 && log().last!["kept"] as? [[Int]] == [[0, 1]])
+        let mismatched = await reader.learn(.confirm, readings: ["t1"], kept: [[0, 1], [0, 1]]).value
+        precondition(mismatched == nil)
+        _ = await reader.learn(.confirm, readings: ["t1"]).value
+        precondition(log().last!["kept"] == nil)
+        reader.cancel()
+
+        // A reading that arrives during a cold start waits for the worker.
+        try flag("slow", true)
+        let cold = Task { try await reader.warmUp() }
+        await waitFor(10)
+        let waited = try await reader.transcribeWindow(clip(), learn: false)
+        try await cold.value
+        precondition(waited.text == "two words" && starts() == 10)
+        try flag("slow", false)
         print("Learning protocol, ordered feedback, limits and correction management passed")
     }
 }

@@ -40,6 +40,8 @@ import Foundation
             _ = try await process.transcribe(moving, preview: preview)
             print(preview ? "Synthetic preview" : "Synthetic final", start.duration(to: .now))
         }
+        let window = try await process.transcribeWindow(moving, learn: false)
+        precondition(window.times?.count == window.text.split(whereSeparator: \.isWhitespace).count)
         process.cancel()
         let response = try await process.transcribe(still)
         precondition(response.isEmpty)
