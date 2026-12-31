@@ -8,21 +8,9 @@
   const day = (d) => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 
   /* ---------- Release info ---------- */
-  $('#meta').innerHTML = [D.url ? `Version ${R.version}` : 'Coming soon', D.size, ...Q.summary].filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join(' ');
-  $('#log').innerHTML = R.changelog.map((e) => `<li class="entry"><header><h3>v${esc(e.version)}</h3><time datetime="${esc(e.date)}">${day(e.date)}</time></header><ul>${e.notes.map(([lead, detail, id]) => `<li${id ? ` id="${esc(id)}"` : ''}><b>${esc(lead)}</b> ${esc(detail)}</li>`).join('')}</ul></li>`).join('');
+  $('#meta').innerHTML = [D.url && `Version ${R.version}`, D.size, ...Q.summary].filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join(' ');
+  $('#log').innerHTML = R.changelog.map((e) => `<li class="entry"><header><h3>v${esc(e.version)}</h3><time datetime="${esc(e.date)}">${day(e.date)}</time></header><ul>${e.notes.map(([lead, detail]) => `<li><b>${esc(lead)}</b> ${esc(detail)}</li>`).join('')}</ul></li>`).join('');
   $('#req').innerHTML = Q.list.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('');
-
-  const news = $('#news');
-  if (R.highlight) {
-    news.querySelector('span').textContent = R.highlight.text;
-    const note = R.highlight.note && document.getElementById(R.highlight.note);
-    if (note) {
-      news.href = '#' + note.id;
-      news.addEventListener('click', () => {
-        note.classList.remove('lit'); void note.offsetWidth; note.classList.add('lit');
-      });
-    }
-  } else news.hidden = true;
 
   const dl = $('#download'), dlg = $('#soon');
   const asButton = (fn) => {
@@ -469,7 +457,7 @@
     gl.resize(w, h);
     const h1 = $('h1'), lede = $('.lede'), cta = $('.cta'), meta = $('#meta');
     s.win = [w / 2, stage.offsetTop, stage.offsetWidth / 2, stage.offsetHeight];
-    s.copy = [Math.max(h1.offsetWidth, lede.offsetWidth) / 2, (news.hidden ? h1 : news).offsetTop, meta.offsetTop + meta.offsetHeight, cta.offsetTop + cta.offsetHeight / 2];
+    s.copy = [Math.max(h1.offsetWidth, lede.offsetWidth) / 2, h1.offsetTop, meta.offsetTop + meta.offsetHeight, cta.offsetTop + cta.offsetHeight / 2];
     gl.draw(s);
   }
   function frame(now) {
