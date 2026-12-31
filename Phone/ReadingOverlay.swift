@@ -1,23 +1,5 @@
 import SwiftUI
 
-/// Stay legible even if the thumb covers the gesture hint.
-struct SharingStatus: View {
-    let camera: Camera
-
-    var body: some View {
-        HStack(spacing: 6) {
-            if camera.sharing {
-                Circle().fill(Color(red: 1, green: 0.48, blue: 0.4))
-                    .frame(width: 6, height: 6)
-            }
-            Text(camera.sharing ? "Sharing images" : "Image sharing paused")
-                .font(.footnote)
-                .foregroundStyle(.white.opacity(camera.sharing ? 0.88 : 0.62))
-        }
-        .allowsHitTesting(false)
-    }
-}
-
 /// The reader revises a full draft at a time. Keep the start just below
 /// the wave for short phrases and follow the latest line as they grow.
 struct LiveCaption: View {
@@ -114,10 +96,15 @@ struct ReadingGuide: View {
             old == .holding && new == .locked
         }
         .allowsHitTesting(voiceOver)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(camera.input == .idle ? "Start hands-free reading" :
-                            camera.input == .locked ? "Stop reading" : title)
-        .accessibilityAddTraits(camera.input == .disabled ? [] : .isButton)
-        .accessibilityAction { camera.toggleHandsFree() }
+        .accessibilityRepresentation {
+            switch camera.input {
+            case .idle:
+                Button("Start hands-free reading", action: camera.toggleHandsFree)
+            case .locked:
+                Button("Stop reading", action: camera.toggleHandsFree)
+            case .disabled, .holding:
+                Text(title)
+            }
+        }
     }
 }

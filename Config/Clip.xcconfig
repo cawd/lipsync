@@ -1,0 +1,10 @@
+#include "Phone.xcconfig"
+
+// The original Phone target remains independent of App Clip provisioning.
+PRODUCT_BUNDLE_IDENTIFIER = $(CAPTURE_BUNDLE_IDENTIFIER).Clip
+CODE_SIGN_ENTITLEMENTS = Config/Clip.entitlements
+INFOPLIST_FILE = Config/Clip-Info.plist
+INFOPLIST_KEY_NSCameraUsageDescription = LipSync tracks your face and sends images to your Mac only while you read.
+PRODUCT_NAME = LipSync Clip
+SKIP_INSTALL = YES
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) APPCLIP

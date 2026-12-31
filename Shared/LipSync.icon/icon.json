@@ -1,0 +1,29 @@
+{
+  "fill": {
+    "automatic-gradient": "extended-srgb:0.037,0.042,0.104,1.0"
+  },
+  "groups": [
+    {
+      "glass": false,
+      "layers": [
+        {
+          "image-name": "Swarm.svg",
+          "name": "Swarm"
+        }
+      ],
+      "opacity": 1,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.12
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      },
+      "specular": false
+    }
+  ],
+  "supported-platforms": {
+    "squares": "shared"
+  }
+}

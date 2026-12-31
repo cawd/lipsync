@@ -103,14 +103,29 @@ private enum PhoneLoopback {
         try wait(for: .connected)
         first.requestPairing()
         guard try mac.readControl() == ReadingWire.pairingRequestPayload else { throw Failure("Missing request") }
+        #if APPCLIP
+        first.send(.absent(at: 15))
+        #endif
         try mac.write(mac.channel.hello())
         try mac.expect(.hello(studyMode: false))
         guard case .confirm(_, let request) = state.withLock({ $0 }) else { throw Failure("Missing approval") }
         precondition(store.load() == nil)
+        #if APPCLIP
+        first.send(.absent(at: 16))
+        #endif
         try mac.channel.confirmPairing()
         first.allowReading(request)
         try mac.expect(.allowCaptions)
         try wait(for: .reading(sharing: false))
+        #if APPCLIP
+        first.send(.absent(at: 17))
+        let size = try FaceWire.payloadSize(mac.read(FaceWire.headerSize))
+        var topology = [UInt16]()
+        guard try FaceWire.decode(mac.read(size), topology: &topology).timestamp == 17 else {
+            throw Failure("Clip sent a frame from before approval.")
+        }
+        print("App Clip waited for approval before sending geometry")
+        #endif
         guard let credential = mac.channel.approvedCredential, credential == store.load() else {
             throw Failure("Pairing wasn't saved after approval")
         }

@@ -9,6 +9,7 @@ import simd
 
 @MainActor final class ReaderProcess {
     static var calls = 0
+    static var cancellations = 0
     static var previews = [Int]()
     static var windows = [(start: UInt8, count: Int)]()
     static var delay = false
@@ -19,7 +20,7 @@ import simd
     func warmUp() async throws {
         if Self.unavailable { throw CocoaError(.fileNoSuchFile) }
     }
-    func cancel() {}
+    func cancel() { Self.cancellations += 1 }
     func transcribe(_ clip: Data, preview: Bool = false) async throws -> String {
         let stride = ReadingWire.cropBytes
         let count = clip.count / stride
@@ -47,7 +48,7 @@ import simd
     }
 }
 
-@MainActor final class USBReceiver {
+@MainActor final class USBReceiver: ReadingReceiver {
     var sent = [Data]()
     var resets = 0
     func sendControl(_ bytes: Data) -> Bool {
@@ -96,17 +97,32 @@ import simd
             let reopened = ReadingSession(pairingStore: store)
             reopened.receiver = receiver
             reopened.onPairing = { fatalError("Automatic reconnect must not present a code") }
-            for _ in 0..<2 {
+            for nearby in [false, true] {
+                reopened.nearby = nearby
                 let peer = ReadingChannel(role: .phone)
                 reopened.receive(Data(try peer.resumeOffer().dropFirst(8)))
                 let reply = receiver.take()
                 precondition(reopened.phase == .off)
+                if nearby {
+                    // The camera permission prompt can stay open longer than
+                    // the old three-second deadline. No capture is authorized yet.
+                    try await Task.sleep(for: .milliseconds(3200))
+                    reopened.pressShortcut()
+                    precondition(reopened.reconnecting && receiver.sent.isEmpty && !reopened.canStart)
+                }
                 reopened.receive(Data(try peer.resumeApproval(for: reply, using: credential).dropFirst(8)))
                 await waitUntil { reopened.phase == .ready }
                 let acknowledgement = try peer.receive(receiver.take())
                 precondition(acknowledgement == .ready && receiver.sent.isEmpty && !reopened.canStart)
                 reopened.disconnected()
             }
+            let stale = ReadingChannel(role: .phone)
+            reopened.receive(Data(try stale.resumeOffer().dropFirst(8)))
+            let approval = try stale.resumeApproval(for: receiver.take(), using: credential)
+            reopened.disconnected()
+            reopened.receive(Data(approval.dropFirst(8)))
+            precondition(!reopened.reconnecting && reopened.phase == .off)
+            precondition(receiver.take() == ReadingWire.pairingUnavailablePayload && receiver.sent.isEmpty)
             reopened.forgetPhone()
             let peer = ReadingChannel(role: .phone)
             reopened.receive(Data(try peer.resumeOffer().dropFirst(8)))
@@ -183,6 +199,14 @@ import simd
         ReaderProcess.unavailable = false
         try await pair()
         precondition(session.canStart)
+        session.authorizeReading = { false }
+        session.pressShortcut()
+        precondition(session.toggleIndicator() && receiver.sent.isEmpty)
+        try send(.requestStart)
+        try await expectReady()
+        precondition(session.frameCount == 0 && ReaderProcess.calls == 0)
+        session.authorizeReading = { true }
+        print("Missing typing access blocked the phone, shortcut and indicator")
         let id = try begin()
         for n in 0..<10 { try sample(id, UInt64(n)) }
         session.release()
@@ -578,6 +602,55 @@ import simd
         await waitUntil { !ReaderProcess.busy }
         precondition(session.transcript.isEmpty && inserted.count == 1 && session.history.count == 1)
         print("Live captions, uninterrupted multi-window capture, final correction and bounded backlog passed")
+
+        // Expensive inference can complete after a disconnect. Drop its output,
+        // then resume the same trusted phone with no draft, hold or stale face.
+        session.disconnected()
+        let store = TestPairingStore()
+        let credential = Data(repeating: 7, count: 32)
+        store.save(credential)
+        session = ReadingSession(pairingStore: store)
+        session.nearby = true
+        session.receiver = receiver
+        inserted.removeAll()
+        session.captureInsertion = { { inserted.append($0); return nil } }
+        session.onPairing = { fatalError("Should restore without a pairing prompt") }
+        func reconnect() async throws {
+            phone = ReadingChannel(role: .phone)
+            session.receive(Data(try phone.resumeOffer().dropFirst(8)))
+            let approval = try phone.resumeApproval(for: receiver.take(), using: credential)
+            session.receive(Data(approval.dropFirst(8)))
+            await waitUntil { session.phase == .ready }
+            try await expectReady()
+            precondition(!session.canStart && session.transcript.isEmpty && !session.reconnecting)
+            session.track(face)
+        }
+        try await reconnect()
+        let pending = try begin(fromPhone: true)
+        ReaderProcess.delay = true
+        for n in 0..<16 { try sample(pending, UInt64(n)) }
+        await waitUntil { ReaderProcess.busy }
+        try send(.end(pending))
+        precondition(session.phase == .decoding)
+        session.disconnected()
+        ReaderProcess.delay = false
+        await waitUntil { !ReaderProcess.busy }
+        precondition(receiver.sent.isEmpty && inserted.isEmpty && session.history.isEmpty)
+        try await reconnect()
+        let idleCancels = ReaderProcess.cancellations
+        let lostHold = try begin()
+        try sample(lostHold, 0)
+        session.disconnected()
+        precondition(ReaderProcess.cancellations == idleCancels && session.frameCount == 0)
+        try await reconnect()
+        let recovered = try begin(fromPhone: true)
+        for n in 0..<16 { try sample(recovered, UInt64(n)) }
+        try await expectCaption(recovered, "Draft 16")
+        try send(.end(recovered))
+        try await expectCaption(recovered, "Final 16", final: true)
+        try await expectReady()
+        precondition(inserted == ["Final 16"] && session.history.map(\.text) == inserted)
+        print("Wireless camera delay, stale approval rejection, idle reuse and interrupted decode recovery passed")
         print("Phone and Mac controls, live draft, final, cancellation and stream checks passed")
     }
 }

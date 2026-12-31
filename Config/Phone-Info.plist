@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_lipsync._tcp</string>
+	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>TrueDepth tracks your face. Your Mac receives movement for the preview and encrypted face and lip images only while reading.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Find your Mac nearby and connect directly for lip reading.</string>
+</dict>
+</plist>

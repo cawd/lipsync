@@ -132,7 +132,7 @@ private final class USBSession: Sendable {
                                         if payload == ReadingWire.pairingRequestPayload ||
                                             ReadingWire.isResumeApproval(payload) {
                                             report(.connected)
-                                            idleTimeout = 15
+                                            idleTimeout = payload == ReadingWire.pairingRequestPayload ? 100 : 15
                                         }
                                         if !cancelled { onReading(payload) }
                                         return

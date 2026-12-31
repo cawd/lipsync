@@ -1,8 +1,13 @@
 import Foundation
 import Network
 import Synchronization
+#if !APPCLIP
+import dnssd
+#endif
 
 enum StreamState: Equatable, Sendable {
+    static let localNetworkDenied = "Allow Local Network access for LipSync in Settings."
+
     case stopped, listening, connected, failed(String)
     case pairing, reconnecting, restoring(UUID), starting, finishing
     case confirm(code: String, request: UUID)
@@ -16,8 +21,102 @@ enum StreamState: Equatable, Sendable {
     }
 }
 
-/// The Mac reaches this phone-local TCP endpoint through usbmuxd.
+/// One listener at a time. USB uses the phone's loopback interface.
+/// Nearby only sends authenticated sensor records.
 final class PhoneStream: Sendable {
+    #if APPCLIP
+    // Only the Xcode preview supplies a Mac and port. The Clip accepts
+    // incoming Wi-Fi connections, never browsing or advertising a service.
+    private struct PreviewRoute: Sendable {
+        let address: Data
+        let port: NWEndpoint.Port
+
+        init?(host: String?, port: String?) {
+            guard let host, let ip = IPv4Address(host), isPrivate(ip.rawValue),
+                  let port, let number = UInt16(port), number >= 1024,
+                  let endpoint = NWEndpoint.Port(rawValue: number) else { return nil }
+            address = ip.rawValue
+            self.port = endpoint
+        }
+
+        var settings: [String: String] {
+            ["address": address.map(String.init).joined(separator: "."), "port": String(port.rawValue)]
+        }
+    }
+
+    private static let routeKey = "LipSync.previewRoute.v1"
+    private static let requestedRoute: PreviewRoute? = {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["LIPSYNC_PREVIEW_USB"] != "1" else { return nil }
+        return PreviewRoute(host: environment["LIPSYNC_PREVIEW_MAC"], port: environment["LIPSYNC_PREVIEW_PORT"])
+    }()
+
+    // A remembered address only narrows the listener. A fresh authenticated
+    // handshake is still required before resuming the camera or sending data.
+    private static let preview: PreviewRoute? = {
+        if let requestedRoute { return requestedRoute }
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["LIPSYNC_PREVIEW_USB"] != "1",
+              environment["LIPSYNC_PREVIEW_MAC"] == nil, environment["LIPSYNC_PREVIEW_PORT"] == nil,
+              let saved = UserDefaults.standard.dictionary(forKey: routeKey) as? [String: String],
+              (try? PairingKeychain().load()) != nil else { return nil }
+        return PreviewRoute(host: saved["address"], port: saved["port"])
+    }()
+
+    static var previewRequested: Bool { requestedRoute != nil }
+    static var previewWireless: Bool { preview != nil }
+
+    static func forgetPreview() {
+        UserDefaults.standard.removeObject(forKey: routeKey)
+    }
+
+    private static func isPrivate(_ address: Data) -> Bool {
+        address[0] == 10 || (address[0] == 172 && (16...31).contains(address[1])) ||
+            (address[0] == 192 && address[1] == 168)
+    }
+
+    private static let probing = previewWireless &&
+        ProcessInfo.processInfo.environment["LIPSYNC_CLIP_PROBE"] == "1"
+
+    // Opt-in devicectl console check. Do not log codes, frames or captions.
+    private static func logProbe(_ event: String) {
+        FileHandle.standardError.write(Data("LipSync Wi-Fi \(event)\n".utf8))
+    }
+
+    private static func probe(_ phase: StreamState) {
+        switch phase {
+        case .listening:
+            logProbe("listening")
+            var head: UnsafeMutablePointer<ifaddrs>?
+            guard getifaddrs(&head) == 0, let head else { return }
+            defer { freeifaddrs(head) }
+            var entry: UnsafeMutablePointer<ifaddrs>? = head
+            while let item = entry?.pointee {
+                entry = item.ifa_next
+                guard String(cString: item.ifa_name) == "en0", let sa = item.ifa_addr,
+                      sa.pointee.sa_family == AF_INET else { continue }
+                var ip = sa.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr }
+                let bytes = withUnsafeBytes(of: &ip) { Data($0) }
+                if isPrivate(bytes) { logProbe(bytes.map(String.init).joined(separator: ".")) }
+            }
+        case .connected, .reconnecting: logProbe("connected")
+        case .failed: logProbe("failed")
+        case .reading(sharing: false): logProbe("ready")
+        case .reading(sharing: true): logProbe("begin")
+        default: break
+        }
+    }
+
+    private static func matchesPreviewMac(_ endpoint: NWEndpoint) -> Bool {
+        guard let preview else { return false }
+        switch endpoint {
+        case .hostPort(.ipv4(let ip), _): return ip.rawValue == preview.address
+        case .hostPort(.ipv6(let ip), _): return ip.isIPv4Mapped && ip.asIPv4?.rawValue == preview.address
+        default: return false
+        }
+    }
+    #endif
+
     private struct Hold {
         let id: UInt64
         // Only a local token crosses the AR queue, so an old callback cannot
@@ -45,13 +144,17 @@ final class PhoneStream: Sendable {
 
     private struct Session {
         var listener: NWListener?
+        var nearby = false
         var peer: NWConnection?
         var ready = false
+        var preview = false
+        var motion = LipMotion()
         var needsTopology = true
         var sending = false
         var pending: FaceFrame?
         var channel: ReadingChannel?
         var autoConnect = true
+        var allowPairing = false
         var resumeApproval: Data?
         var request: UUID?
         var startToken: UInt64?
@@ -59,6 +162,9 @@ final class PhoneStream: Sendable {
         var hold: Hold?
         var phase = StreamState.stopped
         var deadline: DispatchTime?
+        #if APPCLIP
+        var trackingReported = false
+        #endif
     }
 
     private let session = Mutex(Session())
@@ -82,6 +188,9 @@ final class PhoneStream: Sendable {
     // All transitions run on the stream queue. The UI can lag the socket,
     // so validate commands against this state before sending anything.
     private func publish(_ phase: StreamState, timeout: Int? = nil) {
+        #if APPCLIP
+        if Self.probing { Self.probe(phase) }
+        #endif
         let deadline = timeout.map { DispatchTime.now() + .seconds($0) }
         session.withLock { state in
             state.phase = phase
@@ -99,36 +208,96 @@ final class PhoneStream: Sendable {
         }
     }
 
-    func start(autoConnect: Bool = true) {
+    func start(autoConnect: Bool = true, nearby: Bool = false, allowPairing: Bool = false) {
+        #if APPCLIP
+        let nearby = Self.previewWireless
+        #endif
         queue.async { [self] in
-            session.withLock { $0.autoConnect = autoConnect }
+            if session.withLock({ $0.nearby != nearby }) { close() }
+            session.withLock {
+                $0.autoConnect = autoConnect
+                $0.nearby = nearby
+                $0.allowPairing = allowPairing
+            }
             guard session.withLock({ $0.listener == nil }) else { return }
             listen()
         }
     }
 
-    private func listen(retrying: Bool = false) {
+    private func makeListener() throws -> NWListener {
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
+        #if !LIPSYNC_LOOPBACK_TEST
+        if session.withLock({ $0.nearby }) {
+            tcp.connectionDropTime = 5
+            tcp.enableKeepalive = true
+            tcp.keepaliveIdle = 5
+            tcp.keepaliveInterval = 1
+            tcp.keepaliveCount = 3
+            let parameters = NWParameters(tls: nil, tcp: tcp)
+            parameters.acceptLocalOnly = true
+            #if APPCLIP
+            guard let preview = Self.preview else { throw NWError.posix(.EINVAL) }
+            parameters.requiredInterfaceType = .wifi
+            return try NWListener(using: parameters, on: preview.port)
+            #else
+            parameters.includePeerToPeer = true
+            parameters.prohibitedInterfaceTypes = [.cellular]
+            let listener = try NWListener(using: parameters)
+            listener.service = .init(name: UUID().uuidString, type: "_lipsync._tcp")
+            return listener
+            #endif
+        }
+        #endif
+        // The App Clip never advertises. Protocol tests use the same local
+        // binding while exercising the complete nearby handshake and records.
         let parameters = NWParameters(tls: nil, tcp: tcp)
         parameters.requiredInterfaceType = .loopback
         parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback),
                                                      port: .init(rawValue: FaceWire.port)!)
+        return try NWListener(using: parameters)
+    }
+
+    private func listen(retries: Int = 0) {
         do {
-            let listener = try NWListener(using: parameters)
+            let listener = try makeListener()
             session.withLock { $0.listener = listener }
             listener.stateUpdateHandler = { [weak self, weak listener] state in
                 guard let self, let listener, self.session.withLock({ $0.listener === listener }) else { return }
                 switch state {
-                case .ready: self.publish(.listening)
-                case .failed(.posix(.EADDRINUSE)) where !retrying:
-                    // Cancellation releases the port asynchronously on a quick stop/start.
-                    self.queue.asyncAfter(deadline: .now() + 0.5) { [weak self, weak listener] in
-                        guard let self, let listener, self.session.withLock({ $0.listener === listener }) else { return }
-                        self.close()
-                        self.listen(retrying: true)
-                    }
+                case .ready:
+                    if self.session.withLock({ $0.peer == nil }) { self.publish(.listening) }
                 case .waiting(let error), .failed(let error):
+                    #if !APPCLIP
+                    if error == .dns(Int32(kDNSServiceErr_PolicyDenied)) ||
+                       error == .dns(Int32(kDNSServiceErr_NotPermitted)) || error == .posix(.EACCES) ||
+                       error == .posix(.EPERM) {
+                        self.close()
+                        self.publish(.failed(StreamState.localNetworkDenied))
+                        return
+                    }
+                    #endif
+                    let nearby = self.session.withLock { $0.nearby }
+                    if nearby, case .waiting = state {
+                        // Network.framework keeps this listener and resumes it
+                        // when Wi-Fi returns. Never carry a hold across a drop.
+                        if let peer = self.session.withLock({ $0.peer }) { self.disconnect(peer) }
+                        else { self.publish(.listening) }
+                        return
+                    }
+                    if case .failed(.posix(let reason)) = state, retries < 3,
+                       reason == .EADDRINUSE || (nearby && [.ENETDOWN, .EADDRNOTAVAIL, .ENETUNREACH].contains(reason)) {
+                        // Cancellation releases the port asynchronously on a
+                        // quick stop/start. A later stop invalidates this retry.
+                        if let peer = self.session.withLock({ $0.peer }) { self.disconnect(peer) }
+                        self.queue.asyncAfter(deadline: .now() + .milliseconds(250 << retries)) { [weak self, weak listener] in
+                            guard let self, let listener, self.session.withLock({ $0.listener === listener }) else { return }
+                            self.session.withLock { $0.listener = nil }
+                            listener.cancel()
+                            self.listen(retries: retries + 1)
+                        }
+                        return
+                    }
                     self.close()
                     self.publish(.failed(error.localizedDescription))
                 default: break
@@ -139,6 +308,12 @@ final class PhoneStream: Sendable {
                     peer.cancel()
                     return
                 }
+                #if APPCLIP && !LIPSYNC_LOOPBACK_TEST
+                if Self.previewWireless && !Self.matchesPreviewMac(peer.endpoint) {
+                    peer.cancel()
+                    return
+                }
+                #endif
                 self.accept(peer)
             }
             listener.start(queue: queue)
@@ -177,8 +352,8 @@ final class PhoneStream: Sendable {
                     self.receive(peer)
                     return
                 }
-                self.session.withLock { $0.ready = self.pairingStore == nil }
-                self.publish(.connected)
+                self.session.withLock { $0.ready = !$0.nearby && self.pairingStore == nil }
+                self.awaitPairing()
                 self.receive(peer)
             case .failed, .waiting, .cancelled: self.disconnect(peer)
             default: break
@@ -189,9 +364,19 @@ final class PhoneStream: Sendable {
 
     private func disconnect(_ peer: NWConnection) {
         guard session.withLock({ $0.peer === peer }) else { return }
-        session.withLock { $0 = Session(listener: $0.listener, autoConnect: $0.autoConnect) }
+        session.withLock {
+            $0 = Session(listener: $0.listener, nearby: $0.nearby,
+                         autoConnect: $0.autoConnect, allowPairing: $0.allowPairing)
+        }
         peer.forceCancel()
         publish(.listening)
+    }
+
+    // An unverified peer mustn't keep the nearby listener occupied indefinitely.
+    private func awaitPairing() {
+        // Match the Mac's grace period for the first camera prompt.
+        let timeout: Int? = session.withLock { $0.nearby ? ($0.allowPairing ? 95 : 30) : nil }
+        publish(.connected, timeout: timeout)
     }
 
     // Reading is a separate, opt-in exchange. Geometry-only viewers send
@@ -219,9 +404,16 @@ final class PhoneStream: Sendable {
     private func handle(_ payload: Data, from peer: NWConnection) throws {
         let phase = session.withLock { $0.phase }
         if phase == .reconnecting {
+            if payload == ReadingWire.pairingUnavailablePayload {
+                if session.withLock({ $0.nearby && !$0.allowPairing }) { return disconnect(peer) }
+                return resumeUnavailable()
+            }
             guard let credential = try? pairingStore?.load(),
                   let response = try? session.withLock({ try $0.channel?.resumeApproval(for: payload, using: credential) })
             else {
+                // During automatic discovery immediately release a different Mac.
+                // On an explicit Connect, fall back to comparing a new code.
+                if session.withLock({ $0.nearby && !$0.allowPairing }) { return disconnect(peer) }
                 return resumeUnavailable()
             }
             session.withLock { $0.resumeApproval = response }
@@ -229,12 +421,14 @@ final class PhoneStream: Sendable {
             return
         }
         if case .restoring = phase, payload == ReadingWire.pairingUnavailablePayload {
+            if session.withLock({ $0.nearby && $0.resumeApproval == nil }) { return disconnect(peer) }
             return resumeUnavailable()
         }
         if session.withLock({ $0.channel == nil }) {
+            if session.withLock({ $0.nearby && $0.phase != .pairing }) { return disconnect(peer) }
             if payload == ReadingWire.pairingUnavailablePayload,
                session.withLock({ $0.phase == .pairing }) {
-                publish(.connected)
+                awaitPairing()
                 return
             }
             let request = UUID()
@@ -246,7 +440,7 @@ final class PhoneStream: Sendable {
                 state.request = request
                 return (channel.hello(), .confirm(code: code, request: request))
             }) else { disconnect(peer); return }
-            publish(confirmation)
+            publish(confirmation, timeout: session.withLock { $0.nearby } ? 90 : nil)
             sendBytes(reply, to: peer)
             return
         }
@@ -254,13 +448,29 @@ final class PhoneStream: Sendable {
         switch try session.withLock({ try $0.channel?.receive(payload) }) {
         case .ready:
             guard session.withLock({ state in
-                if case .restoring = state.phase { return state.resumeApproval == nil }
+                if case .restoring = state.phase, state.resumeApproval == nil {
+                    state.ready = true
+                    state.allowPairing = false
+                    return true
+                }
                 return state.phase == .starting || state.phase == .finishing
             }) else {
                 disconnect(peer)
                 return
             }
+            if case .restoring = phase, session.withLock({ $0.nearby }) {
+                // A new nearby Mac must also approve its matching code. The
+                // credential lives only in this channel until its encrypted
+                // Ready arrives, so a disconnect preserves the previous pair.
+                saveApprovedPair()
+            }
             publish(.reading(sharing: false))
+        case .preview(let enabled):
+            guard session.withLock({ $0.nearby && $0.ready }) else { return disconnect(peer) }
+            session.withLock {
+                $0.preview = enabled
+                $0.needsTopology = true
+            }
         case .begin(let id, false):
             guard session.withLock({ $0.phase == .reading(sharing: false) || $0.phase == .starting }) else {
                 disconnect(peer)
@@ -297,6 +507,9 @@ final class PhoneStream: Sendable {
             // ReadingChannel binds each caption to its phrase. A draft
             // already in flight at release mustn't revise the waiting text.
             if session.withLock({ final ? $0.phase == .finishing : $0.hold != nil && !$0.released }) {
+                #if APPCLIP
+                if Self.probing && final { Self.logProbe("final") }
+                #endif
                 onCaption(text)
             }
         case .stop(let id):
@@ -331,7 +544,8 @@ final class PhoneStream: Sendable {
             guard let self, let peer, self.session.withLock({
                 $0.peer === peer && $0.phase == .reconnecting
             }) else { return }
-            self.resumeUnavailable()
+            if self.session.withLock({ $0.nearby }) { self.disconnect(peer) }
+            else { self.resumeUnavailable() }
         }
         return true
     }
@@ -341,7 +555,7 @@ final class PhoneStream: Sendable {
             $0.channel = nil
             $0.resumeApproval = nil
         }
-        publish(.connected)
+        awaitPairing()
     }
 
     // The camera owner must still be in the foreground and ready. A
@@ -352,7 +566,7 @@ final class PhoneStream: Sendable {
                 guard state.phase == .restoring(request), let peer = state.peer,
                       let approval = state.resumeApproval else { return nil }
                 state.resumeApproval = nil
-                state.ready = true
+                state.ready = !state.nearby
                 return (peer, approval)
             }) else { return }
             sendBytes(approval, to: peer)
@@ -363,11 +577,31 @@ final class PhoneStream: Sendable {
         queue.async { [self] in
             guard let peer = session.withLock({ $0.phase == .connected ? $0.peer : nil }) else { return }
             if tryRemembered, beginResume(peer) { return }
-            session.withLock { $0.ready = true }
+            #if !APPCLIP
+            session.withLock { $0.ready = !$0.nearby }
+            #endif
             // The Mac reader can take up to 90 seconds to load.
             publish(.pairing, timeout: 95)
             sendBytes(ReadingWire.pairingRequest(), to: peer)
         }
+    }
+
+    private func saveApprovedPair() {
+        guard let pairingStore else { return }
+        if let credential = session.withLock({ $0.channel?.approvedCredential }) {
+            do { try pairingStore.save(credential) }
+            catch { onStorageError(); return }
+            #if APPCLIP
+            if pairingStore is PairingKeychain && !Self.previewWireless { Self.forgetPreview() }
+            #endif
+        }
+        #if APPCLIP
+        // A saved pair may have moved to a new address. Commit the route
+        // only after encrypted Ready, including authenticated resumptions.
+        if let route = Self.requestedRoute, pairingStore is PairingKeychain {
+            UserDefaults.standard.set(route.settings, forKey: Self.routeKey)
+        }
+        #endif
     }
 
     func allowReading(_ request: UUID) {
@@ -380,13 +614,16 @@ final class PhoneStream: Sendable {
                 }
                 guard let data = try session.withLock({ try $0.channel?.packet(.allowCaptions) })
                 else { return disconnect(peer) }
-                if let pairingStore, let credential = session.withLock({ $0.channel?.approvedCredential }) {
-                    do { try pairingStore.save(credential) }
-                    catch { onStorageError() }
-                }
+                if !session.withLock({ $0.nearby }) { saveApprovedPair() }
                 sendBytes(data, to: peer)
                 if session.withLock({ $0.peer === peer }) {
-                    publish(.reading(sharing: false))
+                    if session.withLock({ $0.nearby }) {
+                        // Allow a separate window for confirmation and reader warmup.
+                        publish(.restoring(request), timeout: 185)
+                    } else {
+                        session.withLock { $0.ready = true }
+                        publish(.reading(sharing: false))
+                    }
                 }
             } catch { disconnect(peer) }
         }
@@ -487,6 +724,9 @@ final class PhoneStream: Sendable {
         publish(.finishing, timeout: hold.phoneStarted ? 275 : 185)
         let now = DispatchTime.now()
         let invalid = reject || !hold.usableCadence || now > hold.nextPairBy || now >= hold.deadline
+        #if APPCLIP
+        if Self.probing { Self.logProbe(invalid ? "rejected" : "end") }
+        #endif
         sendMessage(invalid ? .reject(hold.id) : .end(hold.id), to: peer)
     }
 
@@ -522,6 +762,35 @@ final class PhoneStream: Sendable {
         if let peer { queue.async { [self] in flush(peer) } }
     }
 
+    private func sensorRecord(_ frame: FaceFrame, includeTopology: Bool) -> Data? {
+        guard session.withLock({ $0.nearby }) else {
+            return FaceWire.encode(frame, includeTopology: includeTopology)
+        }
+        let message: ReadingMessage
+        if session.withLock({ $0.preview }) {
+            let mesh = FaceWire.encode(frame, includeTopology: includeTopology)
+            guard !mesh.isEmpty else { return nil }
+            message = .mesh(mesh)
+        } else {
+            let fit = frame.isTracked ? frame.signal("fitGeneration").flatMap {
+                UInt16(exactly: ($0 * Float(UInt16.max)).rounded())
+            } : nil
+            // Presence and track changes keep the Mac's readiness up to date.
+            // Only the active pill needs the three expression values.
+            let motion = session.withLock { state -> LipMotion.Response in
+                guard fit != nil, state.hold != nil, !state.released else {
+                    state.motion = LipMotion()
+                    return .init()
+                }
+                state.motion.update(frame)
+                return state.motion.response
+            }
+            message = .tracking(timestamp: frame.timestamp, generation: fit, activity: Float(motion.activity),
+                                opening: motion.opening, lateral: motion.lateral)
+        }
+        return try? session.withLock { try $0.channel?.packet(message) }
+    }
+
     private func flush(_ peer: NWConnection) {
         let next = session.withLock { state -> (FaceFrame, Bool)? in
             guard state.peer === peer else { return nil }
@@ -530,15 +799,26 @@ final class PhoneStream: Sendable {
                 return nil
             }
             state.pending = nil
-            let includeTopology = state.needsTopology && frame.isTracked
+            let includeTopology = state.needsTopology && frame.isTracked && (!state.nearby || state.preview)
             if includeTopology { state.needsTopology = false }
             return (frame, includeTopology)
         }
         guard let (frame, includeTopology) = next else { return }
-        let data = FaceWire.encode(frame, includeTopology: includeTopology)
-        guard !data.isEmpty else { disconnect(peer); return }
+        guard let data = sensorRecord(frame, includeTopology: includeTopology), !data.isEmpty else {
+            return disconnect(peer)
+        }
+        #if APPCLIP
+        let tracked = frame.isTracked
+        #endif
         peer.send(content: data, completion: .contentProcessed { [weak self, weak peer] error in
             guard let self, let peer else { return }
+            #if APPCLIP
+            if Self.probing, tracked, error == nil, self.session.withLock({ state in
+                guard state.peer === peer, !state.trackingReported else { return false }
+                state.trackingReported = true
+                return true
+            }) { Self.logProbe("tracking") }
+            #endif
             if error == nil { self.flush(peer) } else { self.disconnect(peer) }
         })
     }

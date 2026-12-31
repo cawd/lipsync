@@ -1,4 +1,4 @@
-// xcrun swiftc -swift-version 6 Shared/*.swift Mac/{USBReceiver,Viewer,ReadingSession,ReaderProcess}.swift Tools/USBReceiverCheck.swift -o .build/usb-check
+// xcrun swiftc -swift-version 6 Shared/*.swift Mac/{USBReceiver,NearbyReceiver,Viewer,ReadingSession,ReaderProcess}.swift Tools/USBReceiverCheck.swift -o .build/usb-check
 // A synthetic usbmuxd socket. No phone, camera, reader or actual USB service.
 import Darwin
 import Foundation
@@ -55,14 +55,18 @@ import simd
                 try await Task.sleep(for: .milliseconds(10))
             }
         }
-        let viewer = Viewer()
-        viewer.start(socketPath: path)
-        viewer.start(socketPath: path)
+        let viewer = Viewer(reading: ReadingSession(), socketPath: path)
+        viewer.launch(offerClip: true)
+        precondition(viewer.showingSetup && viewer.searching && !viewer.setupNearby && !viewer.nearby)
         defer { viewer.stop() }
         let idle = try connect(server)
         try await wait { viewer.link == .waitingForConnect }
+        viewer.cancelSetup(dismiss: true)
+        precondition(!viewer.searching && !viewer.showingSetup && viewer.link == .disconnected)
         try idle.close()
-        try await wait { viewer.link == .waitingForApp }
+        viewer.presentSetup()
+        precondition(viewer.searching && !viewer.nearby)
+        print("QR-first USB setup, Skip and reopening passed.")
         let peer = try connect(server)
         try await wait { viewer.link == .waitingForConnect }
         precondition(!viewer.tracked && viewer.reading.phase == .off && viewer.reading.generation == nil)

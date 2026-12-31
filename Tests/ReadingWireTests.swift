@@ -1,4 +1,5 @@
 import Foundation
+import simd
 import Testing
 @testable import LipSyncCore
 
@@ -59,8 +60,85 @@ struct ReadingWireTests {
             #expect(mac.captions && phone.captions)
             #expect(mac.approvedCredential == nil && phone.approvedCredential == nil)
             #expect(try phone.receive(payload(mac.packet(.ready))) == .ready)
+            let presence = ReadingMessage.tracking(timestamp: 1, generation: 0, activity: 0, opening: 0, lateral: 0)
+            #expect(try mac.receive(payload(phone.packet(presence))) == presence)
             #expect(try mac.receive(payload(phone.packet(.requestStart))) == .requestStart)
         }
+    }
+
+    private func livePeers() throws -> (ReadingChannel, ReadingChannel) {
+        let mac = ReadingChannel(role: .mac)
+        let phone = ReadingChannel(role: .phone)
+        _ = try phone.receive(payload(mac.hello()))
+        _ = try mac.receive(payload(phone.hello()))
+        try mac.confirmPairing()
+        try phone.confirmPairing()
+        return (mac, phone)
+    }
+
+    @Test func motionRequiresPermissionAndSharesTheReadingSequence() throws {
+        let (mac, phone) = try livePeers()
+        let tracked = ReadingMessage.tracking(timestamp: 35.125, generation: .max,
+                                               activity: 1, opening: 0.625, lateral: -1)
+        let absent = ReadingMessage.tracking(timestamp: 35.25, generation: nil,
+                                              activity: 0, opening: 0, lateral: 0)
+        #expect(throws: (any Error).self) { _ = try phone.packet(tracked) }
+        #expect(throws: (any Error).self) { _ = try mac.packet(.preview(true)) }
+        _ = try mac.receive(payload(phone.packet(.allowCaptions)))
+        #expect(throws: (any Error).self) { _ = try mac.packet(tracked) }
+        #expect(throws: (any Error).self) { _ = try phone.packet(.preview(true)) }
+        _ = try phone.receive(payload(mac.packet(.begin(123, studyMode: false))))
+        let first = try phone.packet(tracked)
+        #expect(first.count < 64)
+        #expect(try mac.receive(payload(first)) == tracked)
+        let sample = ReadingMessage.sample(holdID: 123, sequence: 0, timestamp: 35.125,
+                                           fitGeneration: .max, cropPair: Data(count: ReadingWire.cropBytes))
+        #expect(try mac.receive(payload(phone.packet(sample))) == sample)
+        let lost = try phone.packet(absent)
+        #expect(lost.count < first.count)
+        #expect(try mac.receive(payload(lost)) == absent)
+        #expect(try mac.receive(payload(phone.packet(.reject(123)))) == .reject(123))
+    }
+
+    @Test func rejectsInvalidMotionBeforeTransmission() throws {
+        let (mac, phone) = try livePeers()
+        _ = try mac.receive(payload(phone.packet(.allowCaptions)))
+        let invalid: [ReadingMessage] = [
+            .tracking(timestamp: .nan, generation: 0, activity: 0, opening: 0, lateral: 0),
+            .tracking(timestamp: -1, generation: 0, activity: 0, opening: 0, lateral: 0),
+            .tracking(timestamp: 1, generation: nil, activity: 1, opening: 0, lateral: 0),
+            .tracking(timestamp: 1, generation: 0, activity: .infinity, opening: 0, lateral: 0),
+            .tracking(timestamp: 1, generation: 0, activity: 0, opening: .nan, lateral: 0),
+            .tracking(timestamp: 1, generation: 0, activity: 0, opening: 0, lateral: -1.01),
+            .tracking(timestamp: 1, generation: 0, activity: 0, opening: 1.01, lateral: 0)
+        ]
+        for message in invalid {
+            #expect(throws: (any Error).self) { _ = try phone.packet(message) }
+        }
+        #expect(try mac.receive(payload(phone.packet(.requestStart))) == .requestStart)
+    }
+
+    @Test func previewStartsOptedOutAndAllowsAnInFlightFrameOnClose() throws {
+        let (mac, phone) = try livePeers()
+        _ = try mac.receive(payload(phone.packet(.allowCaptions)))
+        let face = FaceFrame(timestamp: 1.25, isTracked: true, pose: matrix_identity_float4x4,
+                             shapes: ["jawOpen": 0.3, "fitGeneration": 0.1],
+                             vertices: (0..<1220).map { SIMD3<Float>(Float($0) / 10000, 0.02, -0.03) },
+                             indices: (0..<6912).map { UInt16($0 % 1220) })
+        let frame = FaceWire.encode(face, includeTopology: true)
+        #expect(throws: (any Error).self) { _ = try phone.packet(.mesh(frame)) }
+        #expect(try phone.receive(payload(mac.packet(.preview(true)))) == .preview(true))
+        #expect(throws: (any Error).self) { _ = try phone.packet(.mesh(Data())) }
+        #expect(throws: (any Error).self) { _ = try phone.packet(.mesh(Data(count: 65536))) }
+        #expect(throws: (any Error).self) { _ = try mac.packet(.mesh(frame)) }
+        let inFlight = try phone.packet(.mesh(frame))
+        #expect(ReadingWire.isReading(inFlight.prefix(ReadingWire.headerSize)))
+        #expect(inFlight.range(of: frame) == nil)
+        #expect(try phone.receive(payload(mac.packet(.preview(false)))) == .preview(false))
+        #expect(throws: (any Error).self) { _ = try phone.packet(.mesh(frame)) }
+        #expect(try mac.receive(payload(inFlight)) == .mesh(frame))
+        #expect(try phone.receive(payload(mac.packet(.preview(true)))) == .preview(true))
+        #expect(try mac.receive(payload(phone.packet(.mesh(frame)))) == .mesh(frame))
     }
 
     @Test func reconnectRequiresMatchingStoredPairAndCurrentConnection() throws {

@@ -1,7 +1,13 @@
 import Foundation
 import Observation
 
-/// A single USB connection owns the live draft and its worker. Only an
+@MainActor
+protocol ReadingReceiver: AnyObject {
+    func sendControl(_ packet: Data) -> Bool
+    func resetConnection()
+}
+
+/// A single authenticated session owns the live draft. Only an
 /// acknowledged, complete hold can replace the draft with a final result.
 @MainActor @Observable
 final class ReadingSession {
@@ -74,10 +80,19 @@ final class ReadingSession {
     @ObservationIgnored var expand: (String) -> String = { $0 }
     typealias Insertion = @MainActor (String) async -> String?
     @ObservationIgnored var captureInsertion: () -> Insertion? = { nil }
+    @ObservationIgnored var authorizeReading: () -> Bool = { true }
     @ObservationIgnored private var insertion: Insertion?
     @ObservationIgnored var onPairing: () -> Void = {}
     @ObservationIgnored var onShortcutEnded: () -> Void = {}
-    @ObservationIgnored weak var receiver: USBReceiver?
+    @ObservationIgnored weak var receiver: (any ReadingReceiver)?
+    @ObservationIgnored var nearby = false
+    @ObservationIgnored var pairingAllowed = false
+    private(set) var approvedOnMac = false
+    private(set) var approvedOnPhone = false
+    @ObservationIgnored var onNearbyUpdate: (ReadingMessage, ContinuousClock.Instant) throws -> Void = { _, _ in }
+    @ObservationIgnored var onReady: () -> Void = {}
+    @ObservationIgnored private var idleExpiry: Task<Void, Never>?
+    @ObservationIgnored private var sendingPreview = false
     @ObservationIgnored private var channel: ReadingChannel?
     private var pendingResume: ReadingChannel?
     var reconnecting: Bool { pendingResume != nil }
@@ -101,6 +116,18 @@ final class ReadingSession {
     private static let segmentFrames = 175
     private var continuous: Bool { phoneStarted && channel?.captions == true }
 
+    // Opt-in physical test timing. Never emit pairing details, frames or text.
+    #if LIPSYNC_CLIP_PREVIEW
+    private static let probing = ProcessInfo.processInfo.environment["LIPSYNC_WIRELESS_PROBE"] == "1"
+    #endif
+    private func probe(_ event: @autoclosure () -> String) {
+        #if LIPSYNC_CLIP_PREVIEW
+        guard Self.probing && nearby else { return }
+        let now = String(format: "%.3f", Date.now.timeIntervalSince1970)
+        FileHandle.standardError.write(Data("LipSync Wi-Fi \(now) \(event())\n".utf8))
+        #endif
+    }
+
     init(legacyMeshPhone: Bool = false, historyURL: URL? = nil, pairingStore: (any PairingStore)? = nil) {
         self.legacyMeshPhone = legacyMeshPhone
         self.historyURL = historyURL
@@ -119,12 +146,43 @@ final class ReadingSession {
         }
     }
 
+    func startPairingSearch() {
+        guard phase == .off else { return }
+        pairingAllowed = true
+        message = nil
+    }
+
     func enable() {
-        prepare(resuming: nil)
+        guard phase == .off, receiver != nil else { return }
+        if nearby {
+            // Discovery is public. Never let an unknown device load the model
+            // or interrupt an existing user's desktop with a pairing prompt.
+            guard pairingAllowed else { return }
+            message = nil
+            pendingResume = nil
+            beginHandshake()
+        } else {
+            prepare(resuming: nil)
+        }
+    }
+
+    private func beginHandshake() {
+        approvedOnMac = false
+        approvedOnPhone = false
+        let connection = ReadingChannel(role: .mac)
+        channel = connection
+        phoneRequestedPairing = false
+        phase = .connecting
+        guard receiver?.sendControl(connection.hello()) == true else { return failConnection() }
+        schedule(.seconds(5)) { session in
+            session.disable("No response. Check that both apps are up to date.")
+        }
     }
 
     private func prepare(resuming resumed: ReadingChannel?) {
-        guard phase == .off, receiver != nil else { return }
+        guard receiver != nil else { return }
+        idleExpiry?.cancel()
+        idleExpiry = nil
         pendingResume = nil
         message = nil
         phase = .preparing
@@ -138,26 +196,64 @@ final class ReadingSession {
                     channel = resumed
                     phoneRequestedPairing = false
                     phoneControls = true
-                    if send(.ready) { phase = .ready }
+                    if send(.ready) {
+                        if approvedOnPhone && approvedOnMac { remember(resumed) }
+                        becomeReady()
+                    }
                     return
                 }
-                let connection = ReadingChannel(role: .mac)
-                channel = connection
-                phoneRequestedPairing = false
-                phase = .connecting
-                guard receiver?.sendControl(connection.hello()) == true else {
-                    return failConnection()
-                }
-                schedule(.seconds(5)) { session in
-                    session.disable("No response. Check that both apps are up to date.")
-                }
+                beginHandshake()
             } catch {
-                if !Task.isCancelled { disable(error.localizedDescription) }
+                if !Task.isCancelled {
+                    work = nil
+                    disable(error.localizedDescription)
+                }
             }
         }
     }
 
-    func disable(_ reason: String? = nil) {
+    // A nearby phone is also an input device. A new relationship requires
+    // approval on this Mac as well as on that phone, in either order.
+    func approveNearby(code: String) {
+        guard nearby, pairingAllowed, phase == .pairing(code), let channel else { return }
+        approvedOnMac = true
+        if approvedOnPhone { prepareApprovedPair(channel) }
+    }
+
+    private func prepareApprovedPair(_ connection: ReadingChannel) {
+        pairingAllowed = false
+        timer?.cancel()
+        prepare(resuming: connection)
+    }
+
+    private func remember(_ connection: ReadingChannel) {
+        guard let pairingStore, let credential = connection.approvedCredential else { return }
+        do {
+            try pairingStore.save(credential)
+            remembersPhone = true
+            pairingIssue = nil
+        } catch {
+            pairingIssue = "Couldn’t save this pairing in Keychain. You may need to pair again."
+        }
+    }
+
+    private func becomeReady() {
+        phase = .ready
+        probe("ready")
+        pairingAllowed = false
+        onReady()
+    }
+
+    func requestPreview(_ enabled: Bool) {
+        guard nearby, sendingPreview != enabled else { return }
+        switch phase {
+        case .ready, .recording, .finishing, .decoding:
+            if send(.preview(enabled)) { sendingPreview = enabled }
+        default: break
+        }
+    }
+
+    func disable(_ reason: String? = nil, keepIdleReader: Bool = false) {
         pendingResume = nil
         let pairedOrPending = channel != nil
         if phoneRequestedPairing {
@@ -165,6 +261,12 @@ final class ReadingSession {
             phoneRequestedPairing = false
         }
         phase = .off
+        // Wireless tracking belongs to one authenticated connection. Even a
+        // fast reconnect must wait for a fresh, tracked frame before a hold.
+        if nearby { generation = nil }
+        approvedOnMac = false
+        approvedOnPhone = false
+        sendingPreview = false
         insertionIssue = nil
         phoneControls = false
         message = reason
@@ -172,7 +274,17 @@ final class ReadingSession {
         channel = nil
         work?.cancel()
         work = nil
-        reader.cancel()
+        idleExpiry?.cancel()
+        idleExpiry = nil
+        if keepIdleReader {
+            idleExpiry = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(45)) } catch { return }
+                guard !Task.isCancelled else { return }
+                self?.reader.cancel()
+            }
+        } else {
+            reader.cancel()
+        }
         discardFrames()
         if pairedOrPending { receiver?.resetConnection() }
     }
@@ -191,26 +303,36 @@ final class ReadingSession {
     static let connectionEnded = "Connection ended."
 
     func disconnected() {
+        if pendingResume != nil { timer?.cancel() }
         pendingResume = nil
         generation = nil
         guard phase != .off else { return }
+        probe("interruption")
         // The old socket is gone. Never close a replacement the USB loop may
         // already have opened by the time the UI processes the disconnect.
         channel = nil
         phoneRequestedPairing = false
-        disable(Self.connectionEnded)
+        // Losing a hold discards its frames and never schedules a final.
+        // Reuse a warm worker only when it has no inference in flight.
+        let idle = work == nil && (phase == .ready || phase == .recording || phase == .finishing)
+        disable(Self.connectionEnded, keepIdleReader: idle)
     }
 
     func track(_ frame: FaceFrame) {
         let next = frame.isTracked ? frame.signal("fitGeneration").flatMap {
             UInt16(exactly: ($0 * Float(UInt16.max)).rounded())
         } : nil
+        trackGeneration(next)
+    }
+
+    func trackGeneration(_ next: UInt16?) {
         guard next != generation else { return }
+        if generation == nil && next != nil { probe("first tracked") }
         generation = next
         cancelHold("Tracking changed. Face the camera and try again.")
     }
 
-    func receive(_ payload: Data) {
+    func receive(_ payload: Data, arrival: ContinuousClock.Instant = .now) {
         if phase == .off, ReadingWire.isResumeOffer(payload) {
             let candidate = ReadingChannel(role: .mac)
             pendingResume = nil
@@ -221,11 +343,14 @@ final class ReadingSession {
                 return
             }
             pendingResume = candidate
-            schedule(.seconds(3)) { session in session.pendingResume = nil }
+            // The phone waits for camera authorization and capture startup
+            // before returning its proof. Match the restoring state timeout.
+            schedule(.seconds(95)) { session in session.pendingResume = nil }
             return
         }
         if phase == .off, ReadingWire.isResumeApproval(payload) {
             let candidate = pendingResume
+            timer?.cancel()
             pendingResume = nil
             guard let candidate, let credential = try? pairingStore?.load() else {
                 _ = receiver?.sendControl(ReadingWire.pairingUnavailable())
@@ -239,11 +364,17 @@ final class ReadingSession {
             }
             // Warm up only after both proofs succeed. Don't bring the window
             // forward, resume an interrupted phrase or send a begin command.
+            remembersPhone = true
+            pairingIssue = nil
             phoneRequestedPairing = true
             prepare(resuming: candidate)
             return
         }
         if payload == ReadingWire.pairingRequestPayload {
+            if nearby && !pairingAllowed {
+                _ = receiver?.sendControl(ReadingWire.pairingUnavailable())
+                return
+            }
             switch phase {
             case .off, .preparing:
                 phoneControls = true
@@ -262,7 +393,15 @@ final class ReadingSession {
         }
         guard let channel else { return }
         do {
-            switch try channel.receive(payload) {
+            let received = try channel.receive(payload)
+            switch received {
+            case .tracking, .mesh:
+                guard nearby else { return failConnection() }
+                switch phase {
+                case .ready, .recording, .finishing, .decoding:
+                    try onNearbyUpdate(received, arrival)
+                default: failConnection()
+                }
             case .hello(let study):
                 guard phase == .connecting, !study, !channel.dual,
                       let code = channel.fingerprint else { return failConnection() }
@@ -272,18 +411,17 @@ final class ReadingSession {
                 schedule(.seconds(90)) { session in session.disable("Pairing timed out. Try again.") }
             case .allow, .allowCaptions:
                 guard case .pairing = phase else { return failConnection() }
-                timer?.cancel()
+                guard !nearby || channel.captions else { return failConnection() }
                 if channel.captions { phoneControls = true }
-                if let pairingStore, let credential = channel.approvedCredential {
-                    do {
-                        try pairingStore.save(credential)
-                        remembersPhone = true
-                        pairingIssue = nil
-                    } catch {
-                        pairingIssue = "Couldn’t save this pairing in Keychain. You may need to pair again."
-                    }
+                if nearby {
+                    guard pairingAllowed, !approvedOnPhone else { return failConnection() }
+                    approvedOnPhone = true
+                    if approvedOnMac { prepareApprovedPair(channel) }
+                } else {
+                    timer?.cancel()
+                    remember(channel)
+                    becomeReady()
                 }
-                phase = .ready
             case .requestStart:
                 phoneControls = true
                 switch phase {
@@ -315,6 +453,7 @@ final class ReadingSession {
                 lastArrival = .now
                 frames.append(pair)
                 frameCount += 1
+                if frameCount == 1 { probe("first sample") }
                 updateTextIfNeeded()
             case .reject(let id):
                 guard id == holdID else { return }
@@ -323,6 +462,7 @@ final class ReadingSession {
                 finishReading()
             case .end(let id):
                 guard id == holdID else { return }
+                probe("end frames=\(frameCount)")
                 // A release on the phone closes the hold immediately, even if
                 // the Mac has not sent a stop or its stop is still in flight.
                 guard phase == .recording || phase == .finishing else { return failConnection() }
@@ -365,6 +505,10 @@ final class ReadingSession {
 
     private func begin(_ origin: Origin) {
         guard canStart else { return }
+        guard authorizeReading() else {
+            if origin == .phone { _ = send(.ready) }
+            return
+        }
         let id = UInt64.random(in: 1...UInt64.max)
         guard send(.begin(id, studyMode: false)) else { return }
         holdID = id
@@ -373,6 +517,7 @@ final class ReadingSession {
         transcript = ""
         frames.reserveCapacity(200 * ReadingWire.cropBytes)
         phase = .recording
+        probe("begin")
         insertionIssue = nil
         if continuous {
             scheduleRenewal()
@@ -455,18 +600,21 @@ final class ReadingSession {
                         // Only the Mac gets saved shortcut expansions. A phone
                         // sees what was spoken, even if insertion takes longer.
                         guard sendCaption(spoken, final: true) else { return }
+                        probe("final isEmpty=\(spoken.isEmpty)")
                         transcript = spoken.isEmpty ? "" : expand(spoken)
                         if spoken.isEmpty { message = "No words recognized." }
                         if let insertion, !transcript.isEmpty {
                             let issue = await insertion(transcript)
                             guard !Task.isCancelled, holdID == id, phase == .decoding else { return }
                             insertionIssue = issue
+                            probe("insertion success=\(issue == nil)")
                             if issue == nil { insertedCount += 1 }
                         }
                         if !transcript.isEmpty {
                             history.insert(HistoryEntry(id: UUID(), date: Date(), text: transcript), at: 0)
                             if history.count > Self.historyLimit { history.removeLast() }
                             saveHistory()
+                            probe("history success=\(historyError == nil && !historyUnreadable)")
                         }
                         work = nil
                         finishReading(sentFinal: true)
@@ -505,6 +653,7 @@ final class ReadingSession {
 
     private func showDraft(_ text: String) {
         guard transcript != text else { return }
+        probe("draft")
         transcript = text
         _ = sendCaption(text, final: false)
     }

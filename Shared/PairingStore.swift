@@ -12,8 +12,13 @@ protocol PairingStore: Sendable {
 struct PairingKeychain: PairingStore {
     private let service: String
 
-    init(service: String = (Bundle.main.bundleIdentifier ?? "LipSync") + ".reading-pair.v1") {
-        self.service = service
+    init(service: String? = nil) {
+        var identifier = Bundle.main.bundleIdentifier ?? "LipSync"
+        #if APPCLIP
+        // iOS can migrate the item to the full app. Keep its lookup key stable.
+        if identifier.hasSuffix(".Clip") { identifier.removeLast(".Clip".count) }
+        #endif
+        self.service = service ?? identifier + ".reading-pair.v1"
     }
 
     private var query: [String: Any] {

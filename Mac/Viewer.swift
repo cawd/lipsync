@@ -2,18 +2,48 @@ import Foundation
 import Observation
 import Synchronization
 
+private protocol CaptureReceiver: ReadingReceiver {
+    func start()
+    func stop()
+}
+
+extension USBReceiver: CaptureReceiver {}
+extension NearbyReceiver: CaptureReceiver {}
+
 @MainActor @Observable
 final class Viewer {
-    #if LIPSYNC_MESH_PHONE
-    let reading = ReadingSession(legacyMeshPhone: true, historyURL: ReadingSession.localHistory)
-    #else
-    let reading = ReadingSession(historyURL: ReadingSession.localHistory, pairingStore: PairingKeychain())
-    #endif
+    let reading: ReadingSession
+    private let defaults: UserDefaults
+    private let socketPath: String
+
+    init(reading: ReadingSession? = nil, defaults: UserDefaults = .standard,
+         socketPath: String = "/var/run/usbmuxd") {
+        self.defaults = defaults
+        self.socketPath = socketPath
+        #if LIPSYNC_MESH_PHONE
+        self.reading = reading ?? ReadingSession(legacyMeshPhone: true, historyURL: ReadingSession.localHistory)
+        #else
+        self.reading = reading ?? ReadingSession(historyURL: ReadingSession.localHistory, pairingStore: PairingKeychain())
+        #endif
+    }
+
     private(set) var link = USBState.disconnected
     private(set) var frame = FaceFrame.absent(at: 0)
     private(set) var tracked = false
+    private(set) var nearby = false
+    private(set) var compactMotion: LipMotion.Response?
+    private(set) var searching = false
+    var showingSetup = false
+    var setupNearby = true
+    private var offerClip = false
+    var previewRequested = false {
+        didSet { reading.requestPreview(needsMesh) }
+    }
+    private var needsMesh: Bool { previewRequested || output != nil }
+    @ObservationIgnored private var topology = [UInt16]()
+    private static let nearbyPreference = "LipSync.preferNearby"
     @ObservationIgnored private var lastArrival = ContinuousClock.now
-    @ObservationIgnored private var receiver: USBReceiver?
+    @ObservationIgnored private var receiver: (any CaptureReceiver)?
     @ObservationIgnored private var listener: Task<Void, Never>?
     @ObservationIgnored private var watchdog: Task<Void, Never>?
     private let output = MeasurementStream.requested()
@@ -21,7 +51,7 @@ final class Viewer {
     private enum Event: Sendable {
         case state(USBState)
         case frame(FaceFrame, ContinuousClock.Instant)
-        case reading(Data)
+        case reading(Data, ContinuousClock.Instant)
         case overrun
     }
 
@@ -54,22 +84,183 @@ final class Viewer {
         }
     }
 
+    /// Existing pairs keep their cable path until both devices choose Wi-Fi.
+    /// A first launch shouldn't trigger a local network prompt by itself.
+    func launch(offerClip: Bool = false) {
+        #if LIPSYNC_MESH_PHONE
+        start()
+        #else
+        self.offerClip = offerClip
+        #if LIPSYNC_CLIP_PREVIEW
+        if offerClip {
+            if savedPreview != nil { reconnectPreview() }
+            else { presentSetup() }
+            return
+        }
+        #endif
+        if reading.remembersPhone && (!offerClip || defaults.bool(forKey: Self.nearbyPreference)) {
+            start(nearby: defaults.bool(forKey: Self.nearbyPreference))
+        } else {
+            presentSetup()
+        }
+        #endif
+    }
+
+    func presentSetup() {
+        guard reading.phase == .off || reading.phase == .ready else { return }
+        #if LIPSYNC_CLIP_PREVIEW
+        if offerClip {
+            // A new QR launch replaces the Clip process. Never present it
+            // while a session is ready, even if the UI action raced a resume.
+            guard reading.phase == .off else { return }
+            stop()
+            showingSetup = true
+            searching = false
+            setupNearby = false
+            return
+        }
+        #endif
+        showingSetup = true
+        // An invocation link lets a first-time user scan and connect from
+        // the phone alone. Leave an existing user's active route untouched.
+        setupNearby = !offerClip || (reading.remembersPhone && (nearby || reading.phase != .off))
+        if !setupNearby { connect() }
+    }
+
+    func showPairing() {
+        // A new phone on USB can request a code while a returning user is
+        // choosing how to connect. Show the request on the same setup page.
+        if !searching {
+            setupNearby = nearby
+            showingSetup = true
+            searching = true
+        }
+    }
+
+    func connect() {
+        guard showingSetup, [.off, .ready].contains(reading.phase) else { return }
+        #if LIPSYNC_CLIP_PREVIEW
+        if offerClip { presentSetup(); return }
+        #endif
+        stop()
+        searching = true
+        reading.startPairingSearch()
+        start(nearby: setupNearby)
+    }
+
+    #if LIPSYNC_CLIP_PREVIEW
+    private static let previewPreference = "LipSync.previewDestination"
+
+    // The address is a routing hint only. Authentication still requires the
+    // Keychain credential and a new, mutually verified reading channel.
+    private var savedPreview: ClipPreview.Destination? {
+        guard reading.remembersPhone,
+              let stored = defaults.dictionary(forKey: Self.previewPreference),
+              let host = stored["host"] as? String, NearbyReceiver.isPrivateHost(host),
+              let number = stored["port"] as? Int,
+              let port = UInt16(exactly: number), port >= 49152 else { return nil }
+        return ClipPreview.Destination(host: host, port: port)
+    }
+
+    var reconnectingPreview: Bool {
+        offerClip && !showingSetup && reading.remembersPhone && reading.phase == .off &&
+            (link == .waitingForApp || link == .waitingForConnect || reading.reconnecting)
+    }
+
+    func reconnectPreview() {
+        guard offerClip, !showingSetup, !searching, reading.phase == .off,
+              !reading.reconnecting, link != .connected, link != .waitingForConnect,
+              let destination = savedPreview else { return }
+        stop()
+        start(nearby: true, direct: (destination.host, destination.port))
+    }
+
+    func connectPreview(_ destination: ClipPreview.Destination) {
+        guard offerClip, showingSetup, !searching, reading.phase == .off else { return }
+        stop()
+        setupNearby = true
+        searching = true
+        reading.startPairingSearch()
+        start(nearby: true, direct: (destination.host, destination.port))
+    }
+    #endif
+
+    func cancelSetup(dismiss: Bool) {
+        if searching {
+            stop()
+            searching = false
+        }
+        #if LIPSYNC_CLIP_PREVIEW
+        if offerClip {
+            setupNearby = false
+            showingSetup = !dismiss
+            if dismiss, receiver == nil { reconnectPreview() }
+            return
+        }
+        #endif
+        // Stay on the chooser after Cancel. Only resume the previous route
+        // once the user actually returns to the workspace.
+        if dismiss, receiver == nil, reading.remembersPhone {
+            start(nearby: defaults.bool(forKey: Self.nearbyPreference))
+        }
+        if !dismiss { setupNearby = true }
+        showingSetup = !dismiss
+    }
+
+    func forgetPhone() {
+        reading.forgetPhone()
+        if !reading.remembersPhone {
+            defaults.removeObject(forKey: Self.nearbyPreference)
+            #if LIPSYNC_CLIP_PREVIEW
+            defaults.removeObject(forKey: Self.previewPreference)
+            #endif
+            stop()
+        }
+    }
+
     /// Pairing belongs to the app, independent of any visible window or panel.
-    func start(socketPath: String = "/var/run/usbmuxd") {
+    private func start(nearby: Bool = false, direct: (host: String, port: UInt16)? = nil) {
         guard receiver == nil else { return }
+        self.nearby = nearby
         let inbox = Inbox()
-        let receiver = USBReceiver(
-            socketPath: socketPath,
-            onFrame: { inbox.push(.frame($0, .now)) },
-            onState: { inbox.push(.state($0)) },
-            onReading: { inbox.push(.reading($0)) }
-        )
+        let onState: @Sendable (USBState) -> Void = { inbox.push(.state($0)) }
+        let onReading: @Sendable (Data) -> Void = { inbox.push(.reading($0, .now)) }
+        let receiver: any CaptureReceiver
+        if nearby {
+            receiver = NearbyReceiver(direct: direct, autoResume: direct != nil && !searching,
+                                      onState: onState, onReading: onReading)
+        } else {
+            receiver = USBReceiver(socketPath: socketPath,
+                onFrame: { inbox.push(.frame($0, .now)) }, onState: onState, onReading: onReading)
+        }
         self.receiver = receiver
         reading.receiver = receiver
+        reading.nearby = nearby
+        reading.onNearbyUpdate = { [weak self] message, arrival in
+            try self?.apply(message, arrival: arrival)
+        }
+        reading.onReady = { [weak self] in
+            guard let self else { return }
+            if self.reading.remembersPhone && direct == nil {
+                self.defaults.set(nearby, forKey: Self.nearbyPreference)
+            }
+            #if LIPSYNC_CLIP_PREVIEW
+            if let direct, self.reading.remembersPhone, self.reading.pairingIssue == nil {
+                self.defaults.set(["host": direct.host, "port": Int(direct.port)], forKey: Self.previewPreference)
+                (self.receiver as? NearbyReceiver)?.authenticated()
+            }
+            #endif
+            if self.searching { self.showingSetup = false }
+            self.searching = false
+            self.reading.requestPreview(self.needsMesh)
+        }
         listener = Task { [weak self] in
             for await _ in inbox.signals {
                 guard !Task.isCancelled, let self else { return }
-                for event in inbox.drain() { consume(event) }
+                for event in inbox.drain() {
+                    guard !Task.isCancelled else { return }
+                    consume(event)
+                }
             }
         }
         receiver.start()
@@ -81,9 +272,30 @@ final class Viewer {
         receiver?.stop()
         receiver = nil
         reading.disconnected()
+        reading.pairingAllowed = false
         reading.receiver = nil
         link = .disconnected
+        topology.removeAll()
         clearFace()
+    }
+
+    private func apply(_ message: ReadingMessage, arrival: ContinuousClock.Instant) throws {
+        switch message {
+        case let .tracking(_, generation, activity, opening, lateral):
+            guard arrival.duration(to: .now) < .milliseconds(250) else { return clearFace() }
+            lastArrival = arrival
+            if frame.isTracked { frame = .absent(at: 0) }
+            compactMotion = .init(activity: Double(activity), opening: opening, lateral: lateral)
+            reading.trackGeneration(generation)
+            if tracked != (generation != nil) { setTracked(generation != nil) }
+        case let .mesh(packet):
+            let size = try FaceWire.payloadSize(packet.prefix(FaceWire.headerSize))
+            guard size == packet.count - FaceWire.headerSize else { throw CocoaError(.fileReadCorruptFile) }
+            let next = try FaceWire.decode(Data(packet.dropFirst(FaceWire.headerSize)), topology: &topology)
+            // An in-flight delta can still depend on the previous topology.
+            if needsMesh { consume(.frame(next, arrival)) }
+        default: break
+        }
     }
 
     private func consume(_ event: Event) {
@@ -93,12 +305,18 @@ final class Viewer {
             receiver?.resetConnection()
             link = .error("The stream fell behind. Reconnecting")
             clearFace()
-        case .reading(let payload):
-            reading.receive(payload)
+        case .reading(let payload, let arrival):
+            reading.receive(payload, arrival: arrival)
         case .state(let state):
             link = state
             if state != .connected {
+                topology.removeAll()
                 reading.disconnected()
+                // A drop during reader warm-up invalidates both approvals.
+                // A fresh handshake is still welcome while setup is open.
+                if searching && nearby && reading.message == ReadingSession.connectionEnded {
+                    reading.startPairingSearch()
+                }
                 clearFace()
             }
         case .frame(let next, let arrival):
@@ -108,6 +326,7 @@ final class Viewer {
                 return
             }
             lastArrival = arrival
+            compactMotion = nil
             frame = next
             reading.track(next)
             output?.submit(next)
@@ -116,6 +335,7 @@ final class Viewer {
     }
 
     private func clearFace() {
+        compactMotion = nil
         let wasTracked = frame.isTracked
         frame = .absent(at: 0)
         setTracked(false)

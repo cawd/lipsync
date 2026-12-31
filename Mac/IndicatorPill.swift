@@ -85,8 +85,8 @@ struct IndicatorPill: View {
         if inserted { return "Text inserted" }
         if let issue = viewer.reading.insertionIssue { return issue }
         switch viewer.link {
-        case .disconnected: return "Connect your iPhone over USB"
-        case .waitingForApp: return "Open LipSync Capture on your iPhone"
+        case .disconnected: return "Connect your iPhone"
+        case .waitingForApp: return "Open LipSync on your iPhone"
         case .waitingForConnect: return "Tap Connect to Mac on your iPhone"
         case .error(let message): return message
         case .connected: break
@@ -111,7 +111,7 @@ private struct LiveSwarm: View {
     @State private var motion = LipMotion()
 
     var body: some View {
-        SwarmCanvas(renderer: renderer, vertical: vertical, response: reading ? motion.response : .init(),
+        SwarmCanvas(renderer: renderer, vertical: vertical, response: reading ? (viewer.compactMotion ?? motion.response) : .init(),
                     reading: reading)
             .onChange(of: reading ? viewer.frame.timestamp : nil, initial: true) {
                 if reading { motion.update(viewer.frame) }

@@ -9,6 +9,7 @@ final class DesktopController: NSObject, NSApplicationDelegate {
     let access = TypingAccess()
     private let monitor = ShortcutMonitor()
     private var indicator: FloatingIndicator?
+    private var setupVisible = false
     private var openViewer: (() -> Void)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -16,18 +17,46 @@ final class DesktopController: NSObject, NSApplicationDelegate {
         let session = viewer.reading
         session.expand = { [preferences] in preferences.expand($0) }
         session.captureInsertion = { CursorInsertion.capture() }
-        session.onPairing = { [weak self] in self?.showViewer() }
+        session.authorizeReading = { [weak self] in
+            guard let self else { return false }
+            guard self.access.checkDestination() else {
+                self.showViewer()
+                return false
+            }
+            return true
+        }
+        session.onPairing = { [weak self] in
+            self?.viewer.showPairing()
+            self?.showViewer()
+        }
         session.onShortcutEnded = { [weak monitor] in monitor?.endHold() }
         monitor.isReading = { [weak session] in
             session?.phase == .recording && session?.shortcutStarted == true
         }
         installShortcut()
-        viewer.start()
+        viewer.launch(offerClip: ConnectPage.hasClip)
+        #if LIPSYNC_CLIP_PREVIEW
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(resumePhone), name: NSWorkspace.didWakeNotification, object: nil
+        )
+        #endif
         let panel = FloatingIndicator(viewer: viewer, toggle: { [weak self] in
             if !session.toggleIndicator() { self?.showViewer() }
         }, open: { [weak self] in self?.showViewer() })
         indicator = panel
-        panel.show()
+        if !setupVisible && !viewer.showingSetup && access.allowed { panel.show() }
+    }
+
+    #if LIPSYNC_CLIP_PREVIEW
+    @objc private func resumePhone() {
+        viewer.reconnectPreview()
+    }
+    #endif
+
+    func setSetupVisible(_ visible: Bool) {
+        setupVisible = visible
+        if visible { indicator?.orderOut(nil) }
+        else { indicator?.show() }
     }
 
     func attach(_ action: @escaping () -> Void) {
@@ -47,6 +76,10 @@ final class DesktopController: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationWillTerminate(_ notification: Notification) {
+        #if LIPSYNC_CLIP_PREVIEW
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        ClipCode.preview.stop()
+        #endif
         monitor.unregister()
         indicator?.close()
         viewer.stop()

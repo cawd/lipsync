@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>LipSync</string>
+	<key>LipSyncClipURL</key>
+	<string>$(LIPSYNC_CLIP_URL)</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_lipsync._tcp</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Find your iPhone nearby and connect directly for lip reading.</string>
+</dict>
+</plist>

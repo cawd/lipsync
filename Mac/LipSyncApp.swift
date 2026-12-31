@@ -32,6 +32,7 @@ private struct ViewerScreen: View {
 
     private var viewer: Viewer { desktop.viewer }
     private var session: ReadingSession { viewer.reading }
+    private var inSetup: Bool { viewer.showingSetup || !desktop.access.allowed }
 
     // Removing a row, switching tabs and loading saved history should not
     // move the reading strip. A completion pushes the old newest row back.
@@ -43,6 +44,110 @@ private struct ViewerScreen: View {
     }
 
     var body: some View {
+        ZStack {
+            if inSetup {
+                ConnectPage(stage: setupStage, nearby: viewer.setupNearby,
+                            start: viewer.connect, switchMode: {
+                                viewer.setupNearby.toggle()
+                                viewer.connect()
+                            }, cancel: { viewer.cancelSetup(dismiss: false) },
+                            dismiss: { viewer.cancelSetup(dismiss: true) },
+                            confirm: approvePair, confirmed: session.approvedOnMac,
+                            access: desktop.access)
+                    .transition(.opacity)
+            } else {
+                workspace.transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: inSetup)
+        #if LIPSYNC_CLIP_PREVIEW
+        .onChange(of: ClipCode.preview.destination) {
+            if let destination = ClipCode.preview.destination, desktop.access.allowed {
+                viewer.connectPreview(destination)
+            }
+        }
+        #endif
+        // Keep the system window buttons on the unified toolbar's centerline.
+        // The controls live in content to retain their flat, borderless styles.
+        .toolbar {
+            ToolbarItem(placement: .principal) { Spacer(minLength: 0).frame(width: 0) }
+        }
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        .ignoresSafeArea(.container, edges: .top)
+        .frame(minWidth: 480, minHeight: 410)
+        .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
+        .onAppear {
+            desktop.attach { openWindow(id: "viewer") }
+            desktop.access.refresh()
+            desktop.setSetupVisible(inSetup)
+        }
+        .task(id: desktop.access.allowed) {
+            while !desktop.access.allowed {
+                do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
+                desktop.access.refresh()
+            }
+        }
+        .onDisappear {
+            if viewer.showingSetup { viewer.cancelSetup(dismiss: true) }
+            desktop.setSetupVisible(false)
+        }
+        .onChange(of: inSetup) {
+            desktop.setSetupVisible(inSetup)
+            if inSetup { settings = false }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            desktop.access.refresh()
+            #if LIPSYNC_CLIP_PREVIEW
+            if desktop.access.allowed && !inSetup { viewer.reconnectPreview() }
+            #endif
+        }
+        .onChange(of: session.history.first?.id, initial: true) { previousNewest = session.history.first?.id }
+        .sheet(isPresented: $settings) {
+            PreferencesView(preferences: desktop.preferences, access: desktop.access, viewer: viewer)
+        }
+        .onChange(of: session.phase) { _, phase in
+            if case .pairing = phase { settings = false }
+            if phase == .recording, viewer.showingSetup, !viewer.searching {
+                viewer.cancelSetup(dismiss: true)
+            }
+        }
+        .focusedSceneValue(\.newTextShortcut, settings || inSetup ? nil : $newShortcut)
+        .alert("iPhone pairing", isPresented: Binding(get: { session.pairingIssue != nil },
+                                                     set: { if !$0 { session.pairingIssue = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(session.pairingIssue ?? "")
+        }
+        .onChange(of: newShortcut) { if newShortcut { section = .shortcuts } }
+    }
+
+    private var approvePair: (() -> Void)? {
+        guard case let .pairing(code) = session.phase, viewer.nearby else { return nil }
+        return { session.approveNearby(code: code) }
+    }
+
+    private var setupStage: ConnectPage.Stage {
+        if !viewer.showingSetup { return .typing }
+        guard viewer.searching else { return .welcome }
+        switch session.phase {
+        case .preparing: return .preparing
+        case .pairing(let code): return .pairing(code)
+        case .connecting: return .found
+        case .off: break
+        default: return .preparing
+        }
+        if let message = session.message, message != ReadingSession.connectionEnded {
+            return .error(message)
+        }
+        switch viewer.link {
+        case .error(let issue): return .error(issue)
+        case .waitingForConnect, .connected: return .found
+        case .waitingForApp, .disconnected:
+            return !viewer.setupNearby && ConnectPage.hasClip ? .welcome : .searching
+        }
+    }
+
+    private var workspace: some View {
         VStack(spacing: 0) {
             header
             VStack(spacing: DesktopStyle.plateSpacing) {
@@ -64,34 +169,6 @@ private struct ViewerScreen: View {
             }
             .animation(transfer, value: session.history.first?.id)
         }
-        // Keep the system window buttons on the unified toolbar's centerline.
-        // The controls live in content to retain their flat, borderless styles.
-        .toolbar {
-            ToolbarItem(placement: .principal) { Spacer(minLength: 0).frame(width: 0) }
-        }
-        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-        .ignoresSafeArea(.container, edges: .top)
-        .frame(minWidth: 480, minHeight: 410)
-        .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
-        .onAppear { desktop.attach { openWindow(id: "viewer") } }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            desktop.access.refresh()
-        }
-        .onChange(of: session.history.first?.id, initial: true) { previousNewest = session.history.first?.id }
-        .sheet(isPresented: $settings) {
-            PreferencesView(preferences: desktop.preferences, access: desktop.access, viewer: viewer)
-        }
-        .onChange(of: session.phase) { _, phase in
-            if case .pairing = phase { settings = false }
-        }
-        .focusedSceneValue(\.newTextShortcut, settings ? nil : $newShortcut)
-        .alert("iPhone pairing", isPresented: Binding(get: { session.pairingIssue != nil },
-                                                     set: { if !$0 { session.pairingIssue = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(session.pairingIssue ?? "")
-        }
-        .onChange(of: newShortcut) { if newShortcut { section = .shortcuts } }
     }
 
     private var header: some View {
@@ -210,11 +287,59 @@ private struct ReadingPanel: View {
     }
 
     @ViewBuilder private var connection: some View {
+        #if LIPSYNC_CLIP_PREVIEW
+        if viewer.link == .error(NearbyReceiver.localNetworkDenied) {
+            Text("Allow Local Network access to connect.")
+            Spacer(minLength: 0)
+            Button("Open Settings", action: ClipCode.preview.openSettings)
+                .buttonStyle(.borderless)
+                .fixedSize()
+        } else if session.reconnecting {
+            Text("Reconnecting to iPhone…")
+        } else {
+            if viewer.reconnectingPreview {
+                Text("Reconnecting to iPhone…")
+            } else {
+                Text(session.remembersPhone ? "Open LipSync on your iPhone." : "Connect your iPhone to read.")
+            }
+            Spacer(minLength: 0)
+            Button("Show QR Code", action: viewer.presentSetup)
+                .buttonStyle(.borderless)
+                .foregroundStyle(.tint)
+                .font(DesktopStyle.fieldLabel)
+        }
+        #else
+        if (!session.remembersPhone && viewer.link == .disconnected) ||
+            (viewer.nearby && !session.reconnecting && viewer.link == .connected) {
+            Text(session.message.flatMap { $0 == ReadingSession.connectionEnded ? nil : $0 }
+                  ?? "Use your iPhone to read silent speech.")
+            Spacer()
+            Button("Connect iPhone", action: viewer.presentSetup)
+                .buttonStyle(.borderless)
+                .foregroundStyle(.tint)
+                .font(DesktopStyle.fieldLabel)
+                .fixedSize()
+        } else {
+            connectionHint
+        }
+        #endif
+    }
+
+    @ViewBuilder private var connectionHint: some View {
         switch viewer.link {
+        case .waitingForApp where !viewer.nearby && ConnectPage.hasClip,
+             .disconnected where !viewer.nearby && ConnectPage.hasClip:
+            Text(viewer.link == .disconnected ? "Connect your iPhone by USB." : "Open LipSync on your iPhone.")
+            Spacer()
+            Button("Show QR Code", action: viewer.presentSetup)
+                .buttonStyle(.borderless)
+                .foregroundStyle(.tint)
+                .font(DesktopStyle.fieldLabel)
+                .fixedSize()
         case .disconnected:
-            Text("Connect your iPhone with a USB cable.")
+            Text(viewer.nearby ? "Open LipSync on your iPhone." : "Connect your iPhone with a USB cable.")
         case .waitingForApp:
-            Text("Open **LipSync Capture** on your iPhone.")
+            Text("Open **LipSync** on your iPhone.")
         case .waitingForConnect:
             if session.reconnecting {
                 Text("Reconnecting to iPhone")
@@ -348,6 +473,16 @@ private struct ConnectionControls: View {
         if connected || (viewer.reading.phase == .off && viewer.reading.remembersPhone) {
             let title = connected ? "Paired" : "Offline"
             Menu(title) {
+                #if LIPSYNC_CLIP_PREVIEW
+                if !connected {
+                    Button("Show QR Code", action: viewer.presentSetup)
+                    Divider()
+                }
+                #else
+                Button("iPhone Setup", action: viewer.presentSetup)
+                    .disabled(![.ready, .off].contains(viewer.reading.phase))
+                Divider()
+                #endif
                 if viewer.reading.remembersPhone {
                     Button("Forget iPhone") { confirmingForget = true }
                 } else {
@@ -359,9 +494,9 @@ private struct ConnectionControls: View {
             .modifier(DesktopActionAppearance())
             .accessibilityLabel("iPhone pairing")
             .accessibilityValue(title)
-            .help(connected ? "iPhone paired over USB" : "iPhone disconnected")
+            .help(connected ? (viewer.nearby ? "iPhone paired over Wi-Fi" : "iPhone paired over USB") : "iPhone disconnected")
             .alert("Forget this iPhone?", isPresented: $confirmingForget) {
-                Button("Forget iPhone", role: .destructive) { viewer.reading.forgetPhone() }
+                Button("Forget iPhone", role: .destructive) { viewer.forgetPhone() }
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("You’ll need to compare codes to pair again.")

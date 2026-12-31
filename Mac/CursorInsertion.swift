@@ -6,6 +6,12 @@ import Carbon.HIToolbox
 @MainActor
 struct CursorInsertion {
     static var authorized: Bool { AXIsProcessTrusted() }
+    static func authorized(for bundleID: String?) -> Bool {
+        if #available(macOS 27.3, *), let bundleID {
+            return AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionTargetBundleIdentifier as String: bundleID] as CFDictionary)
+        }
+        return authorized
+    }
     static let permissionHint = "Allow Accessibility to type in other apps."
     static let changed = "The cursor moved. Text stayed in LipSync."
     static let unavailable = "Place the cursor in an editable text field."
@@ -23,7 +29,7 @@ struct CursorInsertion {
         guard let front = NSWorkspace.shared.frontmostApplication else { return { _ in unavailable } }
         let pid = front.processIdentifier
         guard pid != getpid() else { return { _ in "Click in another app’s text field before starting." } }
-        guard authorized else { return { _ in permissionHint } }
+        guard authorized(for: front.bundleIdentifier) else { return { _ in permissionHint } }
         guard !IsSecureEventInputEnabled() else { return { _ in unavailable } }
         let application = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(application, 0.10)

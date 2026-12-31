@@ -17,10 +17,15 @@ enum ReadingMessage: Equatable, Sendable {
     case end(UInt64)
     case requestStart
     case ready
+    /// Nil generation marks a lost face. Send only motion needed by the pill.
+    case tracking(timestamp: Double, generation: UInt16?, activity: Float, opening: Float, lateral: Float)
+    case preview(Bool)
+    /// One complete LSF1 packet, including its header and optional topology.
+    case mesh(Data)
 }
 
 /// Framing and authenticated transport for paired visual-reading sessions.
-/// LSF1 remains the separate, unchanged face-mesh protocol.
+/// USB can still transport the original LSF1 frames separately.
 enum ReadingWire {
     static let headerSize = 8
     static let cropWidth = 88
@@ -64,7 +69,7 @@ enum ReadingWire {
     static func pairingUnavailable() -> Data { frameHandshake(pairingUnavailablePayload) }
 
     // Reconnection is a separate, live-only handshake. No stable identifier
-    // or stored credential is sent on the USB connection.
+    // or stored credential is sent on the connection.
     private static let offer = Data("LSResume1".utf8)
     private static let reply = Data("LSReply1".utf8)
     private static let approval = Data("LSApprove1".utf8)
@@ -100,6 +105,7 @@ enum ReadingWire {
         private var lastClosedIncomingHold: UInt64?
         private(set) var captions = false
         private var captionHold: UInt64?
+        private var meshPermitted = false
 
         init(role: ReadingRole) { self.role = role }
 
@@ -259,6 +265,13 @@ enum ReadingWire {
             case .allowCaptions:
                 guard role == .phone, mode == .live else { throw WireError.badPayload }
                 captions = true
+            case .tracking, .mesh:
+                guard role == .phone, captions else { throw WireError.notPaired }
+                try validateSensor(message)
+            case .preview(let enabled):
+                guard role == .mac, captions else { throw WireError.notPaired }
+                // Already-sent frames may cross unsubscribe on a duplex stream.
+                if enabled { meshPermitted = true }
             case .requestStart:
                 guard role == .phone, mode == .live, incomingHold == nil else { throw WireError.badHold }
             case .ready:
@@ -302,6 +315,12 @@ enum ReadingWire {
             case .allowCaptions:
                 guard role == .mac, mode == .live else { throw WireError.badPayload }
                 captions = true
+            case .tracking, .mesh:
+                guard role == .mac, captions else { throw WireError.notPaired }
+                try validateSensor(message)
+            case .preview(let enabled):
+                guard role == .phone, captions else { throw WireError.notPaired }
+                meshPermitted = enabled
             case .requestStart:
                 // A desktop hold may have begun while this request was in flight.
                 guard role == .mac, mode == .live else { throw WireError.badHold }
@@ -339,6 +358,22 @@ enum ReadingWire {
                 expectedSample[id] = nil
             }
         }
+
+        private func validateSensor(_ message: ReadingMessage) throws {
+            switch message {
+            case let .tracking(time, generation, activity, opening, lateral):
+                guard time.isFinite, time >= 0, (0...1).contains(activity),
+                      (0...1).contains(opening), (-1...1).contains(lateral),
+                      generation != nil || (activity == 0 && opening == 0 && lateral == 0)
+                else { throw WireError.badPayload }
+            case .mesh(let frame):
+                // FaceWire checks the inner frame and cached topology at the receiver.
+                // Leave room in the outer payload for counter, message tag and GCM tag.
+                guard meshPermitted, !frame.isEmpty, frame.count <= maxPayload - 8 - 1 - 16
+                else { throw WireError.badPayload }
+            default: throw WireError.badPayload
+            }
+        }
     }
 
     private static func encodeMessage(_ message: ReadingMessage) throws -> Data {
@@ -363,6 +398,21 @@ enum ReadingWire {
             append(id, to: &data)
             data.append(final ? 1 : 0)
             data.append(contentsOf: text.utf8)
+        case let .tracking(time, generation, activity, opening, lateral):
+            data.append(12)
+            append(time, to: &data)
+            if let generation {
+                append(generation, to: &data)
+                append(activity, to: &data)
+                append(opening, to: &data)
+                append(lateral, to: &data)
+            }
+        case .preview(let enabled):
+            data.append(13)
+            data.append(enabled ? 1 : 0)
+        case .mesh(let frame):
+            data.append(14)
+            data.append(frame)
         }
         return data
     }
@@ -406,6 +456,22 @@ enum ReadingWire {
             guard final <= 1, data.count - offset <= maxCaptionBytes,
                   let text = String(bytes: data[offset...], encoding: .utf8) else { throw WireError.badPayload }
             message = .caption(holdID: id, text: text, final: final == 1)
+            offset = data.count
+        case 12:
+            let time = try read(Double.self)
+            if offset == data.count {
+                message = .tracking(timestamp: time, generation: nil, activity: 0, opening: 0, lateral: 0)
+            } else {
+                message = .tracking(timestamp: time, generation: try read(UInt16.self),
+                                    activity: try read(Float.self), opening: try read(Float.self),
+                                    lateral: try read(Float.self))
+            }
+        case 13:
+            let enabled = try read(UInt8.self)
+            guard enabled <= 1 else { throw WireError.badPayload }
+            message = .preview(enabled == 1)
+        case 14:
+            message = .mesh(data.subdata(in: offset..<data.count))
             offset = data.count
         default: throw WireError.badPayload
         }

@@ -12,6 +12,9 @@
       <BuildableProductRunnable runnableDebuggingMode="0">
          <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="A40000000000000000000001" BuildableName="LipSync.app" BlueprintName="LipSync Mac" ReferencedContainer="container:LipSync.xcodeproj"/>
       </BuildableProductRunnable>
+      <EnvironmentVariables>
+         <EnvironmentVariable key="LIPSYNC_CLIP_URL" value="https://lipsync.example.com" isEnabled="YES"/>
+      </EnvironmentVariables>
    </LaunchAction>
    <ProfileAction buildConfiguration="Release" shouldUseLaunchSchemeArgsEnv="YES">
       <BuildableProductRunnable runnableDebuggingMode="0">

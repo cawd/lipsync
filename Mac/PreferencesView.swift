@@ -81,6 +81,7 @@ struct PreferencesView: View {
         }
         .onDisappear {
             stopRecording()
+            viewer.previewRequested = false
             showingFace = false
         }
         .onChange(of: shortcutFocused) { _, focused in
@@ -241,7 +242,10 @@ struct PreferencesView: View {
             // A closed disclosure shouldn't observe the camera stream.
             if showingFace { previewContent }
         }
-        .onChange(of: showingFace) { stopRecording() }
+        .onChange(of: showingFace) {
+            stopRecording()
+            viewer.previewRequested = showingFace
+        }
         .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: showingFace)
     }
 
@@ -267,8 +271,8 @@ struct PreferencesView: View {
 
     private var connectionHint: String {
         switch viewer.link {
-        case .disconnected: "Connect your iPhone over USB."
-        case .waitingForApp: "Open LipSync Capture on your iPhone."
+        case .disconnected: "Connect your iPhone to use the preview."
+        case .waitingForApp: "Open LipSync on your iPhone."
         case .waitingForConnect: "Tap Connect to Mac on your iPhone."
         case .connected: "Face your iPhone camera."
         case .error(let message): message
