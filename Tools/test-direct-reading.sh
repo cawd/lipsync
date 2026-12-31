@@ -7,7 +7,7 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/lipsync-direct.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 xcrun swiftc -swift-version 6 -target "$(uname -m)-apple-macosx15.0" \
   -D APPCLIP -D LIPSYNC_CLIP_PREVIEW -D LIPSYNC_LOOPBACK_TEST \
-  Shared/*.swift Mac/Viewer.swift Mac/ReadingSession.swift Mac/ReaderProcess.swift \
+  Shared/*.swift Mac/Viewer.swift Mac/ReadingSession.swift Mac/SelfImprovement.swift Mac/ReaderProcess.swift \
   Mac/USBReceiver.swift Mac/NearbyReceiver.swift Mac/ClipCode.swift Mac/ClipPreview.swift \
   Phone/PhoneStream.swift Tools/TestPairingStore.swift Tools/test-direct-reading.swift -o "$work/test"
 # Test mode confines the actual transport to loopback. The private address

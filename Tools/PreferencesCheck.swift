@@ -24,6 +24,11 @@ import Foundation
         let next = LipPreferences(defaults: store)
         precondition(next.expand("a") == "B" && next.rules == settings.rules)
         precondition(next.shortcut == .defaultValue && !next.shortcutEnabled)
+        precondition(!settings.selfImprovement && !next.selfImprovement)
+        settings.selfImprovement = true
+        precondition(LipPreferences(defaults: store).selfImprovement)
+        settings.selfImprovement = false
+        precondition(!LipPreferences(defaults: store).selfImprovement)
         next.rules = []
         precondition(LipPreferences(defaults: store).rules.isEmpty)
         print("Shortcut examples, exact phrase, no chaining, persistence and deletion passed")

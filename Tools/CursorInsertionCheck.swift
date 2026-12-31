@@ -1,4 +1,4 @@
-// xcrun swiftc -swift-version 6 Mac/CursorInsertion.swift Tools/CursorInsertionCheck.swift -o .build/insertion-check
+// xcrun swiftc -swift-version 6 Mac/TypedText.swift Mac/SelfImprovement.swift Mac/CursorInsertion.swift Tools/CursorInsertionCheck.swift -o .build/insertion-check
 import Foundation
 
 @main struct CursorInsertionCheck {
@@ -9,6 +9,10 @@ import Foundation
         precondition(initial != CursorInsertion.editorClicks(left: 19, right: 2, other: 0))
         precondition(initial != CursorInsertion.editorClicks(left: 18, right: 3, other: 0))
         precondition(initial != CursorInsertion.editorClicks(left: 18, right: 2, other: 1))
+        CursorInsertion.promptMouseDown(secondary: false)
+        CursorInsertion.promptMouseDown(secondary: true)
+        precondition(initial == CursorInsertion.editorClicks(left: 19, right: 3, other: 0))
+        precondition(initial != CursorInsertion.editorClicks(left: 20, right: 3, other: 0))
         precondition(CursorInsertion.isWebEditor(bundleID: "com.openai.codex", electron: false))
         precondition(CursorInsertion.isWebEditor(bundleID: "com.google.Chrome", electron: false))
         precondition(!CursorInsertion.isWebEditor(bundleID: "com.apple.TextEdit", electron: false))
@@ -128,7 +132,7 @@ import Foundation
     var frozenCaret = false
     var dropAfter = Int.max, truncateAfter = Int.max, unsafeAfter = Int.max
     var unfocusAfter = Int.max, selectAfter = Int.max, failAt = Int.max
-    var first: CursorInsertion.Delivery?
+    var first: CursorInsertion.PieceDelivery?
 
     var target: CursorInsertion.PieceTarget {
         .init(safe: { self.written.count < self.unsafeAfter },

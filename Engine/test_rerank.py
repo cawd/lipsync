@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from rerank import Reranker, shortlist
+from rerank import Reranker, shortlist, total
 from runner import LiveReader
 from test_runner import clip, unpack
 
@@ -50,3 +50,37 @@ def test_local_qwen_scores_ignore_right_padding():
     scores = ranker._scores(texts)
     assert np.isfinite(scores).all() and scores[0] > scores[1]
     assert scores[0] == pytest.approx(ranker._scores(texts[:1])[0], abs=.1)
+
+
+def test_rank_matches_select_without_bias():
+    ranker = Reranker.__new__(Reranker)
+    assert ranker.rank([]) == ("", [])
+    assert ranker.rank([("only", -1)]) == ("only", [("only", -1, None, 0.0)])
+    choices = [("first", -.4), ("second", -.5)]
+    ranker._scores = lambda texts: [-2., -1.]
+    winner, rows = ranker.rank(choices)
+    assert winner == ranker.select(choices) == "second"
+    assert rows == [("first", -.4, -2., 0.0), ("second", -.5, -1., 0.0)]
+    ranker._scores = lambda texts: [float("nan"), -1.]
+    assert ranker.rank(choices) == ("first", [("first", -.4, None, 0.0), ("second", -.5, None, 0.0)])
+
+
+def test_rank_applies_bias_and_keeps_extra_candidates():
+    ranker = Reranker.__new__(Reranker)
+    ranker._scores = lambda texts: [-2.] * len(texts)
+    choices = [(f"c{i}", -1 - i / 10) for i in range(14)]
+    winner, rows = ranker.rank(choices, {"c13": 5.0}, {"c12"})
+    assert winner == "c13" and rows[0] == ("c13", choices[13][1], -2., 5.0)
+    assert len(rows) == 11 and rows[-1][0] == "c12"
+    assert total(("x", -1., -2., .25)) == pytest.approx(-1.25)
+    assert total(("x", -1., None, .25)) == pytest.approx(-.75)
+
+
+def test_rank_reuses_known_scores():
+    ranker = Reranker.__new__(Reranker)
+    asked = []
+    ranker._scores = lambda texts: asked.append(texts) or [-2.] * len(texts)
+    known = {}
+    ranker.rank([("a", -1.), ("b", -2.)], known=known)
+    ranker.rank([("a", -1.), ("b", -2.), ("c", -3.)], known=known)
+    assert asked == [["a", "b"], ["c"]]

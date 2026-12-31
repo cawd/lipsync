@@ -48,7 +48,7 @@ struct IndicatorPill: View {
         }
         .onAppear { _ = PillSwarmRenderer.shared }
         .task(id: session.insertedCount) {
-            guard session.insertedCount > 0 else { return }
+            guard session.insertedCount > 0, session.phase == .ready || !session.selfImprovement else { return }
             inserted = true
             try? await Task.sleep(for: .milliseconds(1200))
             if !Task.isCancelled { inserted = false }
@@ -75,6 +75,7 @@ struct IndicatorPill: View {
         if viewer.reading.insertionIssue != nil {
             return scheme == .dark ? .orange : .orange.mix(with: .black, by: 0.24)
         }
+        if viewer.reading.review != nil { return .accentColor }
         if inserted { return scheme == .dark ? .mint : .mint.mix(with: .black, by: 0.36) }
         if contrast == .increased || hovering { return .primary }
         if viewer.reading.canStart { return .primary.opacity(0.84) }
@@ -85,6 +86,7 @@ struct IndicatorPill: View {
         if viewer.phonePaused { return "Connect your iPhone" }
         if inserted { return "Text inserted" }
         if let issue = viewer.reading.insertionIssue { return issue }
+        if viewer.reading.review != nil { return "Check the last phrase" }
         switch viewer.link {
         case .disconnected: return "Connect your iPhone"
         case .waitingForApp: return "Open LipSync on your iPhone"
