@@ -43,12 +43,14 @@ final class ReadingSession {
     private(set) var historyUnreadable = false
 
     func removeHistory(_ entry: HistoryEntry) {
+        if review?.id == entry.id { dropReview() }
         if history.first?.id == entry.id { clearLatestFinal() }
         history.removeAll { $0.id == entry.id }
         saveHistory()
     }
 
     func clearHistory() {
+        dropReview()
         clearLatestFinal()
         history.removeAll()
         historyUnreadable = false
@@ -116,6 +118,38 @@ final class ReadingSession {
     @ObservationIgnored private var committed = ""
     private static let segmentFrames = 175
     private var continuous: Bool { phoneStarted && channel?.captions == true }
+
+    // Self improvement. The choice is fixed when a hold begins.
+    var selfImprovement = false {
+        didSet { if !selfImprovement, let review { answer(review.id, .dismissed) } }
+    }
+    private(set) var review: PhraseReview?
+    private(set) var feedbackCount = 0
+    typealias Revisable = @MainActor (String) async -> Delivery
+    /// Used instead of `captureInsertion` for holds that may be reviewed.
+    @ObservationIgnored var captureRevisable: (() -> Revisable?)?
+    @ObservationIgnored var onReview: (PhraseReview) -> Void = { _ in }
+    @ObservationIgnored var onReviewEnded: () -> Void = {}
+    /// Reports whether a correction or discard reached the editor.
+    @ObservationIgnored var onRevised: (UUID, String?) -> Void = { _, _ in }
+    /// Runs after the prompt closes and before typed text is changed.
+    @ObservationIgnored var settleReview: @MainActor () async -> Void = {}
+    // Backstops. The prompt normally ends its own countdown first.
+    @ObservationIgnored var reviewTimeout = Duration.seconds(75)
+    @ObservationIgnored var editingTimeout = Duration.seconds(300)
+    @ObservationIgnored private var learning = false
+    @ObservationIgnored private var evidence = ReviewEvidence()
+    @ObservationIgnored private var revisable: Revisable?
+    @ObservationIgnored private var delivered: Delivery?
+    @ObservationIgnored private var reviewTimer: Task<Void, Never>?
+    @ObservationIgnored private var revision: Task<Void, Never>?
+    @ObservationIgnored private var holdWaiting: (@MainActor (Bool) -> Void)?
+    @ObservationIgnored private var deferredIssue: String?
+
+    @ObservationIgnored lazy var corrections = CorrectionLibrary(.init(
+        list: { [reader] in try await reader.corrections() },
+        remove: { [reader] in try await reader.removeCorrection($0) },
+        clear: { [reader] in try await reader.clearCorrections() }))
 
     // Opt-in physical test timing. Never emit pairing details, frames or text.
     #if LIPSYNC_CLIP_PREVIEW
@@ -277,6 +311,8 @@ final class ReadingSession {
     }
 
     func disable(_ reason: String? = nil, keepIdleReader: Bool = false) {
+        dropReview()
+        deferredIssue = nil
         pendingResume = nil
         let pairedOrPending = channel != nil
         if phoneRequestedPairing {
@@ -303,10 +339,10 @@ final class ReadingSession {
             idleExpiry = Task { [weak self] in
                 do { try await Task.sleep(for: .seconds(45)) } catch { return }
                 guard !Task.isCancelled else { return }
-                self?.reader.cancel()
+                self?.reader.retire()
             }
         } else {
-            reader.cancel()
+            reader.retire()
         }
         discardFrames()
         if pairedOrPending { receiver?.resetConnection() }
@@ -541,8 +577,11 @@ final class ReadingSession {
             if origin == .phone { _ = send(.ready) }
             return
         }
+        // Moving on keeps the phrase that was already typed.
+        dropReview()
         let id = UInt64.random(in: 1...UInt64.max)
         guard send(.begin(id, studyMode: false)) else { return }
+        learning = selfImprovement
         holdID = id
         self.origin = origin
         message = nil
@@ -556,7 +595,34 @@ final class ReadingSession {
         } else {
             schedule(.milliseconds(7500)) { $0.release() }
         }
-        insertion = captureInsertion()
+        if let revision {
+            holdWaiting?(true)
+            // Pin the next caret only after the previous edit has settled.
+            let pinned = Task { @MainActor [weak self] () -> Revisable? in
+                await revision.value
+                guard let self, self.holdID == id else { return nil }
+                return self.pinTarget()
+            }
+            revisable = { text in
+                guard let next = await pinned.value else { return Delivery() }
+                return await next(text)
+            }
+            insertion = { [revisable] text in await revisable?(text).issue }
+        } else if learning, captureRevisable != nil {
+            revisable = pinTarget()
+            insertion = nil
+        } else {
+            insertion = captureInsertion()
+        }
+    }
+
+    private func pinTarget() -> Revisable? {
+        if learning, let captureRevisable { return captureRevisable() }
+        guard let insert = captureInsertion() else { return nil }
+        return { text in
+            let issue = await insert(text)
+            return Delivery(issue: issue, mayHaveTyped: issue == nil)
+        }
     }
 
     // Renew the phone's eight-second watchdog only for an uninterrupted
@@ -622,10 +688,16 @@ final class ReadingSession {
         work = Task {
             guard !Task.isCancelled else { return }
             do {
-                let reply = try await reader.transcribe(snapshot, preview: pass == .preview)
+                let scored: ScoredReading
+                if learning && pass != .preview {
+                    scored = try await reader.transcribeLearning(snapshot)
+                } else {
+                    scored = ScoredReading(text: try await reader.transcribe(snapshot, preview: pass == .preview))
+                }
                 guard !Task.isCancelled else { return }
                 if holdID == id, !discarded {
-                    let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let text = scored.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if learning && pass != .preview { evidence.add(scored, silent: text.isEmpty) }
                     let spoken = [committed, text].filter { !$0.isEmpty }.joined(separator: " ")
                     switch pass {
                     case .final:
@@ -635,21 +707,34 @@ final class ReadingSession {
                         probe("final isEmpty=\(spoken.isEmpty)")
                         transcript = spoken.isEmpty ? "" : expand(spoken)
                         if spoken.isEmpty { message = "No words recognized." }
-                        if let insertion, !transcript.isEmpty {
+                        var delivery = Delivery()
+                        if let revisable, !transcript.isEmpty {
+                            delivery = await revisable(transcript)
+                            guard !Task.isCancelled, holdID == id, phase == .decoding else { return }
+                            insertionIssue = delivery.issue
+                            probe("insertion success=\(delivery.issue == nil)")
+                            if delivery.issue == nil && delivery.mayHaveTyped { insertedCount += 1 }
+                        } else if let insertion, !transcript.isEmpty {
                             let issue = await insertion(transcript)
                             guard !Task.isCancelled, holdID == id, phase == .decoding else { return }
                             insertionIssue = issue
                             probe("insertion success=\(issue == nil)")
                             if issue == nil { insertedCount += 1 }
                         }
+                        let entry = UUID()
                         if !transcript.isEmpty {
-                            history.insert(HistoryEntry(id: UUID(), date: Date(), text: transcript), at: 0)
+                            history.insert(HistoryEntry(id: entry, date: Date(), text: transcript), at: 0)
                             if history.count > Self.historyLimit { history.removeLast() }
                             saveHistory()
                             probe("history success=\(historyError == nil && !historyUnreadable)")
                         }
+                        // The phrase is already typed, so ignoring the prompt costs nothing.
+                        let pending = learning && selfImprovement && evidence.reviewable(spoken)
+                            ? PhraseReview(id: entry, phrase: spoken, confidence: evidence.confidence,
+                                           readings: evidence.readings) : nil
                         work = nil
                         finishReading(sentFinal: true)
+                        if let pending, phase == .ready { open(pending, delivery) }
                         return
                     case .segment:
                         committed = spoken
@@ -683,6 +768,115 @@ final class ReadingSession {
         }
     }
 
+    private func open(_ pending: PhraseReview, _ delivery: Delivery) {
+        review = pending
+        delivered = delivery
+        expireReview(after: reviewTimeout)
+        onReview(pending)
+    }
+
+    /// Give someone who is working in the prompt more time.
+    func extendReview() {
+        if review != nil { expireReview(after: editingTimeout) }
+    }
+
+    private func expireReview(after delay: Duration) {
+        reviewTimer?.cancel()
+        reviewTimer = Task { [weak self] in
+            do { try await Task.sleep(for: delay) } catch { return }
+            guard !Task.isCancelled, let self, let id = self.review?.id else { return }
+            self.answer(id, .dismissed)
+        }
+    }
+
+    private func dropReview() {
+        reviewTimer?.cancel()
+        reviewTimer = nil
+        delivered = nil
+        guard review != nil else { return }
+        review = nil
+        onReviewEnded()
+    }
+
+    /// Resolve the open review once. Late or repeated answers are ignored.
+    func answer(_ id: UUID, _ choice: PhraseReview.Answer) {
+        guard let pending = review, pending.id == id else { return }
+        var choice = choice
+        if case .corrected(let raw) = choice {
+            let text = ReviewLimits.clean(raw)
+            choice = text.isEmpty ? .dismissed : text == ReviewLimits.clean(pending.phrase) ? .confirmed : .corrected(text)
+        }
+        let delivery = delivered ?? Delivery()
+        dropReview()
+        switch choice {
+        case .dismissed: break
+        case .confirmed: teach(.confirm, pending.readings)
+        case .corrected(let phrase):
+            let text = expand(phrase)
+            transcript = text
+            if let index = history.firstIndex(where: { $0.id == id }) {
+                history[index] = HistoryEntry(id: id, date: history[index].date, text: text)
+                saveHistory()
+            }
+            if phrase.utf8.count <= ReviewLimits.maxBytes { teach(.correct(phrase), pending.readings) }
+            revise(id, delivery, to: text)
+        case .discarded:
+            revise(id, delivery, to: "")
+        }
+    }
+
+    private func revise(_ id: UUID, _ delivery: Delivery, to text: String) {
+        let discard = text.isEmpty
+        guard delivery.mayHaveTyped else {
+            if discard { forget(id) }
+            onRevised(id, nil)
+            return
+        }
+        holdWaiting = delivery.holdWaiting
+        revision = Task { [weak self, settleReview] in
+            var outcome = Delivery.Outcome.untouched
+            if let revise = delivery.revise {
+                await settleReview()
+                outcome = await revise(text)
+            }
+            guard let self else { return }
+            self.revision = nil
+            self.holdWaiting = nil
+            let issue: String? = switch outcome {
+            case .revised: nil
+            case .untouched: discard ? Delivery.notRemoved : Delivery.keptInHistory
+            case .uncertain: Delivery.unconfirmed
+            }
+            if discard && issue == nil { self.forget(id) }
+            if let issue {
+                if self.phase == .ready, self.history.first?.id == id {
+                    self.insertionIssue = issue
+                } else if self.phase == .ready {
+                    self.insertionIssue = self.insertionIssue ?? Delivery.earlier
+                } else if self.holdID != nil {
+                    self.deferredIssue = Delivery.earlier
+                }
+            }
+            self.onRevised(id, issue)
+        }
+    }
+
+    private func forget(_ id: UUID) {
+        guard let entry = history.first(where: { $0.id == id }) else { return }
+        removeHistory(entry)
+    }
+
+    private func teach(_ feedback: ReadingFeedback, _ readings: [String]) {
+        let sent = reader.learn(feedback, readings: readings)
+        Task { [weak self] in
+            if await sent.value != nil {
+                self?.feedbackCount += 1
+            } else if let self, self.phase == .ready, self.message == nil, case .correct = feedback {
+                self.message = "Couldn’t learn from that correction."
+            }
+        }
+    }
+
     private func showDraft(_ text: String) {
         guard transcript != text else { return }
         probe("draft")
@@ -712,6 +906,10 @@ final class ReadingSession {
             guard send(.ready) else { return }
         }
         phase = .ready
+        if let deferredIssue {
+            insertionIssue = insertionIssue ?? deferredIssue
+            self.deferredIssue = nil
+        }
     }
 
     private func discardFrames() {
@@ -726,6 +924,10 @@ final class ReadingSession {
         lastTimestamp = nil
         lastArrival = nil
         committed = ""
+        learning = false
+        evidence = ReviewEvidence()
+        revisable = nil
+        holdWaiting?(false)
         holdID = nil
         discarded = false
     }

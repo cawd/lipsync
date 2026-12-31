@@ -1,4 +1,4 @@
-// Compile with Shared/ReadingWire.swift and Mac/ReaderProcess.swift.
+// Compile with Shared/ReadingWire.swift, Mac/SelfImprovement.swift and Mac/ReaderProcess.swift.
 // Uses only synthetic input over the same pipes as the Mac window.
 import Foundation
 

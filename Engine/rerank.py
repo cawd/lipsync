@@ -60,3 +60,37 @@ class Reranker:
             return choices[0][0]
         return max(zip(choices, language, strict=True),
                    key=lambda pair: pair[0][1] + 0.25 * pair[1])[0][0]
+
+    def rank(self, candidates, bias=None, keep=(), known=None):
+        """Detailed ranking for learning reads. Returns (winner, rows).
+
+        Each row is (text, flare, language, bias). `language` is None when Qwen
+        did not run or failed. `bias` maps text to an additive adjustment. Texts
+        in `keep` always reach Qwen, on top of the usual shortlist. `known` is an
+        optional dict that reuses Qwen scores between calls. With no bias and
+        nothing kept, the winner equals `select`.
+        """
+        bias = bias or {}
+        everything = shortlist(candidates, count=None)
+        if not everything:
+            return "", []
+        adjust = {text: bias.get(text, 0.0) for text, _ in everything}
+        ordered = sorted(everything, key=lambda pair: -(pair[1] + adjust[pair[0]]))
+        choices = ordered[:10] + [pair for pair in ordered[10:] if pair[0] in keep]
+        language = [None] * len(choices)
+        if len(choices) > 1:
+            known = {} if known is None else known
+            missing = [text for text, _ in choices if text not in known]
+            if missing:
+                known.update(zip(missing, self._scores(missing), strict=True))
+            language = [known[text] for text, _ in choices]
+            if not all(map(math.isfinite, language)):
+                language = [None] * len(choices)
+        rows = [(text, score, lm, adjust[text]) for (text, score), lm in zip(choices, language)]
+        return max(rows, key=total)[0], rows
+
+
+def total(row):
+    """Combined score of one `Reranker.rank` row."""
+    _, score, language, bias = row
+    return score + bias + (0.0 if language is None else 0.25 * language)

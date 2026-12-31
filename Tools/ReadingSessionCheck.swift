@@ -1,5 +1,5 @@
 // Run both sides with sh Tools/test-phone-loopback.sh or just the Mac check with
-// xcrun swiftc -swift-version 6 Shared/{FaceFrame,ReadingWire,PairingStore}.swift Mac/ReadingSession.swift Tools/{TestPairingStore,ReadingSessionCheck}.swift -o /tmp/reading-check
+// xcrun swiftc -swift-version 6 Shared/{FaceFrame,ReadingWire,PairingStore}.swift Mac/{ReadingSession,SelfImprovement}.swift Tools/{TestPairingStore,ReadingSessionCheck}.swift -o /tmp/reading-check
 // /tmp/reading-check
 //
 // Exercise the production recording state machine and codec without an iPhone,
@@ -20,7 +20,13 @@ import simd
     func warmUp() async throws {
         if Self.unavailable { throw CocoaError(.fileNoSuchFile) }
     }
-    func cancel() { Self.cancellations += 1 }
+        func cancel() { Self.cancellations += 1 }
+    func retire() { cancel() }
+    func transcribeLearning(_ clip: Data) async throws -> ScoredReading { fatalError("Self improvement is off") }
+    func learn(_ feedback: ReadingFeedback, readings: [String]) -> Task<Int?, Never> { fatalError() }
+    func corrections() async throws -> CorrectionPage { fatalError() }
+    func removeCorrection(_ id: String) async throws { fatalError() }
+    func clearCorrections() async throws { fatalError() }
     func transcribe(_ clip: Data, preview: Bool = false) async throws -> String {
         let stride = ReadingWire.cropBytes
         let count = clip.count / stride
