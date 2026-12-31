@@ -34,8 +34,8 @@ window.RELEASE = {
       date: '2026-12-31',
       notes: [
         ['Silent dictation.', 'Live captions as you mouth a phrase, then the text is typed at your cursor.'],
-        ['Self improvement.', 'Correct a misread word and LipSync remembers it next time. Off until you turn it on.', 'self-improvement'],
-        ['No time limit.', 'Keep reading for as long as you like. Long readings type through in full, and finished text is kept if the connection drops.'],
+        ['Self improvement.', 'Correct a misread word and LipSync remembers it next time. Turn it on in Settings.', 'self-improvement'],
+        ['No time limit.', 'Dictate for as long as you like. If the connection drops, what you’ve said so far is saved to History.'],
         ['Shortcuts.', 'A few words expand into a full message.'],
         ['Wireless pairing.', 'Your iPhone connects over Wi-Fi and reconnects on its own.'],
         ['History.', 'Your last 50 phrases, kept on your Mac.'],
