@@ -132,7 +132,10 @@ final class ReadingSession {
     // accepts the offer in the hold ID before sending any sample.
     @ObservationIgnored private var bridgesGaps = false
     @ObservationIgnored private var awaitingAcceptance = false
-    private var continuous: Bool { channel?.captions == true && (bridgesGaps || phoneStarted) }
+    // Remembered per hold, because a disconnect drops the channel before
+    // deciding whether to keep the buffered video.
+    @ObservationIgnored private var offeredContinuous = false
+    private var continuous: Bool { offeredContinuous && (bridgesGaps || phoneStarted) }
 
     struct Timing {
         var renewal = Duration.seconds(2)
@@ -708,6 +711,7 @@ final class ReadingSession {
         learning = selfImprovement
         holdID = id
         awaitingAcceptance = offers
+        offeredContinuous = offers
         self.origin = origin
         message = nil
         transcript = ""
@@ -1369,6 +1373,7 @@ final class ReadingSession {
         runClosed = false
         bridgesGaps = false
         awaitingAcceptance = false
+        offeredContinuous = false
         runFit = nil
         segmentInFlight = false
         catchingUp = false

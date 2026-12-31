@@ -913,6 +913,15 @@ private let F = "Final \(W)"
         precondition(finals.last == "Final 200" && session.history.count == saved + 1 && inserted.count == typed)
         saved += 1
 
+        // So does a disconnect, although the channel is already gone.
+        try start("shortcut")
+        try feed(200)
+        session.disconnected()
+        try await connect()
+        await wait { session.history.count == saved + 1 }
+        precondition(session.history.first?.text == "Final 200" && inserted.count == typed)
+        saved += 1
+
         // Discarding drops everything, while recording and while decoding.
         try start("pill")
         try await commit()
