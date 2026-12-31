@@ -7,8 +7,6 @@ struct PreferencesView: View {
     let access: TypingAccess
     let viewer: Viewer
 
-    let dismiss: () -> Void
-    @State private var contentHeight: CGFloat?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingFace = false
@@ -33,31 +31,16 @@ struct PreferencesView: View {
     var body: some View {
         ScrollView {
             controls
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+                .padding(.horizontal, 2 * DesktopStyle.inset)
+                .padding(.top, DesktopStyle.rowPadding)
+                .padding(.bottom, 2 * DesktopStyle.inset)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .frame(width: DesktopStyle.sheetWidth)
-        .frame(maxHeight: contentHeight)
-        .background(Color(nsColor: .windowBackgroundColor))
-        .clipShape(DesktopStyle.surface)
-        .overlay { DesktopStyle.surface.strokeBorder(.primary.opacity(0.12), lineWidth: DesktopStyle.borderWidth) }
-        .shadow(color: .black.opacity(0.13), radius: 12, y: 4)
-        .contentShape(DesktopStyle.surface)
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
-            if !confirmingClear { dismiss() }
-        }
-        .background {
-            Button("Close Settings", action: dismiss)
-                .keyboardShortcut(.cancelAction)
-                .frame(width: 0, height: 0)
-                .opacity(0)
-                .accessibilityHidden(true)
-        }
     }
 
     private var controls: some View {
         VStack(alignment: .leading, spacing: 20) {
-            VStack(alignment: .leading, spacing: 15) {
+            VStack(alignment: .leading, spacing: 16) {
                 keyboard
                 DesktopStyle.separator
                 typing
@@ -74,6 +57,7 @@ struct PreferencesView: View {
                                                       idleColor: DesktopStyle.destructive.opacity(0.82)))
                     .disabled(!canClearHistory)
                 }
+                .frame(minHeight: DesktopStyle.iconSize)
                 DesktopStyle.separator
                 preview
             }
@@ -83,7 +67,6 @@ struct PreferencesView: View {
                 .textSelection(.enabled)
         }
         .toggleStyle(PreferenceSwitch())
-        .padding(DesktopStyle.sheetInset)
         .fixedSize(horizontal: false, vertical: true)
         .onAppear { access.refresh() }
         .alert("Clear history?", isPresented: $confirmingClear) {
@@ -112,12 +95,15 @@ struct PreferencesView: View {
         @Bindable var preferences = preferences
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: DesktopStyle.actionSpacing) {
-                Text("Keyboard shortcut")
-                    .font(DesktopStyle.fieldLabel)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .onTapGesture { preferences.shortcutEnabled.toggle() }
-                    .accessibilityHidden(true)
+                ViewThatFits(in: .horizontal) {
+                    Text("Keyboard shortcut")
+                    Text("Shortcut")
+                }
+                .font(DesktopStyle.fieldLabel)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture { preferences.shortcutEnabled.toggle() }
+                .accessibilityHidden(true)
                 if preferences.shortcutEnabled {
                     if preferences.shortcut != .defaultValue && !preferences.recordingShortcut {
                         Button("Restore Default", systemImage: "arrow.counterclockwise") {
@@ -129,7 +115,7 @@ struct PreferencesView: View {
                         .help("Restore \(HoldShortcut.defaultValue.label)")
                         .accessibilityLabel("Restore default shortcut, \(HoldShortcut.defaultValue.label)")
                     }
-                    shortcutButton
+                    shortcutButton.fixedSize()
                 }
                 Toggle("Keyboard shortcut", isOn: $preferences.shortcutEnabled)
                     .labelsHidden()
@@ -185,13 +171,11 @@ struct PreferencesView: View {
     private var typing: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: DesktopStyle.actionSpacing) {
-                Text("Type at cursor").font(DesktopStyle.fieldLabel)
-                if access.allowed {
-                    Label("Allowed", systemImage: "checkmark")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: DesktopStyle.actionSpacing) { typingStatus }
+                    VStack(alignment: .leading, spacing: 6) { typingStatus }
                 }
-                Spacer()
+                Spacer(minLength: 0)
                 Group {
                     if access.allowed {
                         Button("System Settings", action: openTypingSettings)
@@ -209,9 +193,11 @@ struct PreferencesView: View {
                     }
                 }
                 .buttonStyle(.plain)
+                .fixedSize()
                 .modifier(DesktopActionAppearance())
                 .help("Open " + TypingAccess.pane)
             }
+            .frame(minHeight: DesktopStyle.iconSize)
             if let error = access.settingsError {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .font(.callout).foregroundStyle(.secondary)
@@ -219,6 +205,15 @@ struct PreferencesView: View {
                 Text("Allow LipSync in \(TypingAccess.pane).")
                     .font(.callout).foregroundStyle(.secondary)
             }
+        }
+    }
+
+    @ViewBuilder private var typingStatus: some View {
+        Text("Type at cursor").font(DesktopStyle.fieldLabel)
+        if access.allowed {
+            Label("Allowed", systemImage: "checkmark")
+                .font(.callout)
+                .foregroundStyle(.secondary)
         }
     }
 

@@ -60,13 +60,15 @@ uv run --project Engine --frozen Engine/prepare.py
 
 LipSync stays running with a small floating pill and no Dock or menu bar icon. It starts at the bottom right. Drag it anywhere along a screen edge. It snaps near each corner and midpoint, turns vertical on the sides and remembers its position on each display. Hold Option while dragging for precise placement. With a text field focused, click the pill to start reading and click again to finish. If setup is needed, clicking opens LipSync. Right-click to open the window or quit. Closing the window keeps the session and loaded reader alive. A restored pairing never resumes an unfinished phrase.
 
-1. On first use, click **Allow Typing** and grant LipSync access in **System Settings → Privacy & Security → Device Control and Data Access** (called **Accessibility** on earlier versions). You can also open this from the gear in LipSync.
+1. On first use, click **Allow Typing** and grant LipSync access in **System Settings → Privacy & Security → Device Control and Data Access** (called **Accessibility** on earlier versions). You can also open this from **Settings** in the LipSync sidebar.
 2. Place the cursor in an editable field with no text selected. Hold **Control–Option–Space**, mouth a phrase, then release. The pill and iPhone gestures also target the focused field.
 3. The idle pill shows a short line. It expands while reading, with the same swarm as on iPhone following your lip movements. It shrinks when transcription finishes. Mint indicates that the caret or document length advanced by the expected amount. Orange means to check the editor and the notice in LipSync. If the target changes or the field is protected, the app keeps the result in its window. Automatic typing never uses the clipboard or sends Return to submit text. Editors that do not expose an editable caret to macOS may not accept direct typing.
 
 After replacing a development build, check **Settings → Type at cursor** in the running app. If it no longer shows **Allowed**, click **System Settings**. Use **Show LipSync in Finder** in the menu next to **System Settings** to identify the current copy to add if macOS still lists an older build. For a phone-initiated phrase, finish pairing first, click once in the destination editor, then start and finish on the iPhone. Stay in that field until the pill shrinks.
 
-Use **Settings** (⌘,) to change the keyboard shortcut or check typing access. Expand **Face preview** to see the live mesh. It collapses when you close Settings.
+Use the button beside the window controls (⌃⌘S) to hide or show the sidebar. Choose **History** (⌘1), **Shortcuts** (⌘2) or **Settings** (⌘,). The keyboard shortcuts also work with the sidebar hidden.
+
+Use **Settings** to change the keyboard shortcut or check typing access. Expand **Face preview** to see the live mesh. It collapses when you leave Settings.
 
 In **Shortcuts**, click **+** or press ⌘N to add a row. Click the phrase on the left to edit it, or the two-line preview on the right to expand and edit the full replacement. Tab moves between fields. Press Return or click the checkmark to save, or press Escape to cancel. Each replacement matches a complete final phrase, ignoring case, whitespace and punctuation. Drafts are never expanded or inserted. Rules, keyboard settings and the pill position are stored locally.
 

@@ -9,9 +9,9 @@ struct LipSyncApp: App {
         Window("LipSync", id: "viewer") {
             ViewerScreen(desktop: desktop)
         }
-        .windowToolbarStyle(.unified(showsTitle: false))
+        .windowToolbarStyle(.unifiedCompact(showsTitle: false))
         .windowResizability(.contentMinSize)
-        .defaultSize(width: 700, height: 480)
+        .defaultSize(width: 860, height: 480)
         .commands {
             CommandGroup(replacing: .newItem) {
                 NewShortcutCommand()
@@ -21,12 +21,12 @@ struct LipSyncApp: App {
 }
 
 private struct ViewerScreen: View {
-    enum Section { case history, shortcuts }
     let desktop: DesktopController
     @Environment(\.openWindow) private var openWindow
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var section = Section.history
-    @State private var settings = false
+    @Environment(\.colorScheme) private var scheme
+    @AppStorage("LipSync.sidebarVisible") private var sidebarVisible = true
+    @State private var section = WorkspaceSection.history
     @State private var newShortcut = false
     @State private var previousNewest: UUID?
     @Namespace private var connectionMotion
@@ -36,7 +36,7 @@ private struct ViewerScreen: View {
     private var session: ReadingSession { viewer.reading }
     private var inSetup: Bool { viewer.showingSetup || !desktop.access.allowed }
 
-    // Removing a row, switching tabs and loading saved history should not
+    // Removing a row, switching sections and loading saved history should not
     // move the reading strip. A completion pushes the old newest row back.
     private var transfer: Animation? {
         guard !reduceMotion, section == .history,
@@ -57,24 +57,6 @@ private struct ViewerScreen: View {
                     .transition(.opacity)
             } else {
                 workspace
-                    .allowsHitTesting(!settings)
-                    .accessibilityHidden(settings)
-                    .overlay(alignment: .topTrailing) {
-                        if settings {
-                            ZStack(alignment: .topTrailing) {
-                                Color.black.opacity(0.06)
-                                    .contentShape(Rectangle())
-                                    .onTapGesture { settings = false }
-                                    .transition(.opacity)
-                                PreferencesView(preferences: desktop.preferences, access: desktop.access, viewer: viewer,
-                                                dismiss: { settings = false })
-                                    .padding([.horizontal, .bottom], DesktopStyle.inset)
-                                    .padding(.top, ConnectPage.headerHeight)
-                                    .transition(reduceMotion ? .opacity : .scale(scale: 0.97, anchor: .topTrailing).combined(with: .opacity))
-                            }
-                        }
-                    }
-                    .animation(reduceMotion ? nil : .smooth(duration: 0.16), value: settings)
                     .transition(.opacity)
             }
         }
@@ -115,7 +97,6 @@ private struct ViewerScreen: View {
             }
         }
         .onDisappear {
-            settings = false
             #if LIPSYNC_CLIP_PREVIEW
             previewStarted = false
             ClipCode.preview.stop()
@@ -125,7 +106,6 @@ private struct ViewerScreen: View {
         }
         .onChange(of: inSetup) {
             desktop.setSetupVisible(inSetup)
-            if inSetup { settings = false }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             desktop.access.refresh()
@@ -136,12 +116,12 @@ private struct ViewerScreen: View {
         }
         .onChange(of: session.history.first?.id, initial: true) { previousNewest = session.history.first?.id }
         .onChange(of: session.phase) { _, phase in
-            if case .pairing = phase { settings = false }
+            if case .pairing = phase, section == .settings { section = .history }
             if phase == .recording, viewer.showingSetup, !viewer.searching {
                 viewer.cancelSetup(dismiss: true)
             }
         }
-        .focusedSceneValue(\.newTextShortcut, settings || inSetup ? nil : $newShortcut)
+        .focusedSceneValue(\.newTextShortcut, inSetup || desktop.preferences.recordingShortcut ? nil : $newShortcut)
         .alert("iPhone pairing", isPresented: Binding(get: { session.pairingIssue != nil },
                                                      set: { if !$0 { session.pairingIssue = nil } })) {
             Button("OK", role: .cancel) {}
@@ -185,55 +165,81 @@ private struct ViewerScreen: View {
     }
 
     private var workspace: some View {
-        VStack(spacing: 0) {
-            header
-            VStack(spacing: DesktopStyle.plateSpacing) {
-                ReadingPanel(viewer: viewer, access: desktop.access, preferences: desktop.preferences,
-                             motion: connectionMotion,
-                             showSettings: { settings = true })
-                    .padding(.horizontal, DesktopStyle.inset)
-
-                Group {
-                    switch section {
-                    case .history:
-                        HistoryView(session: session)
-                    case .shortcuts:
-                        ShortcutsView(preferences: desktop.preferences, newShortcut: $newShortcut)
+        GeometryReader { bounds in
+            let width = min(156, max(140, (bounds.size.width * 0.2).rounded()))
+            ZStack(alignment: .topLeading) {
+                // Keep the navigation shortcuts registered in both layouts.
+                WorkspaceSidebar(selected: section, select: { section = $0 })
+                    .frame(width: width)
+                    .offset(x: sidebarVisible ? 0 : -width)
+                    .accessibilityHidden(!sidebarVisible)
+                    .allowsHitTesting(sidebarVisible)
+                detail
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background {
+                        let radius: CGFloat = sidebarVisible ? 14 : 0
+                        UnevenRoundedRectangle(topLeadingRadius: radius, bottomLeadingRadius: radius)
+                            .fill(scheme == .dark ? Color(white: 0.145) : .white)
+                            .shadow(color: .black.opacity(scheme == .dark ? 0.4 : 0.14), radius: 0.6, x: -0.5)
                     }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.horizontal, 2 * DesktopStyle.inset)
-                .padding(.bottom, DesktopStyle.inset)
+                    .modifier(SidebarInset(width: sidebarVisible ? width : 0))
+
+                // Keep the toggle next to the window controls as the content moves.
+                SidebarToggle(expanded: sidebarVisible) { sidebarVisible.toggle() }
+                    .frame(height: ConnectPage.headerHeight)
+                    .padding(.leading, 92)
             }
-            .animation(transfer, value: session.history.first?.id)
+            .background(scheme == .dark ? Color(white: 0.105) : Color(white: 0.96))
+            .clipped()
+            .animation(reduceMotion ? nil : .timingCurve(0.32, 0, 0.21, 1, duration: 0.32),
+                       value: sidebarVisible)
         }
     }
 
-    private var header: some View {
-        ZStack(alignment: .trailing) {
-            Picker("View", selection: $section) {
-                Text("History").tag(Section.history)
-                Text("Shortcuts").tag(Section.shortcuts)
-            }
-            .labelsHidden()
-            .pickerStyle(.segmented)
-            .tint(Color(white: 0.44))
-            .fixedSize()
-            .frame(maxWidth: .infinity)
-
-            HStack(spacing: DesktopStyle.actionSpacing) {
-                ConnectionControls(viewer: viewer)
-                Button { settings.toggle() } label: {
-                    Label { Text("Settings") } icon: { SettingsIcon() }
+    private var detail: some View {
+        VStack(spacing: 0) {
+            Color.clear
+                .frame(height: ConnectPage.headerHeight)
+                .overlay(alignment: .trailing) {
+                    ConnectionControls(viewer: viewer)
+                        .padding(.trailing, DesktopStyle.inset)
                 }
-                .labelStyle(DesktopActionIcon())
-                .buttonStyle(.plain)
-                .keyboardShortcut(",", modifiers: .command)
-                .help("Settings (⌘,)")
+            if section == .settings {
+                PreferencesView(preferences: desktop.preferences, access: desktop.access, viewer: viewer)
+            } else {
+                VStack(spacing: DesktopStyle.plateSpacing) {
+                    ReadingPanel(viewer: viewer, access: desktop.access, preferences: desktop.preferences,
+                                 motion: connectionMotion, showSettings: { section = .settings })
+                        .padding(.horizontal, DesktopStyle.inset)
+
+                    Group {
+                        if section == .history {
+                            HistoryView(session: session)
+                        } else {
+                            ShortcutsView(preferences: desktop.preferences, newShortcut: $newShortcut)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.horizontal, 2 * DesktopStyle.inset)
+                    .padding(.bottom, DesktopStyle.inset)
+                }
+                .animation(transfer, value: session.history.first?.id)
             }
-            .padding(.trailing, DesktopStyle.inset)
         }
-        .frame(height: ConnectPage.headerHeight)
+    }
+}
+
+// Lay out the text and its scroll mask at the same width on every frame.
+private struct SidebarInset: ViewModifier, Animatable {
+    nonisolated var width: CGFloat
+
+    nonisolated var animatableData: CGFloat {
+        get { width }
+        set { width = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content.padding(.leading, width)
     }
 }
 

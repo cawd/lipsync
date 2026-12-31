@@ -17,8 +17,6 @@ enum DesktopStyle {
     static let actionSpacing: CGFloat = 8
     static let actionWidth = 2 * iconSize + actionSpacing
     static let actionMargin: CGFloat = 16
-    static let sheetWidth: CGFloat = 448
-    static let sheetInset: CGFloat = 24
 
     static let phrase: Font = .body
     static let fieldLabel: Font = phrase.weight(.medium)

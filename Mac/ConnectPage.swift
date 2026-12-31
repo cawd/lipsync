@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct ConnectPage: View {
-    static let headerHeight: CGFloat = 52
+    static let headerHeight: CGFloat = 40
     enum Element { case title, plate, symbol, arrow }
     enum Stage: Hashable {
         case welcome, searching, found, preparing, pairing(String), error(String), typing
