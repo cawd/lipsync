@@ -62,7 +62,7 @@ LipSync stays running with a small floating pill and no Dock or menu bar icon. I
 
 1. On first use, click **Allow Typing** and grant LipSync access in **System Settings → Privacy & Security → Device Control and Data Access** (called **Accessibility** on earlier versions). You can also open this from **Settings** in the LipSync sidebar.
 2. Place the cursor in an editable field with no text selected. Hold **Control–Option–Space**, mouth a phrase, then release. The pill and iPhone gestures also target the focused field.
-3. The idle pill shows a short line. It expands while reading, with the same swarm as on iPhone following your lip movements. It shrinks when transcription finishes. Mint indicates that the caret or document length advanced by the expected amount. Orange means to check the editor and the notice in LipSync. If the target changes or the field is protected, the app keeps the result in its window. Automatic typing never uses the clipboard or sends Return to submit text. Editors that do not expose an editable caret to macOS may not accept direct typing.
+3. The idle pill shows a short line. It expands while reading, with the same swarm as on iPhone following your lip movements. It shrinks when transcription finishes. Mint indicates that the caret or document length advanced by the expected amount. Orange means to check the editor and the notice in LipSync. If the target changes or the field is protected, the app keeps the result in its window. Automatic typing never uses the clipboard or sends Return to submit text. Editors that do not expose an editable caret to macOS may not accept direct typing. In browsers and other fields that need keystrokes, text over 4,096 characters goes in as consecutive pieces, each confirmed before the next. If one can’t be confirmed, typing stops there and the full text stays in History.
 
 After replacing a development build, check **Settings → Type at cursor** in the running app. If it no longer shows **Allowed**, click **System Settings**. Use **Show LipSync in Finder** in the menu next to **System Settings** to identify the current copy to add if macOS still lists an older build. For a phone-initiated phrase, finish pairing first, click once in the destination editor, then start and finish on the iPhone. Stay in that field until the pill shrinks.
 
@@ -72,7 +72,27 @@ Use **Settings** to change the keyboard shortcut or check typing access. Expand 
 
 In **Shortcuts**, click **+** or press ⌘N to add a row. Click the phrase on the left to edit it, or the two-line preview on the right to expand and edit the full replacement. Tab moves between fields. Press Return or click the checkmark to save, or press Escape to cancel. Each replacement matches a complete final phrase, ignoring case, whitespace and punctuation. Drafts are never expanded or inserted. Rules, keyboard settings and the pill position are stored locally.
 
-**History** keeps the last 50 completed phrases, identifiers and timestamps in `~/Library/Application Support/LipSync/History.json`. Hover over a phrase or right-click it to copy or remove it. To remove all saved phrases, open **Settings → Clear History** and confirm.
+**History** keeps the last 50 completed phrases, identifiers and timestamps in `~/Library/Application Support/LipSync/History.json`. Hover over a phrase or right-click it to copy or remove it. Very long entries start collapsed. Click **Show more** to read all of one. Copying always takes the full text. To remove all saved phrases, open **Settings → Clear History** and confirm.
+
+### Self improvement
+
+Turn on **Settings → Self improvement** to teach LipSync from your corrections. It is off by default, and while it is off reading works exactly as before.
+
+When the reader is unsure of a finished phrase, LipSync types it right away as usual and opens a prompt beside the pill. You can ignore the prompt and keep working. It closes on its own, keeps the phrase and teaches nothing. Clicking **×** does the same.
+
+- **Yes** (⌃⌥Return) confirms the phrase.
+- **Edit** (⌃⌥E), or a click on a word, lets you fix it. Return saves and Escape goes back. The correction replaces the entry in **History** and the text LipSync typed.
+- **Discard** (⌃⌥Delete) removes the phrase from the text field and from History without teaching LipSync.
+
+With VoiceOver these shortcuts use ⌃⌘.
+
+Before changing typed text, LipSync checks that the same field is focused, that you haven’t clicked elsewhere or moved the cursor, and that the exact words it typed are still there. It reads back only that span. If any check fails or the editor doesn’t allow it, the field is left alone and the prompt tells you. A correction then stays in History, and a phrase that couldn’t be discarded stays in both places. The iPhone shows the phrase as first read.
+
+Starting another phrase while the prompt is open keeps the earlier one and closes the prompt. To redo a phrase, discard it first.
+
+Each correction is split into the individual words or short spans that were wrong. LipSync stores those spans with a compact summary of the movement behind them in `~/Library/Application Support/LipSync/Corrections.json`, readable only by your account. It never saves images. On later readings with similar movement, saved corrections can bring back the right words even inside a different sentence. Drafts are unaffected. Review, remove or clear saved corrections in Settings. They remain available there after you turn the setting off.
+
+The prompt shows your words before any text replacement. Saved corrections apply to every part of a reading, however long. Readings with more than eight spoken parts, about a minute of speech, skip the prompt. So do readings that stop early and are only saved to History. Run `sh Tools/test-self-improvement.sh` to check this flow with test data.
 
 The [local engine guide](Engine/README.md) explains how previews and finals work. This development build looks for Engine next to the Mac source folder. Rebuild after moving the checkout, or set `LIPSYNC_ENGINE` to its absolute path.
 
@@ -138,4 +158,4 @@ Add `--include-mesh` after `--measurements` or use `FaceMeasurements(frame, incl
 
 ## Scope
 
-This build supports visual-only English transcription. It has no voice mode or personal training. [Reference](Reference/) preserves the original prototype. Neither app builds that code. The MLX tests use the archived PyTorch runner for numerical comparisons.
+This build supports visual-only English transcription. It has no voice mode and does not retrain the models. Optional [self improvement](#self-improvement) only reuses your saved corrections. [Reference](Reference/) preserves the original prototype. Neither app builds that code. The MLX tests use the archived PyTorch runner for numerical comparisons.

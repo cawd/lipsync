@@ -2,8 +2,12 @@
 from __future__ import annotations
 
 import argparse
+from collections import OrderedDict
+from dataclasses import dataclass
 import json
+import math
 import os
+import secrets
 import sys
 import time
 from pathlib import Path
@@ -15,6 +19,11 @@ ROOT = Path(__file__).resolve().parent
 SIDE = 88
 PAIR_SIZE = SIDE * SIDE * 2
 MIN_FRAMES, MAX_FRAMES = 10, 200
+CORRECTIONS = Path.home() / "Library" / "Application Support" / "LipSync" / "Corrections.json"
+RECENT_READINGS = 16
+MAX_FEEDBACK_READINGS, MAX_ID, MAX_FEEDBACK_BYTES = 8, 16, 4096
+MAX_LIST_BYTES = 12_000
+PROPOSE_FROM, MAX_PROPOSALS, MAX_BIAS = 3, 4, 3.0
 
 
 def unpack(payload: bytes) -> tuple[np.ndarray, np.ndarray]:
@@ -62,6 +71,33 @@ def alternate_view(clip):
     return np.pad(scaled, ((3, 3), (0, 0), (0, 0)), mode='edge')
 
 
+def _compact(features):
+    """Detached float32 copy for the correction memory, which never imports MLX."""
+    if not isinstance(features, np.ndarray):
+        import mlx.core as mx
+        features = features.astype(mx.float32)
+    return np.array(features, dtype=np.float32)
+
+
+@dataclass
+class Reading:
+    """One final reading with the evidence the learning path needs."""
+    text: str = ""
+    confidence: float = 0.0
+    low: bool = False
+    features: np.ndarray | None = None
+
+
+def _log(what, exc):
+    # No user content, paths, or hypotheses in logs.
+    print(what + ":", type(exc).__name__, file=sys.stderr, flush=True)
+
+
+def _adjustment(memory, text, features):
+    value = float(memory.bias(text, features))
+    return max(-MAX_BIAS, min(MAX_BIAS, value)) if math.isfinite(value) else 0.0
+
+
 class LiveReader:
     """FLARE's native attention decoder supplies every word, including drafts."""
 
@@ -87,6 +123,79 @@ class LiveReader:
         adjusted = self.visual.encode(alternate_view(lips), face=alternate_view(face))
         candidates.extend(self.decoder.candidates(adjusted, beam=12))
         return self.reranker.select(candidates)
+
+    def evidence(self, lips, face=None):
+        """Encode and search both views once. `choose` can then reuse the result."""
+        if not motion_gate(lips):
+            return None
+        features = self.visual.encode(lips, face=face)
+        first = list(self.decoder.candidates(features, beam=12))
+        adjusted, second = None, []
+        if first:
+            adjusted = self.visual.encode(alternate_view(lips),
+                                          face=None if face is None else alternate_view(face))
+            second = list(self.decoder.candidates(adjusted, beam=12))
+        compact = _compact(features)
+        return dict(features=features, adjusted=adjusted, first=first, second=second, compact=compact)
+
+    def read(self, lips, face=None, memory=None) -> Reading:
+        """Final reading with confidence. A correction memory may add phrases, which FLARE scores."""
+        evidence = self.evidence(lips, face)
+        return Reading() if evidence is None else self.choose(evidence, memory)
+
+    def choose(self, evidence, memory=None) -> Reading:
+        import confidence
+
+        first, second, compact = evidence["first"], evidence["second"], evidence["compact"]
+        candidates = first + second
+        if not candidates:
+            return Reading(features=compact)
+        extra, bias, keep, scores = [], {}, set(), {}
+        if memory is not None:
+            try:
+                if memory.entries():
+                    _, ranked = self.reranker.rank(candidates, known=scores)
+                    extra, bias, keep = self._learned(evidence, candidates, ranked, memory)
+            except Exception as exc:
+                _log("Corrections skipped", exc)
+                extra, bias, keep = [], {}, set()
+        text, rows = self.reranker.rank(candidates + extra, bias, keep, scores)
+        if not text:
+            return Reading(features=compact)
+        value = confidence.estimate(confidence.signals(text, first, second, rows))
+        value = round(min(1.0, max(0.0, float(value))), 3)
+        return Reading(text, value, confidence.is_low(value), compact)
+
+    def _learned(self, evidence, candidates, ranked, memory):
+        """Force-score proposed phrases and collect bias for every candidate."""
+        from plain import normalize
+        from rerank import shortlist, total
+
+        compact = evidence["compact"]
+        known = dict(shortlist(candidates, count=None))
+        # Corrections are taught against winners. Rewrites of weaker candidates
+        # tend to crowd out the right one, so use them only as a fallback.
+        proposed = {}
+        for row in sorted(ranked, key=lambda row: -total(row))[:PROPOSE_FROM]:
+            for phrase in memory.propose(row[0], compact) or ():
+                spelled = normalize(phrase) if isinstance(phrase, str) else ""
+                if spelled and len(proposed) < MAX_PROPOSALS:
+                    proposed.setdefault(spelled, phrase)
+            if proposed:
+                break
+        fresh = [phrase for phrase in proposed if phrase not in known]
+        extra = []
+        if fresh:
+            # Like beam candidates, a proposal keeps its better score of the two views.
+            extra = self.decoder.score(evidence["features"], fresh)
+            extra = extra + self.decoder.score(evidence["adjusted"], fresh)
+        bias = {}
+        for text in [*known, *dict(extra)]:
+            # Ask about a proposal in the form the memory produced it.
+            value = _adjustment(memory, proposed.get(text, text), compact)
+            if value:
+                bias[text] = value
+        return extra, bias, set(proposed)
 
 
 class Reader:
@@ -120,8 +229,174 @@ def _unique_fields(items):
     return fields
 
 
-def serve(reader, source: BinaryIO, sink: BinaryIO):
+def open_memory(path: Path):
+    from corrections import CorrectionMemory
+    return CorrectionMemory(Path(path))
+
+
+def _key(word):
+    return "".join(c for c in word.casefold() if c.isalnum())
+
+
+def split_correction(heard, corrected):
+    """Divide one corrected phrase among the windows that produced `heard`."""
+    if len(heard) == 1:
+        return [corrected]
+    source = [(i, _key(w)) for i, text in enumerate(heard) for w in text.split()]
+    target = corrected.split()
+    keys = [_key(w) for w in target]
+    n, m = len(source), len(keys)
+    if not n:
+        return [corrected] + [""] * (len(heard) - 1)
+    cost = [[0] * (m + 1) for _ in range(n + 1)]
+    cost[0] = list(range(m + 1))
+    for i in range(1, n + 1):
+        cost[i][0] = i
+        for j in range(1, m + 1):
+            cost[i][j] = min(cost[i-1][j] + 1, cost[i][j-1] + 1,
+                             cost[i-1][j-1] + (source[i-1][1] != keys[j-1]))
+    # cut[i] is how many corrected words precede source word i.
+    cut, i, j = [0] * (n + 1), n, m
+    cut[n] = m
+    while i:
+        if j and cost[i][j] == cost[i-1][j-1] + (source[i-1][1] != keys[j-1]):
+            i, j = i - 1, j - 1
+        elif cost[i][j] == cost[i-1][j] + 1:
+            i -= 1
+        else:
+            j -= 1
+            continue
+        cut[i] = j
+    cut[0] = 0
+    parts, start, index = [], 0, 0
+    last = source[-1][0]
+    for window, text in enumerate(heard):
+        index += len(text.split())
+        if not text.split():
+            parts.append("")
+            continue
+        end = m if window == last else cut[index]
+        parts.append(" ".join(target[start:end]))
+        start = end
+    return parts
+
+
+def _valid_id(value):
+    return isinstance(value, str) and 0 < len(value) <= MAX_ID
+
+
+def check_command(request):
+    """Validate a feedback or memory header before any payload is read."""
+    if "feedback" in request:
+        kind, ids, size = request.get("feedback"), request.get("readings"), request.get("bytes", 0)
+        if (request.keys() - {"feedback", "readings", "bytes"} or kind not in ("correct", "confirm")
+                or not isinstance(ids, list) or not 0 < len(ids) <= MAX_FEEDBACK_READINGS
+                or not all(map(_valid_id, ids)) or len(set(ids)) != len(ids)
+                or type(size) is not int or not 0 <= size <= MAX_FEEDBACK_BYTES
+                or (kind == "confirm" and size)):
+            raise ValueError
+        return
+    action = request.get("memory")
+    if action in ("list", "clear") and request.keys() == {"memory"}:
+        return
+    if action == "remove" and request.keys() == {"memory", "id"} and isinstance(request["id"], str):
+        return
+    raise ValueError
+
+
+class Learning:
+    """Recent readings held in memory only, and the lazily opened correction store."""
+
+    def __init__(self, path=CORRECTIONS, memory=None):
+        self.path, self._memory = Path(path), memory
+        self.recent = OrderedDict()
+
+    @property
+    def memory(self):
+        if self._memory is None:
+            self._memory = open_memory(self.path)
+        return self._memory
+
+    def _writable(self):
+        if self._memory is None:
+            self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        return self.memory
+
+    def read(self, reader, lips, face):
+        try:
+            memory = self.memory
+        except Exception as exc:
+            _log("Corrections unavailable", exc)
+            memory = None
+        reading = reader.read(lips, face, memory)
+        key = secrets.token_hex(6)
+        self.recent[key] = (reading.text, reading.features)
+        while len(self.recent) > RECENT_READINGS:
+            self.recent.popitem(last=False)
+        return reading.text, dict(confidence=reading.confidence, low=reading.low, reading=key)
+
+    def handle(self, request, payload=b""):
+        if "feedback" in request:
+            return self._feedback(request["feedback"], request["readings"], payload)
+        action = request["memory"]
+        try:
+            if action == "list":
+                return self._list()
+            if action == "remove":
+                return dict(ok=bool(self.memory.remove(request["id"])))
+            self.memory.clear()
+            return dict(ok=True)
+        except Exception as exc:
+            _log("Corrections failed", exc)
+            return dict(entries=[], total=0) if action == "list" else dict(ok=False)
+
+    def _list(self):
+        entries = list(self.memory.entries())
+        shown, used = [], 64
+        for entry in entries:
+            row = dict(id=str(entry["id"]), heard=str(entry["heard"]),
+                       corrected=str(entry["corrected"]), count=int(entry["count"]))
+            used += len(json.dumps(row, ensure_ascii=False).encode()) + 2
+            if used > MAX_LIST_BYTES:
+                break
+            shown.append(row)
+        return dict(entries=shown, total=len(entries))
+
+    def _feedback(self, kind, ids, payload):
+        refused = dict(ok=False, learned=0)
+        if any(key not in self.recent for key in ids):
+            return refused
+        windows = [self.recent[key] for key in ids]
+        try:
+            learned = 0
+            if kind == "confirm":
+                memory = self._writable()
+                for text, features in windows:
+                    if text:
+                        memory.confirm(text, features)
+            else:
+                corrected = " ".join(payload.decode("utf-8").split())
+                if not corrected:
+                    return refused
+                parts = split_correction([text for text, _ in windows], corrected)
+                memory = self._writable()
+                for (text, features), part in zip(windows, parts):
+                    if text or (part and features is not None):
+                        learned += int(memory.record(text, part, features) or 0)
+        except UnicodeDecodeError:
+            return refused
+        except Exception as exc:
+            _log("Feedback failed", exc)
+            return refused
+        # Each reading teaches once, so a repeated message cannot double count.
+        for key in ids:
+            del self.recent[key]
+        return dict(ok=True, learned=learned)
+
+
+def serve(reader, source: BinaryIO, sink: BinaryIO, learning=None):
     """Bounded JSON header, then exactly N raw pairs. Replies contain no image data."""
+    learning = learning or Learning()
     def reply(**fields):
         sink.write(json.dumps(fields, ensure_ascii=False).encode() + b"\n")
         sink.flush()
@@ -132,23 +407,39 @@ def serve(reader, source: BinaryIO, sink: BinaryIO):
             if len(header) > 512 or not header.endswith(b"\n"):
                 raise ValueError
             request = json.loads(header, object_pairs_hook=_unique_fields)
-            if not isinstance(request, dict) or request.keys() - {"frames", "preview"}:
+            if not isinstance(request, dict):
                 raise ValueError
-            count = request.get("frames")
-            preview = request.get("preview", False)
-            if (type(count) is not int or not MIN_FRAMES <= count <= MAX_FRAMES
-                    or type(preview) is not bool):
-                raise ValueError
-            size = count * PAIR_SIZE
+            command = "feedback" in request or "memory" in request
+            if command:
+                check_command(request)
+                size = request.get("bytes", 0)
+            else:
+                if request.keys() - {"frames", "preview", "learn"}:
+                    raise ValueError
+                count = request.get("frames")
+                preview = request.get("preview", False)
+                learn = request.get("learn", False)
+                if (type(count) is not int or not MIN_FRAMES <= count <= MAX_FRAMES
+                        or type(preview) is not bool or type(learn) is not bool or (learn and preview)):
+                    raise ValueError
+                size = count * PAIR_SIZE
             payload = source.read(size)
             if len(payload) != size:
                 raise ValueError
         except ValueError:
             reply(error="Invalid or interrupted capture.")
             return
+        if command:
+            reply(**learning.handle(request, payload))
+            del payload
+            continue
         started = time.perf_counter()
+        extra = {}
         try:
-            text = reader.transcribe(*unpack(payload), refine=not preview)
+            if learn:
+                text, extra = learning.read(reader, *unpack(payload))
+            else:
+                text = reader.transcribe(*unpack(payload), refine=not preview)
         except Exception as exc:
             # No user content, paths, or hypotheses in logs.
             print("Reading failed:", type(exc).__name__, file=sys.stderr, flush=True)
@@ -156,16 +447,17 @@ def serve(reader, source: BinaryIO, sink: BinaryIO):
             return
         finally:
             del payload
-        reply(text=text, ms=round(1000 * (time.perf_counter() - started)))
+        reply(text=text, ms=round(1000 * (time.perf_counter() - started)), **extra)
         del text
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--models", type=Path, default=ROOT / "models")
+    parser.add_argument("--corrections", type=Path, default=CORRECTIONS)
     args = parser.parse_args()
     os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", TOKENIZERS_PARALLELISM="false")
-    serve(LiveReader(args.models), sys.stdin.buffer, sys.stdout.buffer)
+    serve(LiveReader(args.models), sys.stdin.buffer, sys.stdout.buffer, Learning(args.corrections))
 
 
 if __name__ == "__main__":

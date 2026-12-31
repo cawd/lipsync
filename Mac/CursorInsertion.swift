@@ -3,6 +3,7 @@ import AppKit
 import Carbon.HIToolbox
 
 /// Pin a single empty caret, without retrieving the document or its selected text.
+/// Only revising a reviewed phrase reads back the span LipSync typed.
 @MainActor
 struct CursorInsertion {
     static var authorized: Bool { AXIsProcessTrusted() }
@@ -26,11 +27,49 @@ struct CursorInsertion {
     }
 
     static func capture() -> (@MainActor (String) async -> String?)? {
-        guard let front = NSWorkspace.shared.frontmostApplication else { return { _ in unavailable } }
+        switch pin() {
+        case .failure(let refusal): return { _ in refusal.reason }
+        case .success(let pending):
+            return { text in
+                guard let target = await pending.value else { return unavailable }
+                return await target.insert(text).issue
+            }
+        }
+    }
+
+    /// The same insertion, remembering where the text went so it can be revised.
+    static func captureRevisable() -> (@MainActor (String) async -> Delivery)? {
+        switch pin() {
+        case .failure(let refusal): return { _ in Delivery(issue: refusal.reason) }
+        case .success(let pending):
+            return { text in
+                guard let target = await pending.value else { return Delivery(issue: unavailable) }
+                let result = await target.insert(text)
+                if let issue = result.issue { return Delivery(issue: issue, mayHaveTyped: issue == unconfirmed) }
+                let field = Field(target: target, direct: result.direct, keys: KeyWait())
+                guard let typed = TypedText(text: text, start: target.caret, caret: target.field.caret,
+                                            before: target.length, after: field.length()) else {
+                    return Delivery(mayHaveTyped: true)
+                }
+                return Delivery(mayHaveTyped: true, revise: { replacement in
+                    switch await typed.revise(field, to: replacement) {
+                    case .revised: .revised
+                    case .untouched: .untouched
+                    case .uncertain: .uncertain
+                    }
+                }, holdWaiting: { field.keys.holdActive = $0 })
+            }
+        }
+    }
+
+    private struct Refusal: Error { let reason: String; init(_ reason: String) { self.reason = reason } }
+
+    private static func pin() -> Result<Task<CursorInsertion?, Never>, Refusal> {
+        guard let front = NSWorkspace.shared.frontmostApplication else { return .failure(Refusal(unavailable)) }
         let pid = front.processIdentifier
-        guard pid != getpid() else { return { _ in "Click where you want to type." } }
-        guard authorized(for: front.bundleIdentifier) else { return { _ in permissionHint } }
-        guard !IsSecureEventInputEnabled() else { return { _ in unavailable } }
+        guard pid != getpid() else { return .failure(Refusal("Click where you want to type.")) }
+        guard authorized(for: front.bundleIdentifier) else { return .failure(Refusal(permissionHint)) }
+        guard !IsSecureEventInputEnabled() else { return .failure(Refusal(unavailable)) }
         let application = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(application, 0.10)
         let framework = front.bundleURL?.appendingPathComponent("Contents/Frameworks/Electron Framework.framework")
@@ -51,10 +90,7 @@ struct CursorInsertion {
             }
             return nil
         }
-        return { text in
-            guard let target = await pending.value else { return unavailable }
-            return await target.insert(text)
-        }
+        return .success(pending)
     }
 
     private let pid: pid_t
@@ -67,11 +103,17 @@ struct CursorInsertion {
     // The nonactivating pill consumes its own clicks without moving the caret.
     // Exclude just those events so clicking Stop doesn't invalidate the target.
     private static var indicatorClicks: UInt32 = 0
+    private static var promptMenuClicks: UInt32 = 0
 
     static func indicatorMouseDown() { indicatorClicks &+= 1 }
 
+    /// Clicks inside the correction prompt don't move the editor's caret either.
+    static func promptMouseDown(secondary: Bool) {
+        if secondary { promptMenuClicks &+= 1 } else { indicatorClicks &+= 1 }
+    }
+
     static func editorClicks(left: UInt32, right: UInt32, other: UInt32) -> SIMD3<UInt32> {
-        SIMD3(left &- indicatorClicks, right, other)
+        SIMD3(left &- indicatorClicks, right &- promptMenuClicks, other)
     }
 
     private static var clicks: SIMD3<UInt32> {
@@ -123,32 +165,67 @@ struct CursorInsertion {
         focused() && field.caret == caret && (field.attribute(kAXNumberOfCharactersAttribute) as? Int) == length
     }
 
-    private func insert(_ text: String) async -> String? {
-        guard !text.isEmpty, unchanged() else { return Self.changed }
+    private static let modifiers: NSEvent.ModifierFlags = [.command, .option, .control, .shift]
+    private static var modifiersUp: Bool { NSEvent.modifierFlags.intersection(modifiers).isEmpty }
+
+    private func insert(_ text: String) async -> (issue: String?, direct: Bool) {
+        guard !text.isEmpty, unchanged() else { return (Self.changed, false) }
         var writable = DarwinBoolean(false)
         let key = kAXSelectedTextAttribute as CFString
         // Rich web editors can acknowledge an AX write without updating their
         // input model. Deliver real text input events to the pinned process.
         if !web, AXUIElementIsAttributeSettable(field, key, &writable) == .success, writable.boolValue {
             let status = AXUIElementSetAttributeValue(field, key, text as CFString)
-            if status == .success { return await confirm(text) }
-            guard status == .attributeUnsupported || status == .notImplemented else { return Self.unconfirmed }
+            if status == .success { return (await confirm(text), true) }
+            guard status == .attributeUnsupported || status == .notImplemented else { return (Self.unconfirmed, true) }
         }
-        let modifiers: NSEvent.ModifierFlags = [.command, .option, .control, .shift]
+        return (await type(text), false)
+    }
+
+    private func type(_ text: String) async -> String? {
         for _ in 0..<12 {
-            if NSEvent.modifierFlags.intersection(modifiers).isEmpty { break }
+            if Self.modifiersUp { break }
             try? await Task.sleep(for: .milliseconds(20))
         }
-        guard CGPreflightPostEventAccess(), let chunks = Self.chunks(text, single: web),
+        guard CGPreflightPostEventAccess(), let plan = Self.plan(text, single: web),
               let source = CGEventSource(stateID: .privateState) else { return Self.unsupported }
         guard unchanged() else { return Self.changed }
+        let target = PieceTarget(
+            safe: safe,
+            focused: focused,
+            read: { Position(caret: field.caret, length: field.attribute(kAXNumberOfCharactersAttribute) as? Int) },
+            write: { piece, first in
+                guard let chunks = Self.chunks(piece, single: web) else { return .failed }
+                switch await type(chunks, from: source, patient: true) {
+                case nil: return .sent
+                case Self.changed where first: return .changed
+                default: return .failed
+                }
+            })
+        return await Self.run(plan, from: Position(caret: caret, length: length), pieces: target) { chunks in
+            if let issue = await type(chunks, from: source) { return issue }
+            return await confirm(text)
+        }
+    }
+
+    private func type(_ chunks: [[UInt16]], from source: CGEventSource, patient: Bool = false) async -> String? {
         for (index, chunk) in chunks.enumerated() {
             if index > 0 && index.isMultiple(of: 8) {
                 try? await Task.sleep(for: .milliseconds(5))
-                guard focused() else { return Self.unconfirmed }
+                if patient {
+                    // A busy editor can miss one query. Hold further keys until it answers.
+                    var tries = 0
+                    while !focused() {
+                        tries += 1
+                        guard tries < 20, safe(), Self.modifiersUp else { return Self.unconfirmed }
+                        try? await Task.sleep(for: .milliseconds(25))
+                    }
+                } else {
+                    guard focused() else { return Self.unconfirmed }
+                }
             }
             guard !Task.isCancelled, activity == Self.clicks, !IsSecureEventInputEnabled(),
-                  NSEvent.modifierFlags.intersection(modifiers).isEmpty,
+                  Self.modifiersUp,
                   NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
                 return index == 0 ? Self.changed : Self.unconfirmed
             }
@@ -162,7 +239,119 @@ struct CursorInsertion {
                 event.postToPid(pid)
             }
         }
-        return await confirm(text)
+        return nil
+    }
+
+    // Checks that need no reply from the editor.
+    private func safe() -> Bool {
+        !Task.isCancelled && Self.authorized && !IsSecureEventInputEnabled() && activity == Self.clicks &&
+            NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+    }
+
+    static let singleLimit = 4096
+    static let typedPiece = 1024
+
+    enum Plan: Equatable {
+        case single([[UInt16]])
+        case pieces([String])
+    }
+
+    /// Some editors accept text without reporting exact caret movement, so
+    /// anything that fit in one insertion before still goes in whole.
+    static func plan(_ text: String, single: Bool) -> Plan? {
+        if text.utf16.count <= singleLimit { return chunks(text, single: single).map(Plan.single) }
+        return typable(text) ? .pieces(pieces(text, limit: typedPiece)) : nil
+    }
+
+    static func run(_ plan: Plan, from origin: Position, pieces target: PieceTarget,
+                    single: ([[UInt16]]) async -> String?) async -> String? {
+        switch plan {
+        case .single(let chunks): await single(chunks)
+        case .pieces(let pieces): await deliver(pieces, from: origin, to: target)
+        }
+    }
+
+    struct Position: Equatable {
+        var caret: Int?
+        var length: Int?
+    }
+
+    enum PieceDelivery { case sent, changed, failed }
+
+    struct PieceTarget {
+        var safe: @MainActor () -> Bool
+        var focused: @MainActor () -> Bool
+        var read: @MainActor () -> Position
+        var write: @MainActor (String, _ first: Bool) async -> PieceDelivery
+        var pause: @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+    }
+
+    /// Write consecutive pieces, each only after the previous one moved the
+    /// caret by its exact size. Stop at the first doubt and never resend.
+    static func deliver(_ pieces: [String], from origin: Position, to target: PieceTarget) async -> String? {
+        let step = 15, stall = 1500, limit = 10_000
+        var start = origin
+        for (index, piece) in pieces.enumerated() {
+            switch await target.write(piece, index == 0) {
+            case .sent: break
+            case .changed where index == 0: return changed
+            default: return unconfirmed
+            }
+            let size = piece.utf16.count
+            let last = index == pieces.count - 1
+            var seen = start
+            var idle = 0, waited = 0
+            var confirmed: Position?
+            while confirmed == nil && idle < stall && waited < limit {
+                await target.pause(.milliseconds(step))
+                waited += step
+                idle += step
+                guard target.safe() else { return unconfirmed }
+                guard target.focused() else { continue }
+                let now = target.read()
+                // Continue only from a known caret, never over a selection.
+                if advanced(by: size, from: start.caret ?? 0, to: now.caret, before: start.length, after: now.length),
+                   last || now.caret != nil {
+                    confirmed = now
+                } else if (now.caret ?? 0) > (seen.caret ?? 0) || (now.length ?? 0) > (seen.length ?? 0) {
+                    seen = now
+                    idle = 0
+                }
+            }
+            guard let end = confirmed else { return unconfirmed }
+            start = end
+        }
+        return nil
+    }
+
+    /// Split on character boundaries. Prefer ending on the last letter of a
+    /// word, since rich editors may drop or defer a trailing space.
+    static func pieces(_ text: String, limit: Int) -> [String] {
+        var result = [String]()
+        var begin = text.startIndex, index = begin
+        var size = 0
+        var wordEnd: String.Index?
+        var prior: Character?
+        while index < text.endIndex {
+            let character = text[index]
+            let units = character.utf16.count
+            if size + units > limit && index > begin {
+                let cut = wordEnd ?? index
+                result.append(String(text[begin..<cut]))
+                begin = cut
+                index = cut
+                size = 0
+                wordEnd = nil
+                prior = nil
+                continue
+            }
+            if let prior, !prior.isWhitespace, character.isWhitespace, size > limit / 2 { wordEnd = index }
+            size += units
+            prior = character
+            index = text.index(after: index)
+        }
+        if begin < text.endIndex { result.append(String(text[begin...])) }
+        return result
     }
 
     // Observe only the caret and length. Never read back the document or
@@ -179,6 +368,87 @@ struct CursorInsertion {
         return Self.unconfirmed
     }
 
+    /// Revises a confirmed insertion in the field that received it.
+    @MainActor private struct Field: EditableField {
+        let target: CursorInsertion
+        let direct: Bool
+        let keys: KeyWait
+
+        private var modifiersHeld: Bool {
+            !NSEvent.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+        }
+
+        func isFocused() -> Bool { target.focused() }
+        func selection() -> NSRange? { target.field.selectedRange }
+        func length() -> Int? { target.field.attribute(kAXNumberOfCharactersAttribute) as? Int }
+        func pause() async { try? await Task.sleep(for: .milliseconds(50)) }
+
+        /// Reads only the span LipSync typed.
+        func text(in range: NSRange) -> String? {
+            var span = CFRange(location: range.location, length: range.length)
+            guard let value = AXValueCreate(.cfRange, &span) else { return nil }
+            var result: CFTypeRef?
+            if AXUIElementCopyParameterizedAttributeValue(target.field, kAXStringForRangeParameterizedAttribute as CFString,
+                                                          value, &result) == .success, let found = result as? String {
+                return found
+            }
+            return nil
+        }
+
+        func selectedText() -> String? { target.field.attribute(kAXSelectedTextAttribute) as? String }
+
+        func select(_ range: NSRange) -> Bool {
+            var span = CFRange(location: range.location, length: range.length)
+            guard let value = AXValueCreate(.cfRange, &span) else { return false }
+            return AXUIElementSetAttributeValue(target.field, kAXSelectedTextRangeAttribute as CFString, value) == .success
+        }
+
+        func prepare(_ replacement: String) async -> Bool {
+            if direct { return true }
+            guard CGPreflightPostEventAccess(),
+                  replacement.isEmpty || CursorInsertion.chunks(replacement, single: target.web) != nil else { return false }
+            // A chord that answered the prompt may still be held.
+            return await keys.released(held: { modifiersHeld }, step: { try? await Task.sleep(for: .milliseconds(20)) })
+        }
+
+        func overwriteSelection(with replacement: String) async -> WriteResult {
+            if direct {
+                let status = AXUIElementSetAttributeValue(target.field, kAXSelectedTextAttribute as CFString,
+                                                          replacement as CFString)
+                switch status {
+                case .success: return .written
+                case .attributeUnsupported, .notImplemented: return .refused
+                default: return .uncertain
+                }
+            }
+            guard let source = CGEventSource(stateID: .privateState) else { return .refused }
+            let chunks: [[UInt16]?] = replacement.isEmpty ? [nil]
+                : (CursorInsertion.chunks(replacement, single: target.web) ?? []).map { $0 }
+            guard !chunks.isEmpty else { return .refused }
+            for (index, chunk) in chunks.enumerated() {
+                if index > 0 && index.isMultiple(of: 8) {
+                    try? await Task.sleep(for: .milliseconds(5))
+                    guard target.focused() else { return .uncertain }
+                }
+                guard !Task.isCancelled, target.activity == CursorInsertion.clicks, !IsSecureEventInputEnabled(),
+                      !modifiersHeld, NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid else {
+                    return index == 0 ? .refused : .uncertain
+                }
+                let key = CGKeyCode(chunk == nil ? kVK_Delete : 0)
+                guard let down = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true),
+                      let up = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false) else {
+                    return index == 0 ? .refused : .uncertain
+                }
+                for event in [down, up] {
+                    event.flags = []
+                    if let chunk { event.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk) }
+                    event.postToPid(target.pid)
+                }
+            }
+            return .written
+        }
+    }
+
     static func advanced(by size: Int, from start: Int, to end: Int?, before: Int?, after: Int?) -> Bool {
         guard size > 0 else { return false }
         if let end, end >= start, end - start == size { return true }
@@ -186,8 +456,15 @@ struct CursorInsertion {
         return false
     }
 
+    static func typable(_ text: String) -> Bool {
+        !text.isEmpty && !text.unicodeScalars.contains(where: {
+            $0.properties.generalCategory == .control || CharacterSet.newlines.contains($0)
+                || (0xF700...0xF8FF).contains($0.value)
+        }) && !text.contains { $0.utf16.count > 20 }
+    }
+
     static func chunks(_ text: String, single: Bool = false) -> [[UInt16]]? {
-        guard !text.isEmpty, text.utf16.count <= 4096,
+        guard !text.isEmpty, text.utf16.count <= singleLimit,
               !text.unicodeScalars.contains(where: {
                   $0.properties.generalCategory == .control || CharacterSet.newlines.contains($0)
                     || (0xF700...0xF8FF).contains($0.value)
@@ -238,6 +515,17 @@ private extension AXUIElement {
         case .success: return (subrole as? String).map { $0 != kAXSecureTextFieldSubrole } ?? false
         default: return false
         }
+    }
+
+    var selectedRange: NSRange? {
+        let ranges = attribute(kAXSelectedTextRangesAttribute) as? [CFTypeRef]
+        guard (ranges?.count ?? 0) <= 1 else { return nil }
+        var range = CFRange()
+        guard let raw = attribute(kAXSelectedTextRangeAttribute) ?? ranges?.first,
+              CFGetTypeID(raw) == AXValueGetTypeID(),
+              AXValueGetValue(raw as! AXValue, .cfRange, &range),
+              range.length >= 0, range.location >= 0, range.location != NSNotFound else { return nil }
+        return NSRange(location: range.location, length: range.length)
     }
 
     var caret: Int? {

@@ -10,6 +10,12 @@ import Synchronization
     static var waitForWarmUp = true
     private var loaded = false
     func cancel() { loaded = false }
+    func retire() { cancel() }
+    func transcribeLearning(_ clip: Data) async throws -> ScoredReading { fatalError("Self improvement is off") }
+    func learn(_ feedback: ReadingFeedback, readings: [String]) -> Task<Int?, Never> { fatalError() }
+    func corrections() async throws -> CorrectionPage { fatalError() }
+    func removeCorrection(_ id: String) async throws { fatalError() }
+    func clearCorrections() async throws { fatalError() }
     func warmUp() async throws {
         while Self.waitForWarmUp { try await Task.sleep(for: .milliseconds(10)) }
         if !loaded { Self.loads += 1 }

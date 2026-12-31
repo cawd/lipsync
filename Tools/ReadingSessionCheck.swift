@@ -1,5 +1,5 @@
 // Run both sides with sh Tools/test-phone-loopback.sh or just the Mac check with
-// xcrun swiftc -swift-version 6 Shared/{FaceFrame,ReadingWire,PairingStore}.swift Mac/ReadingSession.swift Tools/{TestPairingStore,ReadingSessionCheck}.swift -o /tmp/reading-check
+// xcrun swiftc -swift-version 6 Shared/{FaceFrame,ReadingWire,PairingStore}.swift Mac/{ReadingSession,SelfImprovement}.swift Tools/{TestPairingStore,ReadingSessionCheck}.swift -o /tmp/reading-check
 // /tmp/reading-check
 //
 // Exercise the production recording state machine and codec without an iPhone,
@@ -25,6 +25,12 @@ import simd
         if Self.unavailable { throw CocoaError(.fileNoSuchFile) }
     }
     func cancel() { Self.cancellations += 1 }
+    func retire() { cancel() }
+    func transcribeLearning(_ clip: Data) async throws -> ScoredReading { fatalError("Self improvement is off") }
+    func learn(_ feedback: ReadingFeedback, readings: [String]) -> Task<Int?, Never> { fatalError() }
+    func corrections() async throws -> CorrectionPage { fatalError() }
+    func removeCorrection(_ id: String) async throws { fatalError() }
+    func clearCorrections() async throws { fatalError() }
     func transcribe(_ clip: Data, preview: Bool = false) async throws -> String {
         let stride = ReadingWire.cropBytes
         let count = clip.count / stride
@@ -859,7 +865,8 @@ import simd
         precondition(session.history.count == saved && session.history.first?.text == "Final 175")
         precondition(session.message == ReadingSession.connectionEnded && inserted.count == typed)
         try await connect()
-        precondition(session.history.count == saved && session.history.first?.text == "Final 175 Final 10")
+        await wait { session.history.first?.text == "Final 175 Final 10" }
+        precondition(session.history.count == saved)
         precondition(session.stoppedEarly && session.insertionIssue?.hasPrefix("The connection ended.") == true)
         // The window in flight and the backlog survive a disconnect too.
         try start("shortcut")
@@ -872,8 +879,8 @@ import simd
         ReaderProcess.holdFinals = false
         try await connect()
         saved += 1
+        await wait { session.history.first?.text == "Final 175 Final 175 Final 50 Final 20" }
         precondition(session.history.count == saved && inserted.count == typed)
-        precondition(session.history.first?.text == "Final 175 Final 175 Final 50 Final 20")
         precondition(session.insertionIssue?.hasPrefix("The connection ended.") == true)
         // So does a final pass that was still running.
         try start("phone")
@@ -885,8 +892,53 @@ import simd
         ReaderProcess.holdFinals = false
         try await connect()
         saved += 1
-        precondition(session.history.count == saved && session.history.first?.text == "Final 30")
+        await wait { session.history.first?.text == "Final 30" }
+        precondition(session.history.count == saved)
         precondition(ReaderProcess.windows.count == 1 && inserted.count == typed)
+
+        // Reconnecting does not wait for a backlog. A new reading goes first,
+        // and each interrupted reading keeps its own entry in order.
+        try start("shortcut")
+        ReaderProcess.holdFinals = true
+        try feed(400)
+        await wait { ReaderProcess.windows.count == 1 }
+        session.disconnected()
+        try await connect()
+        try start("phone")
+        try feed(20)
+        ReaderProcess.holdFinals = false
+        await wait { session.history.first?.text == "Final 175" }
+        try await Task.sleep(for: .milliseconds(10))
+        precondition(ReaderProcess.windows.isEmpty)
+        try await finish()
+        await wait { session.history[1].text == "Final 175 Final 175 Final 50" }
+        precondition(session.history[0].text == "Final 20" && inserted.last == "Final 20")
+        try start("shortcut")
+        ReaderProcess.holdFinals = true
+        try feed(400)
+        await wait { ReaderProcess.windows.count == 1 }
+        session.disconnected()
+        try await connect()
+        try start("phone")
+        try feed(30)
+        try send(.end(id))
+        session.disconnected()
+        try await connect()
+        ReaderProcess.holdFinals = false
+        await wait { session.history.prefix(2).map(\.text) == ["Final 30", "Final 175 Final 175 Final 50"] }
+        // Clearing History also drops what is still waiting.
+        try start("shortcut")
+        ReaderProcess.holdFinals = true
+        try feed(400)
+        await wait { ReaderProcess.windows.count == 1 }
+        session.disconnected()
+        try await connect()
+        session.clearHistory()
+        ReaderProcess.holdFinals = false
+        try await Task.sleep(for: .milliseconds(20))
+        precondition(session.history.isEmpty && ReaderProcess.windows.count == 1)
+        saved = 0
+        let typedNow = inserted.count
         print("Faults, reader retry, discard and disconnect handling passed")
 
         // Losing the phone while typing neither drops nor cuts off the text.
@@ -939,7 +991,7 @@ import simd
         ReaderProcess.holdFinals = false
         await wait { session.phase == .ready }
         drain()
-        precondition(ReaderProcess.windows.map(\.count) == [175, 175, 175, 175, 75] && inserted.count == typed + 2)
+        precondition(ReaderProcess.windows.map(\.count) == [175, 175, 175, 175, 75] && inserted.count == typedNow + 2)
         // Falling behind pauses drafts until the reader catches up.
         try start("shortcut")
         ReaderProcess.holdFinals = true
