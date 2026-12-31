@@ -7,8 +7,8 @@ enum CaptureState: Equatable, Sendable {
     case idle, requesting, running, denied, unsupported, interrupted, failed(String)
 }
 
-/// An empty pair is a capture failure. The stream rejects the hold without
-/// putting that sample on the wire.
+/// An empty pair is a capture failure. The stream skips it on a negotiated
+/// link and otherwise rejects the hold. It never goes on the wire.
 typealias VisualFrameHandler = @Sendable (_ hold: UInt64, _ time: Double, _ generation: UInt16, _ pair: Data) -> Void
 
 @MainActor

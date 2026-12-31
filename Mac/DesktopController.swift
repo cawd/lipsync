@@ -27,6 +27,7 @@ final class DesktopController: NSObject, NSApplicationDelegate {
     private var setupVisible = false
     private var reviews: ReviewCoordinator?
     private var openViewer: (() -> Void)?
+    private var activity: (any NSObjectProtocol)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -53,6 +54,14 @@ final class DesktopController: NSObject, NSApplicationDelegate {
         installShortcut()
         followSelfImprovement()
         reviews = ReviewCoordinator(session: session) { [weak self] in self?.indicator.flatMap { $0.isVisible ? $0.restingFrame : nil } }
+        followReading()
+        for name in [NSWorkspace.willSleepNotification,
+                     NSWorkspace.sessionDidResignActiveNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(
+                self, selector: #selector(leaveDesktop), name: name, object: nil)
+        }
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(leaveDesktop), name: .init("com.apple.screenIsLocked"), object: nil)
         viewer.launch(offerClip: ConnectPage.hasClip)
         #if LIPSYNC_CLIP_PREVIEW
         NSWorkspace.shared.notificationCenter.addObserver(
@@ -64,6 +73,29 @@ final class DesktopController: NSObject, NSApplicationDelegate {
         }, open: { [weak self] in self?.showViewer() })
         indicator = panel
         if !setupVisible && !viewer.showingSetup && access.allowed { panel.show() }
+    }
+
+    // Nobody can release a key or click the pill from here on.
+    @objc private func leaveDesktop() {
+        monitor.abandonHold()
+        viewer.reading.interruptReading("Reading stopped when this Mac locked or went to sleep.")
+    }
+
+    // Keep App Nap from delaying lease renewals while no window is visible.
+    private func followReading() {
+        let phase = withObservationTracking {
+            viewer.reading.phase
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.followReading() }
+        }
+        let busy = phase == .recording || phase == .finishing || phase == .decoding
+        if busy, activity == nil {
+            activity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiated, .idleSystemSleepDisabled], reason: "Lip reading")
+        } else if !busy, let activity {
+            ProcessInfo.processInfo.endActivity(activity)
+            self.activity = nil
+        }
     }
 
     #if LIPSYNC_CLIP_PREVIEW
@@ -95,10 +127,14 @@ final class DesktopController: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationWillTerminate(_ notification: Notification) {
-        #if LIPSYNC_CLIP_PREVIEW
         NSWorkspace.shared.notificationCenter.removeObserver(self)
+        DistributedNotificationCenter.default().removeObserver(self)
+        #if LIPSYNC_CLIP_PREVIEW
         ClipCode.preview.stop()
         #endif
+        // Save finished text before the shortcut lets go.
+        viewer.reading.shutDown()
+        monitor.abandonHold()
         monitor.unregister()
         indicator?.close()
         viewer.stop()
@@ -132,7 +168,7 @@ final class DesktopController: NSObject, NSApplicationDelegate {
             }, released: {
                 if session.shortcutStarted { session.release() }
             }, cancelled: {
-                if session.shortcutStarted { session.cancelHold() }
+                if session.shortcutStarted { session.discardReading() }
             })
         } catch {
             prefs.shortcutError = error.localizedDescription
