@@ -28,6 +28,7 @@ final class LipPreferences {
     var rules: [PhraseRule] { didSet { save(rules, key: "phraseRules") } }
     var shortcut: HoldShortcut { didSet { save(shortcut, key: "holdShortcut") } }
     var shortcutEnabled: Bool { didSet { defaults.set(shortcutEnabled, forKey: "shortcutEnabled") } }
+    var selfImprovement: Bool { didSet { defaults.set(selfImprovement, forKey: "selfImprovement") } }
     var recordingShortcut = false
     var shortcutError: String?
 
@@ -41,6 +42,7 @@ final class LipPreferences {
         rules = read("phraseRules", fallback: PhraseRule.examples)
         shortcut = read("holdShortcut", fallback: HoldShortcut.defaultValue)
         shortcutEnabled = defaults.object(forKey: "shortcutEnabled") as? Bool ?? true
+        selfImprovement = defaults.bool(forKey: "selfImprovement")
     }
 
     func expand(_ text: String) -> String {

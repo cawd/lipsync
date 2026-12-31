@@ -10,6 +10,8 @@ struct PreferencesView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingFace = false
+    @State private var showingCorrections = false
+    @State private var hasSavedCorrections = false
     @State private var confirmingClear = false
     @State private var monitor: Any?
     @State private var heldKeys = ""
@@ -45,6 +47,8 @@ struct PreferencesView: View {
                 DesktopStyle.separator
                 typing
                 DesktopStyle.separator
+                improvement
+                DesktopStyle.separator
                 HStack {
                     Text("History").font(DesktopStyle.fieldLabel)
                     Spacer()
@@ -68,7 +72,13 @@ struct PreferencesView: View {
         }
         .toggleStyle(PreferenceSwitch())
         .fixedSize(horizontal: false, vertical: true)
-        .onAppear { access.refresh() }
+        .onAppear {
+            access.refresh()
+            hasSavedCorrections = Self.savedCorrectionsExist
+        }
+        .task(id: listsCorrections ? viewer.reading.feedbackCount : -1) {
+            if listsCorrections { viewer.reading.corrections.refresh() }
+        }
         .alert("Clear history?", isPresented: $confirmingClear) {
             Button("Clear History", role: .destructive) { viewer.reading.clearHistory() }
             Button("Cancel", role: .cancel) {}
@@ -205,6 +215,80 @@ struct PreferencesView: View {
                 Text("Allow LipSync in \(TypingAccess.pane).")
                     .font(.callout).foregroundStyle(.secondary)
             }
+        }
+    }
+
+    // The engine owns this file. Its presence only decides whether to offer
+    // the list while the setting is off, without starting the reader.
+    private static var savedCorrectionsExist: Bool {
+        let folder = URL.applicationSupportDirectory.appending(path: "LipSync")
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        return names.contains { $0.hasPrefix("Corrections") }
+    }
+
+    private var listsCorrections: Bool { preferences.selfImprovement || showingCorrections }
+
+    private var improvement: some View {
+        @Bindable var preferences = preferences
+        let library = viewer.reading.corrections
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: DesktopStyle.actionSpacing) {
+                Text("Self improvement")
+                    .font(DesktopStyle.fieldLabel)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture { preferences.selfImprovement.toggle() }
+                    .accessibilityHidden(true)
+                Toggle("Self improvement", isOn: $preferences.selfImprovement)
+                    .labelsHidden()
+            }
+            Text("When LipSync is unsure, check the phrase beside the pill. Your corrections help with similar words next time and stay on this Mac.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if listsCorrections {
+                if let error = library.error {
+                    HStack {
+                        Label(error, systemImage: "exclamationmark.triangle")
+                        Spacer()
+                        Button("Try Again") { library.refresh() }
+                            .buttonStyle(.plain)
+                            .fixedSize()
+                            .modifier(DesktopActionAppearance())
+                    }
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                }
+                if library.loaded {
+                    CorrectionListView(
+                        entries: library.entries.map {
+                            LearnedCorrection(id: $0.id, heard: $0.heard, corrected: $0.corrected, count: $0.count)
+                        },
+                        total: library.total,
+                        onRemove: { library.remove($0) },
+                        onClear: { library.clear() })
+                        .padding(.top, 4)
+                } else if library.loading {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Loading corrections")
+                    }
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 4)
+                }
+            } else if hasSavedCorrections {
+                Button("Manage Saved Corrections") { showingCorrections = true }
+                    .buttonStyle(.plain)
+                    .font(.callout)
+                    .modifier(DesktopActionAppearance())
+                    .frame(minHeight: DesktopStyle.iconSize)
+            }
+        }
+        .onChange(of: preferences.selfImprovement) { _, on in
+            stopRecording()
+            showingCorrections = false
+            if !on { hasSavedCorrections = Self.savedCorrectionsExist }
         }
     }
 

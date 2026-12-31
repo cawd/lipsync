@@ -1,4 +1,4 @@
-// xcrun swiftc -swift-version 6 Shared/*.swift Mac/{USBReceiver,NearbyReceiver,Viewer,ReadingSession,ReaderProcess}.swift Tools/USBReceiverCheck.swift -o .build/usb-check
+// xcrun swiftc -swift-version 6 Shared/*.swift Mac/{USBReceiver,NearbyReceiver,Viewer,ReadingSession,ReaderProcess,SelfImprovement}.swift Tools/USBReceiverCheck.swift -o .build/usb-check
 // A synthetic usbmuxd socket. No phone, camera, reader or actual USB service.
 import Darwin
 import Foundation

@@ -8,7 +8,7 @@ Follow [Read a phrase](../README.md#read-a-phrase) for normal use. Setup require
 - The wire carries face then lips, one byte per grayscale pixel. [runner.py](runner.py) unpacks them and checks for localized motion. A guard rejects still or corrupted inputs but cannot reliably distinguish speech from other mouth movements.
 - [visual.py](visual.py) takes uint8 arrays shaped `[frames, 88, 88]`. Each view is normalized once with `(pixel / 255 − 0.421) / 0.165`. The shared visual front end, distinct view projections and 18 context layers produce a 768-component vector per frame. There is no microphone input.
 - [plain.py](plain.py) uses FLARE Large’s six-layer attention decoder to produce complete phrases from these features.
-- [rerank.py](rerank.py) uses [Qwen3.5-9B, 4-bit MLX](https://huggingface.co/mlx-community/Qwen3.5-9B-4bit) to score the text of each candidate. Only a complete FLARE phrase can win. This is a custom combination. The paper’s FLARE-LLM results refer to a different decoder trained with Qwen2.5.
+- [rerank.py](rerank.py) uses [Qwen3.5-9B, 4-bit MLX](https://huggingface.co/mlx-community/Qwen3.5-9B-4bit) to score the text of each candidate. Only a complete FLARE phrase can win, except that Self improvement can add a learned correction that FLARE has scored. This is a custom combination. The paper’s FLARE-LLM results refer to a different decoder trained with Qwen2.5.
 
 ## Live reading
 
@@ -24,6 +24,26 @@ Release stops new capture and waits for pending frames. FLARE uses beam width 12
 uv run --project Engine --frozen --offline Engine/prepare.py --check
 ```
 
+## Self improvement
+
+Self improvement is off by default, and ordinary requests never touch it. A final request with `"learn": true` gets three extra reply fields: `confidence` from 0 to 1, `low`, and an opaque `reading` id. The worker keeps the text and visual features of the last 16 such readings in memory only.
+
+[confidence.py](confidence.py) estimates the share of words that are right. It combines four signals the reader already has: how closely both beams agree with the winner, the winner's lead over the runner-up, and the winner's FLARE and Qwen scores. `low` is set below 0.45. An empty reading is never low.
+
+The weights come from a regularized logistic fit on 244 mouth-only clips, because no paired face and lip clips were available. Five-fold cross-validation gave a correlation of 0.76 with word accuracy and an AUROC of 0.86 for readings with at least 70% of words right. Fitting without one source and testing on it gave 0.82 to 0.84.
+
+| Clips | Readings | Flagged low | Word error when low | Word error otherwise |
+| --- | ---: | ---: | ---: | ---: |
+| Personal calibration | 24 | 5 (21%) | 77% | 17% |
+| WildVSR | 149 | 51 (34%) | 71% | 31% |
+| SoniSpeech | 71 | 53 (75%) | 82% | 35% |
+
+The threshold is absolute, so the prompt appears more often when the reader struggles.
+
+[corrections.py](corrections.py) stores each corrected span with a compact summary of its visual features in `~/Library/Application Support/LipSync/Corrections.json`, readable only by the user. `--corrections PATH` selects another file. No images are stored. On a learning read the memory proposes rewrites of the likely winner. `Plain.score` gives each rewrite a real FLARE score by forced decoding, the memory adds a bounded bonus to matching phrases, and Qwen reranks them with the beam. If the memory fails, the worker returns the ordinary reading.
+
+The Mac sends feedback as `{"feedback": "correct", "readings": [ids], "bytes": N}` followed by N bytes of UTF-8, or `"confirm"` with no bytes. Up to eight ids describe one multi-window phrase, and each id can be answered once. `{"memory": "list"}`, `{"memory": "remove", "id": ...}` and `{"memory": "clear"}` manage the store.
+
 ## Existing evaluation clips
 
 Replay an existing consented manifest to print aggregate word error, exact matches and final processing times. Times include the motion check and exclude capture, USB, setup and UI. Only the scorer reads the reference phrases.
@@ -33,6 +53,16 @@ uv run --project Engine --frozen --offline Engine/evaluate.py score Engine/runs/
 ```
 
 In one replay of 40 silently mouthed phrases, this reader made 104 edits across 204 words with 9 exact phrases. The prior two-pass Qwen2.5 reader made 106 edits with 10 exact. The first 20 clips informed the reranking settings. The remaining 20 went from 58 edits to 53. The difference is inconclusive and there were no idle controls.
+
+### Learned corrections
+
+`evaluate_corrections.py` teaches a temporary memory from some clips and scores the rest with and without it. It never opens the user's store. Without `--held-out` it rotates through folds. `--replay` also rereads each clip after its own correction, `--only-low` learns only from flagged readings, and `--confidence-only` checks the threshold. It also accepts a `manifest.json` list of `id` and `reference` beside raw `<id>.gray` mouth crops.
+
+```sh
+uv run --project Engine --frozen --offline Engine/evaluate_corrections.py Engine/runs/precision-01/mouthed.jsonl --replay
+```
+
+On mouth-only clips, rereading 74 clips after their own correction cut word errors from 463 to 89, with 54 exact. When the footage around a real misreading was joined to part of another clip, the corrected words won in 15 of 20 cases where the same misreading recurred and in 32 of 82 overall. With those corrections loaded, 217 other clips went from 1460 to 1456 errors. These settings were tuned on the same clips. Held-out folds of unrelated sentences were about neutral (1826 to 1823 errors), as expected when few misreadings repeat. On 60 CREMA-D clips, where different actors repeat twelve sentences, held-out errors fell from 28 to 24. Each proposed rewrite adds one Qwen score to a reading.
 
 ### Legacy comparisons
 
@@ -57,10 +87,18 @@ uv run --project Engine --frozen python -m pytest -q Engine
 swift test
 swift test -c release
 sh Tools/test-phone-loopback.sh
-xcrun swiftc -swift-version 6 Shared/FaceFrame.swift Shared/ReadingWire.swift Mac/ReadingSession.swift Tools/ReadingSessionCheck.swift -o .build/reading-check
+xcrun swiftc -swift-version 6 Shared/FaceFrame.swift Shared/ReadingWire.swift Shared/PairingStore.swift Mac/ReadingSession.swift Mac/SelfImprovement.swift Tools/TestPairingStore.swift Tools/ReadingSessionCheck.swift -o .build/reading-check
 .build/reading-check
-xcrun swiftc -swift-version 6 Shared/ReadingWire.swift Mac/ReaderProcess.swift Tools/ReaderProcessCheck.swift -o .build/reader-process-check
+xcrun swiftc -swift-version 6 Shared/ReadingWire.swift Mac/SelfImprovement.swift Mac/ReaderProcess.swift Tools/ReaderProcessCheck.swift -o .build/reader-process-check
 .build/reader-process-check
+sh Tools/test-self-improvement.sh
+```
+
+To teach the running reader through the same pipe, give this check a `manifest.json` of mouth crops. It uses a temporary store and prints only counts unless you add `--show`.
+
+```sh
+xcrun swiftc -swift-version 6 Shared/ReadingWire.swift Mac/SelfImprovement.swift Mac/ReaderProcess.swift Tools/ReaderLearningLiveCheck.swift -o .build/reader-learning-live
+.build/reader-learning-live path/to/manifest.json
 ```
 
 Some model comparisons require local weights. Inference tests need access to Metal. The loopback and recording tests use synthetic samples. See the [initial measurements](../docs/research/flare-mlx.md) for the limits of the available evidence.

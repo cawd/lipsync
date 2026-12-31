@@ -25,6 +25,7 @@ final class DesktopController: NSObject, NSApplicationDelegate {
     private let monitor = ShortcutMonitor()
     private var indicator: FloatingIndicator?
     private var setupVisible = false
+    private var reviews: ReviewCoordinator?
     private var openViewer: (() -> Void)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -32,6 +33,7 @@ final class DesktopController: NSObject, NSApplicationDelegate {
         let session = viewer.reading
         session.expand = { [preferences] in preferences.expand($0) }
         session.captureInsertion = { CursorInsertion.capture() }
+        session.captureRevisable = { CursorInsertion.captureRevisable() }
         session.authorizeReading = { [weak self] in
             guard let self else { return false }
             guard self.access.checkDestination() else {
@@ -49,6 +51,8 @@ final class DesktopController: NSObject, NSApplicationDelegate {
             session?.phase == .recording && session?.shortcutStarted == true
         }
         installShortcut()
+        followSelfImprovement()
+        reviews = ReviewCoordinator(session: session) { [weak self] in self?.indicator.flatMap { $0.isVisible ? $0.restingFrame : nil } }
         viewer.launch(offerClip: ConnectPage.hasClip)
         #if LIPSYNC_CLIP_PREVIEW
         NSWorkspace.shared.notificationCenter.addObserver(
@@ -100,8 +104,17 @@ final class DesktopController: NSObject, NSApplicationDelegate {
         viewer.stop()
     }
 
+    private func followSelfImprovement() {
+        viewer.reading.selfImprovement = withObservationTracking {
+            preferences.selfImprovement
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.followSelfImprovement() }
+        }
+    }
+
     private func installShortcut() {
         let prefs = preferences
+        reviews?.suspendShortcuts(preferences.recordingShortcut)
         let shortcut = withObservationTracking {
             prefs.shortcutEnabled && !prefs.recordingShortcut ? prefs.shortcut : nil
         } onChange: { [weak self] in

@@ -51,6 +51,12 @@ final class FloatingIndicator: NSPanel {
         orderFrontRegardless()
     }
 
+    /// Where the pill rests, even while it is still shrinking after a reading.
+    var restingFrame: NSRect {
+        guard press == nil, let area = screen?.visibleFrame else { return frame }
+        return placement.frame(in: area, active: false)
+    }
+
     @objc private func restorePosition(_ notification: Notification? = nil) {
         let defaults = UserDefaults.standard
         let id = defaults.string(forKey: "indicatorDisplay")
