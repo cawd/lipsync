@@ -39,6 +39,11 @@ enum ReadingMessage: Equatable, Sendable {
     case preview(Bool)
     /// One complete LSF1 packet, including its header and optional topology.
     case mesh(Data)
+    /// Sent by a phone that accepts the continuous offer in a begin ID,
+    /// before any sample of that hold.
+    case acceptContinuous(UInt64)
+    /// The phone gesture became hands-free. Only on an accepted hold.
+    case lock(UInt64)
 }
 
 /// Framing and authenticated transport for paired visual-reading sessions.
@@ -48,6 +53,15 @@ enum ReadingWire {
     static let cropWidth = 88
     static let cropBytes = cropWidth * cropWidth * 2
     static let maxCaptionBytes = 4096
+    /// A longer gap between samples, or a new track, starts a separate run.
+    static let maxSampleGap = 0.09
+
+    // Older peers reject unknown tags and any change to the handshake, but
+    // treat hold IDs as opaque. A marked ID offers continuous readings and
+    // leaves 32 random bits. Only a phone that understands it answers.
+    private static let offerMark: UInt64 = 0x4C53_4331 << 32
+    static func continuousHoldID() -> UInt64 { offerMark | UInt64.random(in: 1...UInt64(UInt32.max)) }
+    static func offersContinuous(_ id: UInt64) -> Bool { id & 0xFFFF_FFFF_0000_0000 == offerMark }
     // A second alignment adds a face/mouth pair and one quality byte.
     // Only study mode authorizes storage, regardless of sample length.
     static func sampleBytes(study: Bool, dual: Bool = false) -> Int {
@@ -124,6 +138,9 @@ enum ReadingWire {
         private(set) var captions = false
         private var captionHold: UInt64?
         private var meshPermitted = false
+        private var continuousHold: UInt64?
+        /// Both peers agreed to renew this hold and bridge brief gaps in it.
+        func isContinuous(_ id: UInt64) -> Bool { continuousHold == id }
 
         init(role: ReadingRole) { self.role = role }
 
@@ -301,14 +318,22 @@ enum ReadingWire {
             case let .begin(id, study):
                 guard role == .mac, outgoingHold == nil, study == (mode == .study) else { throw WireError.badHold }
                 outgoingHold = id
+                continuousHold = nil
                 if captions { captionHold = id }
                 expectedSample[id] = 0
             case let .renew(id):
                 guard role == .mac, captions, outgoingHold == id else { throw WireError.badHold }
             case let .caption(id, text, final):
-                guard role == .mac, captionHold == id, final == (outgoingHold == nil),
+                guard role == .mac, captionHold == id,
+                      final == (outgoingHold == nil) || (!final && continuousHold == id),
                       text.utf8.count <= maxCaptionBytes else { throw WireError.badHold }
                 if final { captionHold = nil }
+            case let .acceptContinuous(id):
+                guard role == .phone, captions, incomingHold == id, continuousHold == nil,
+                      offersContinuous(id), outgoingSample[id] == 0 else { throw WireError.badHold }
+                continuousHold = id
+            case let .lock(id):
+                guard role == .phone, incomingHold == id, continuousHold == id else { throw WireError.badHold }
             case let .stop(id):
                 guard role == .mac, outgoingHold == id || lastClosedOutgoingHold == id else {
                     throw WireError.badHold
@@ -351,6 +376,7 @@ enum ReadingWire {
             case let .begin(id, study):
                 guard role == .phone, incomingHold == nil, study == (mode == .study) else { throw WireError.badHold }
                 incomingHold = id
+                continuousHold = nil
                 if captions { captionHold = id }
                 outgoingSample[id] = 0
             case let .renew(id):
@@ -361,6 +387,12 @@ enum ReadingWire {
                     throw WireError.badHold
                 }
                 if final { captionHold = nil }
+            case let .acceptContinuous(id):
+                guard role == .mac, captions, outgoingHold == id, continuousHold == nil,
+                      offersContinuous(id), expectedSample[id] == 0 else { throw WireError.badHold }
+                continuousHold = id
+            case let .lock(id):
+                guard role == .mac, outgoingHold == id, continuousHold == id else { throw WireError.badHold }
             case let .stop(id):
                 guard role == .phone, incomingHold == id || lastClosedIncomingHold == id else {
                     throw WireError.badHold
@@ -434,6 +466,8 @@ enum ReadingWire {
         case .mesh(let frame):
             data.append(14)
             data.append(frame)
+        case let .acceptContinuous(id): data.append(15); append(id, to: &data)
+        case let .lock(id): data.append(16); append(id, to: &data)
         }
         return data
     }
@@ -494,6 +528,8 @@ enum ReadingWire {
         case 14:
             message = .mesh(data.subdata(in: offset..<data.count))
             offset = data.count
+        case 15: message = .acceptContinuous(try read(UInt64.self))
+        case 16: message = .lock(try read(UInt64.self))
         default: throw WireError.badPayload
         }
         guard offset == data.count else { throw WireError.badPayload }

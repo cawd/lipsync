@@ -11,6 +11,8 @@ import simd
     static var accepts = true
     static var stored = [CorrectionRecord]()
     static var broken = false
+    static var failures = 0
+    static var hold = false
 
     func warmUp() async throws {}
     func cancel() {}
@@ -22,6 +24,11 @@ import simd
     }
     func transcribeLearning(_ clip: Data) async throws -> ScoredReading {
         Self.learned += 1
+        while Self.hold { await Task.yield() }
+        if Self.failures > 0 {
+            Self.failures -= 1
+            throw CocoaError(.fileReadUnknown)
+        }
         if !Self.script.isEmpty { return Self.script.removeFirst() }
         return ScoredReading(text: " call jon now ", confidence: 0.3, low: true, reading: "r\(Self.learned)")
     }
@@ -120,6 +127,7 @@ import simd
         var refusal: String?
         var outcome = Delivery.Outcome.revised
         var gate = false
+        var typingGate = false
         var revisions = 0
         var keysHeld = false
         var holdSignals = [Bool]()
@@ -132,6 +140,8 @@ import simd
             captures.append(editor)
             return { text in
                 if let refusal { return Delivery(issue: refusal) }
+                while typingGate { await Task.yield() }
+                precondition(!Task.isCancelled)
                 editor += text
                 let keys = KeyWait()
                 return Delivery(mayHaveTyped: true, revise: { replacement in
@@ -353,6 +363,96 @@ import simd
                                 ScoredReading(text: "late", confidence: 0.1, low: true, reading: "z")]
         _ = try await finish(try begin(fromPhone: true), frames: 195)
         precondition(session.review == nil && editor.hasSuffix("early late"))
+
+        // Continuous readings: every window uses saved corrections, and a
+        // long wait in silence before speaking still allows a review.
+        func continuous() throws -> UInt64 {
+            let id = try begin()
+            try send(.acceptContinuous(id))
+            return id
+        }
+        func feed(_ id: UInt64, _ range: Range<Int>, after gap: Double = 0) async throws {
+            for n in range {
+                try send(.sample(holdID: id, sequence: UInt64(n), timestamp: 0.04 * Double(n) + gap,
+                                 fitGeneration: 2, cropPair: Data(count: ReadingWire.cropBytes)))
+                if n % 100 == 99 { for _ in 0..<20 { await Task.yield() } }
+            }
+        }
+        func end(_ id: UInt64) async throws {
+            try send(.end(id))
+            await waitUntil { session.phase == .ready }
+            _ = try drain()
+        }
+        let learnedBefore = ReaderProcess.learned
+        _ = try await finish(try continuous(), frames: 175 * 20 + 20)
+        precondition(ReaderProcess.learned == learnedBefore + 21 && session.review == nil)
+        precondition(editor.hasSuffix(Array(repeating: "call jon now", count: 21).joined(separator: " ")))
+        ReaderProcess.script = Array(repeating: ScoredReading(text: "", confidence: 0, low: false, reading: "s"), count: 17)
+        _ = try await finish(try continuous(), frames: 175 * 17 + 20)
+        precondition(session.review?.phrase == "call jon now" && session.review?.id == session.history[0].id)
+
+        // Runs split by a lost face are reviewed together, even with no tail.
+        var long = try continuous()
+        try await feed(long, 0..<20)
+        try await feed(long, 20..<40, after: 2)
+        try await feed(long, 40..<43, after: 4)
+        try await end(long)
+        review = session.review!
+        precondition(review.readings.count == 2 && review.phrase == "call jon now call jon now")
+
+        // A retried window stays on the learning path. Earlier windows are
+        // unknown to the restarted reader, so no prompt opens.
+        ReaderProcess.failures = 1
+        _ = try await finish(try continuous(), frames: 195)
+        precondition(session.review?.readings.count == 2)
+        long = try continuous()
+        let plainBefore = ReaderProcess.plain
+        try await feed(long, 0..<185)
+        await waitUntil { session.transcript == "call jon now" }
+        ReaderProcess.failures = 1
+        try await feed(long, 185..<370)
+        try await end(long)
+        precondition(session.review == nil && ReaderProcess.plain == plainBefore)
+        precondition(session.history[0].text == "call jon now call jon now call jon now")
+
+        // An early stop types nothing and opens no prompt.
+        let typedBefore = editor
+        long = try continuous()
+        try await feed(long, 0..<185)
+        await waitUntil { session.transcript == "call jon now" }
+        session.interruptReading("Asleep.")
+        try await end(long)
+        precondition(editor == typedBefore && session.review == nil && session.stoppedEarly)
+        precondition(session.history[0].text == "call jon now call jon now")
+
+        // Recovery after a disconnect keeps using saved corrections.
+        long = try continuous()
+        ReaderProcess.hold = true
+        let lostAt = ReaderProcess.learned
+        try await feed(long, 0..<400)
+        await waitUntil { ReaderProcess.learned == lostAt + 1 }
+        session.disconnected()
+        try await pair()
+        ReaderProcess.hold = false
+        await waitUntil { session.history[0].text == "call jon now call jon now call jon now" }
+        precondition(ReaderProcess.learned == lostAt + 3 && ReaderProcess.plain == plainBefore)
+        precondition(editor == typedBefore && session.review == nil)
+
+        // Losing the phone while typing keeps the text and finishes typing.
+        editor = ""
+        session.clearHistory()
+        let entries = session.history.count
+        typingGate = true
+        long = try continuous()
+        try await feed(long, 0..<12)
+        try send(.end(long))
+        await waitUntil { session.transcript == "call jon now" }
+        precondition(ReadingSession(historyURL: file).history.count == entries + 1)
+        session.disconnected()
+        typingGate = false
+        await waitUntil { editor == "call jon now" }
+        precondition(session.history.count == entries + 1 && session.review == nil)
+        try await pair()
 
         // Turning the setting on mid-hold applies from the next hold.
         session.selfImprovement = false

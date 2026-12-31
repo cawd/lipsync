@@ -13,6 +13,18 @@ import mlx.core as mx
 import numpy as np
 
 
+def top_indices(scores, count):
+    """Indices of the `count` highest scores, identical to a full stable sort."""
+    keys = -scores
+    if count < len(keys):
+        cutoff = keys[np.argpartition(keys, count - 1)[count - 1]]
+        if np.isfinite(cutoff):
+            # Ascending indices, including every tie at the cutoff, keep ties stable.
+            near = np.flatnonzero(keys <= cutoff)
+            return near[np.argsort(keys[near], kind="stable")][:count]
+    return np.argsort(keys, kind="stable")[:count]
+
+
 class Plain:
     def __init__(self, path: Path):
         self.pieces = json.loads(path.with_name("pieces.json").read_text(encoding="utf-8"))
@@ -89,7 +101,7 @@ class Plain:
             logp = self._step([p[-1] for p in paths], step, context, cache)
             scores = np.asarray(logp) + totals[:, None]
             scores[:, :3 if step == 0 else 2] = -np.inf
-            order = np.argsort(-scores.ravel(), kind="stable")[:2 * beam]
+            order = top_indices(scores.ravel(), 2 * beam)
             parents, pieces = np.divmod(order, len(self.pieces))
             for rank in np.flatnonzero(pieces[:beam] == 2):
                 parent = parents[rank]

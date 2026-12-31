@@ -164,13 +164,25 @@ final class PhoneStream: Sendable {
         var timestamp: Double?
         var fit: UInt16?
         var inFlight = 0
+        var continuous = false
+        var locked = false
+        // Recent timestamps of the current uninterrupted run.
+        var recent = [Double]()
 
         var usableCadence: Bool {
+            if continuous {
+                guard sequence > 0 else { return false }
+                guard let first = recent.first, let last = recent.last else { return true }
+                return last - first <= Double(recent.count - 1) / 23 + 0.04
+            }
             guard sequence > 0, let firstTimestamp, let timestamp else { return false }
             // Allow one dropped 25 Hz slot plus small jitter, but never pass
             // a sustained slow capture to the reader as normal-speed motion.
             return timestamp - firstTimestamp <= Double(sequence - 1) / 23 + 0.04
         }
+
+        // Two seconds of samples ride out a brief Wi-Fi stall.
+        var inFlightLimit: Int { continuous ? 50 : 4 }
     }
 
     private struct Session {
@@ -191,6 +203,9 @@ final class PhoneStream: Sendable {
         var request: UUID?
         var startToken: UInt64?
         var released = false
+        var lockPending = false
+        var lostWhileStarting = false
+        var continuousHold = false
         var hold: Hold?
         var phase = StreamState.stopped
         var deadline: DispatchTime?
@@ -230,13 +245,15 @@ final class PhoneStream: Sendable {
             if phase != .starting { state.startToken = nil }
         }
         onState(phase)
-        if let deadline {
-            queue.asyncAfter(deadline: deadline) { [weak self] in
-                guard let self, let peer = self.session.withLock({
-                    $0.deadline == deadline ? $0.peer : nil
-                }) else { return }
-                self.disconnect(peer)
-            }
+        if let deadline { expire(at: deadline) }
+    }
+
+    private func expire(at deadline: DispatchTime) {
+        queue.asyncAfter(deadline: deadline) { [weak self] in
+            guard let self, let peer = self.session.withLock({
+                $0.deadline == deadline ? $0.peer : nil
+            }) else { return }
+            self.disconnect(peer)
         }
     }
 
@@ -558,8 +575,10 @@ final class PhoneStream: Sendable {
                 // A release can beat the round trip. Never make even a
                 // single sample available to the AR queue in that case.
                 if state.startToken != nil && state.released { return nil }
-                let hold = Hold(id: id, token: state.startToken ?? UInt64.random(in: 1 ... .max),
+                var hold = Hold(id: id, token: state.startToken ?? UInt64.random(in: 1 ... .max),
                                 phoneStarted: state.startToken != nil)
+                hold.continuous = state.channel?.captions == true && ReadingWire.offersContinuous(id)
+                hold.locked = hold.continuous && hold.phoneStarted && state.lockPending
                 state.released = false
                 state.hold = hold
                 return hold
@@ -569,19 +588,36 @@ final class PhoneStream: Sendable {
                 sendMessage(.end(id), to: peer)
                 return
             }
+            if hold.continuous { sendMessage(.acceptContinuous(id), to: peer) }
+            if hold.locked { sendMessage(.lock(id), to: peer) }
+            if hold.phoneStarted && !hold.continuous && session.withLock({ $0.lostWhileStarting }) {
+                finish(hold.token, reject: true)
+                return
+            }
             publish(.reading(sharing: true))
             watch(hold)
         case .renew(let id):
-            // A phone gesture can span several bounded decoder windows.
-            // Never prolong a desktop hold, a stalled link or a released touch.
+            // A reading can span several bounded decoder windows. Never
+            // prolong a released touch. Older Macs renew only phone gestures.
             session.withLock { state in
-                guard var hold = state.hold, hold.id == id, hold.phoneStarted, !state.released,
-                      DispatchTime.now() < min(hold.deadline, hold.nextPairBy) else { return }
+                guard var hold = state.hold, hold.id == id, !state.released,
+                      DispatchTime.now() < hold.deadline,
+                      hold.continuous || (hold.phoneStarted && DispatchTime.now() < hold.nextPairBy)
+                else { return }
                 hold.deadline = DispatchTime.now() + .seconds(8)
                 hold.sampleLimit = hold.sequence + 200
                 state.hold = hold
             }
         case .caption(_, let text, let final):
+            // Progress while a long backlog decodes keeps this wait alive.
+            if !final, let deadline = session.withLock({ state -> DispatchTime? in
+                guard state.phase == .finishing, state.continuousHold else { return nil }
+                state.deadline = .now() + .seconds(275)
+                return state.deadline
+            }) {
+                expire(at: deadline)
+                return
+            }
             // ReadingChannel binds each caption to its phrase. A draft
             // already in flight at release mustn't revise the waiting text.
             if session.withLock({ final ? $0.phase == .finishing : $0.hold != nil && !$0.released }) {
@@ -728,6 +764,8 @@ final class PhoneStream: Sendable {
                   state.hold == nil else { return false }
             state.startToken = token
             state.released = false
+            state.lockPending = false
+            state.lostWhileStarting = false
             return true
         }) else { return false }
         queue.async { [self] in
@@ -739,6 +777,43 @@ final class PhoneStream: Sendable {
             sendMessage(.requestStart, to: peer)
         }
         return true
+    }
+
+    /// An updated Mac waits for the face and continues the same reading.
+    /// Returns false when the reading has to end, as with older Macs.
+    func lostFace() -> Bool {
+        let (bridged, token) = session.withLock { state -> (Bool, UInt64?) in
+            if let hold = state.hold {
+                if hold.continuous { return (true, nil) }
+                state.released = true
+                return (false, hold.token)
+            }
+            guard state.startToken != nil else { return (false, nil) }
+            // The Mac's reply decides. Until then keep the gesture.
+            state.lostWhileStarting = true
+            return (true, nil)
+        }
+        if let token { queue.async { [self] in finish(token, reject: true) } }
+        return bridged
+    }
+
+    /// Tell the Mac that this gesture no longer has a finger down.
+    func lockReading() {
+        let token = session.withLock { state -> UInt64? in
+            guard !state.released, state.hold != nil || state.startToken != nil else { return nil }
+            state.lockPending = true
+            return state.hold?.token ?? state.startToken
+        }
+        guard let token else { return }
+        queue.async { [self] in
+            guard let (id, peer) = session.withLock({ state -> (UInt64, NWConnection)? in
+                guard let hold = state.hold, hold.token == token, hold.continuous, hold.phoneStarted,
+                      !hold.locked, !state.released, let peer = state.peer else { return nil }
+                state.hold?.locked = true
+                return (hold.id, peer)
+            }) else { return }
+            sendMessage(.lock(id), to: peer)
+        }
     }
 
     func stopReading(discard: Bool = false) {
@@ -767,11 +842,14 @@ final class PhoneStream: Sendable {
     }
 
     func sendVisual(_ token: UInt64, _ timestamp: Double, _ fit: UInt16, _ pair: Data) {
-        // Never coalesce visual samples. Bound the queue before dispatch and
-        // reject a slow connection instead of transcribing a partial phrase.
+        // Never coalesce visual samples. Bound the queue before dispatch.
+        // A negotiated link skips samples while the face is away or the
+        // queue is full, and the Mac starts a new run after the gap.
         let arrival = DispatchTime.now()
         let pending = session.withLock { state -> Int in
-            guard var hold = state.hold, !state.released, hold.token == token, hold.inFlight <= 4 else { return 0 }
+            guard var hold = state.hold, !state.released, hold.token == token,
+                  hold.inFlight <= hold.inFlightLimit else { return 0 }
+            if hold.continuous && (pair.isEmpty || hold.inFlight == hold.inFlightLimit) { return 0 }
             hold.inFlight += 1
             state.hold = hold
             return hold.inFlight
@@ -782,13 +860,30 @@ final class PhoneStream: Sendable {
                 guard let hold = state.hold, hold.token == token, let peer = state.peer else { return nil }
                 return (hold, peer)
             }) else { return }
-            guard pending <= 4, arrival <= hold.nextPairBy, DispatchTime.now() < hold.deadline,
+            guard pending <= hold.inFlightLimit, hold.continuous || arrival <= hold.nextPairBy,
+                  DispatchTime.now() < hold.deadline,
                   hold.sequence < hold.sampleLimit, pair.count == ReadingWire.cropBytes,
                   timestamp.isFinite, timestamp >= 0,
-                  hold.fit == nil || hold.fit == fit,
-                  hold.timestamp.map({ timestamp > $0 && timestamp - $0 <= 0.09 }) ?? true else {
+                  hold.continuous || hold.fit == nil || hold.fit == fit,
+                  hold.timestamp.map({
+                      timestamp > $0 && (hold.continuous || timestamp - $0 <= ReadingWire.maxSampleGap)
+                  }) ?? true else {
                 finish(token, reject: true)
                 return
+            }
+            if hold.continuous {
+                var next = hold
+                if hold.fit != fit || hold.timestamp.map({ timestamp - $0 > ReadingWire.maxSampleGap }) == true {
+                    next.recent.removeAll()
+                }
+                next.recent.append(timestamp)
+                next.sequence += 1
+                // Judge cadence over the latest four seconds of this run.
+                if next.recent.count > 100 {
+                    next.recent.removeFirst(next.recent.count - 100)
+                    guard next.usableCadence else { return finish(token, reject: true) }
+                }
+                session.withLock { $0.hold?.recent = next.recent }
             }
             session.withLock {
                 $0.hold?.nextPairBy = arrival + .milliseconds(200)
@@ -806,13 +901,15 @@ final class PhoneStream: Sendable {
         guard let (hold, peer) = session.withLock({ state -> (Hold, NWConnection)? in
             guard let hold = state.hold, hold.token == token, let peer = state.peer else { return nil }
             state.hold = nil
+            state.continuousHold = hold.continuous
             return (hold, peer)
         }) else { return }
         // Allow one in-flight read, a possible queued window and the final
         // tail, each with the reader's 90s timeout.
-        publish(.finishing, timeout: hold.phoneStarted ? 275 : 185)
+        publish(.finishing, timeout: hold.phoneStarted || hold.continuous ? 275 : 185)
         let now = DispatchTime.now()
-        let invalid = reject || !hold.usableCadence || now > hold.nextPairBy || now >= hold.deadline
+        let invalid = reject || !hold.usableCadence || now >= hold.deadline ||
+            (!hold.continuous && now > hold.nextPairBy)
         #if APPCLIP
         if Self.probing { Self.logProbe(invalid ? "rejected" : "end") }
         #endif

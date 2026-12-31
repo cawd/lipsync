@@ -55,18 +55,28 @@ struct ReviewEvidence {
     private var windows = 0
 
     mutating func add(_ window: ScoredReading, silent: Bool = false) {
+        // Silence before the first words need not be remembered.
+        guard complete, !(silent && readings.isEmpty) else { return }
         windows += 1
         // The engine forgets its oldest readings during a very long hold.
-        if windows > ReviewLimits.rememberedReadings { complete = false }
+        if windows > ReviewLimits.rememberedReadings { return drop() }
         if silent { return }
         guard let id = window.reading, ReviewLimits.validID(id),
-              let score = window.confidence, score.isFinite else {
-            complete = false
-            return
-        }
+              let score = window.confidence, score.isFinite,
+              readings.count < ReviewLimits.maxReadings else { return drop() }
         readings.append(id)
         confidence = min(confidence, min(max(score, 0), 1))
         low = low || window.low
+    }
+
+    /// A restarted engine no longer knows the windows read so far.
+    mutating func forget() {
+        if !readings.isEmpty { drop() }
+    }
+
+    private mutating func drop() {
+        complete = false
+        readings = []
     }
 
     func reviewable(_ phrase: String) -> Bool {

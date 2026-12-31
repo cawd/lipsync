@@ -22,6 +22,44 @@ struct ReadingWireTests {
         }
     }
 
+    @Test func continuousReadingsNeedAnOfferAndAcceptance() throws {
+        let mac = ReadingChannel(role: .mac)
+        let phone = ReadingChannel(role: .phone)
+        _ = try phone.receive(payload(mac.hello()))
+        _ = try mac.receive(payload(phone.hello()))
+        try mac.confirmPairing()
+        try phone.confirmPairing()
+        _ = try mac.receive(payload(phone.packet(.allowCaptions)))
+
+        // A plain ID from an older Mac cannot be accepted.
+        _ = try phone.receive(payload(mac.packet(.begin(7, studyMode: false))))
+        #expect(throws: (any Error).self) { _ = try phone.packet(.acceptContinuous(7)) }
+        #expect(throws: (any Error).self) { _ = try phone.packet(.lock(7)) }
+        _ = try mac.receive(payload(phone.packet(.end(7))))
+        #expect(throws: (any Error).self) { _ = try mac.packet(.caption(holdID: 7, text: "a", final: false)) }
+
+        let id = ReadingWire.continuousHoldID()
+        #expect(ReadingWire.offersContinuous(id) && !ReadingWire.offersContinuous(7))
+        _ = try phone.receive(payload(mac.packet(.begin(id, studyMode: false))))
+        #expect(!mac.isContinuous(id))
+        #expect(throws: (any Error).self) { _ = try phone.packet(.lock(id)) }
+        #expect(try mac.receive(payload(phone.packet(.acceptContinuous(id)))) == .acceptContinuous(id))
+        #expect(mac.isContinuous(id) && phone.isContinuous(id))
+        #expect(throws: (any Error).self) { _ = try phone.packet(.acceptContinuous(id)) }
+        #expect(try mac.receive(payload(phone.packet(.lock(id)))) == .lock(id))
+        _ = try mac.receive(payload(phone.packet(.end(id))))
+        let progress = ReadingMessage.caption(holdID: id, text: "a", final: false)
+        #expect(try phone.receive(payload(mac.packet(progress))) == progress)
+
+        // Acceptance cannot arrive after sampling began.
+        let next = ReadingWire.continuousHoldID()
+        _ = try phone.receive(payload(mac.packet(.begin(next, studyMode: false))))
+        #expect(!mac.isContinuous(id) && !mac.isContinuous(next))
+        _ = try mac.receive(payload(phone.packet(.sample(holdID: next, sequence: 0, timestamp: 1,
+            fitGeneration: 1, cropPair: Data(count: ReadingWire.cropBytes)))))
+        #expect(throws: (any Error).self) { _ = try phone.packet(.acceptContinuous(next)) }
+    }
+
     @Test func pairingRequestsCannotConfirmOrStartReading() throws {
         let mac = ReadingChannel(role: .mac)
         let phone = ReadingChannel(role: .phone)
