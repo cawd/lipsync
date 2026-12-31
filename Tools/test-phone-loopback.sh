@@ -24,3 +24,7 @@ xcrun swiftc -swift-version 6 -target "$(uname -m)-apple-macosx15.0" \
     -module-cache-path "$work/cache" \
     Phone/ReadingTouch.swift Tools/ReadingTouchCheck.swift -o "$work/touch"
 "$work/touch"
+xcrun swiftc -swift-version 6 -target "$(uname -m)-apple-macosx15.0" \
+    -module-cache-path "$work/cache" \
+    Mac/HoldShortcut.swift Tools/HoldShortcutCheck.swift -o "$work/shortcut"
+"$work/shortcut"

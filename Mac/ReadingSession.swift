@@ -8,7 +8,8 @@ protocol ReadingReceiver: AnyObject {
 }
 
 /// A single authenticated session owns the live draft. Only an
-/// acknowledged, complete hold can replace the draft with a final result.
+/// acknowledged, complete hold is typed. An interrupted hold keeps the
+/// text it had already finished.
 @MainActor @Observable
 final class ReadingSession {
     enum Phase: Equatable {
@@ -28,6 +29,8 @@ final class ReadingSession {
     private(set) var insertedCount = 0
     private(set) var insertionIssue: String?
     var canStart: Bool { phase == .ready && generation != nil }
+    /// The notice explains an early stop and outranks the framing hint.
+    private(set) var stoppedEarly = false
 
     struct HistoryEntry: Identifiable, Codable, Equatable {
         let id: UUID
@@ -75,6 +78,7 @@ final class ReadingSession {
         guard phase == .ready, history.first?.text == transcript else { return }
         clearText()
         insertionIssue = nil
+        stoppedEarly = false
     }
 
     @ObservationIgnored var expand: (String) -> String = { $0 }
@@ -84,6 +88,8 @@ final class ReadingSession {
     @ObservationIgnored private var insertion: Insertion?
     @ObservationIgnored var onPairing: () -> Void = {}
     @ObservationIgnored var onShortcutEnded: () -> Void = {}
+    /// Reports whether a hands-free reading started on this Mac is capturing.
+    @ObservationIgnored var onIndicatorReading: (Bool) -> Void = { _ in }
     @ObservationIgnored weak var receiver: (any ReadingReceiver)?
     @ObservationIgnored var nearby = false
     @ObservationIgnored var pairingAllowed = false
@@ -115,7 +121,34 @@ final class ReadingSession {
     @ObservationIgnored private var lastPreviewCount = 0
     @ObservationIgnored private var committed = ""
     private static let segmentFrames = 175
-    private var continuous: Bool { phoneStarted && channel?.captions == true }
+    // Older phones renew only the readings they started. A newer phone
+    // accepts the offer in the hold ID before sending any sample.
+    @ObservationIgnored private var bridgesGaps = false
+    @ObservationIgnored private var awaitingAcceptance = false
+    private var continuous: Bool { channel?.captions == true && (bridgesGaps || phoneStarted) }
+
+    struct Timing {
+        var renewal = Duration.seconds(2)
+        var unattended = Duration.seconds(300)
+        var backlogFrames = 1500
+    }
+    @ObservationIgnored var timing = Timing()
+    // `frames` holds the run being decoded. Once a gap closes that run,
+    // later runs wait here so no decoder window spans a gap.
+    @ObservationIgnored private var laterRuns = [Data]()
+    @ObservationIgnored private var runClosed = false
+    @ObservationIgnored private var runFit: UInt16?
+    @ObservationIgnored private var segmentInFlight = false
+    @ObservationIgnored private var catchingUp = false
+    @ObservationIgnored private var retried = false
+    @ObservationIgnored private var handsFree = false
+    @ObservationIgnored private var lastWords = ContinuousClock.now
+    @ObservationIgnored private var interruption: String?
+    @ObservationIgnored private var ignoreSamples = false
+    @ObservationIgnored private var settled = false
+    @ObservationIgnored private var typing: Task<String?, Never>?
+    @ObservationIgnored private var savedNotice: String?
+    private(set) var canDiscard = false
 
     // Opt-in physical test timing. Never emit pairing details, frames or text.
     #if LIPSYNC_CLIP_PREVIEW
@@ -262,6 +295,11 @@ final class ReadingSession {
 
     private func becomeReady() {
         phase = .ready
+        if let savedNotice {
+            insertionIssue = savedNotice
+            stoppedEarly = true
+            self.savedNotice = nil
+        }
         probe("ready")
         endPairingSearch()
         onReady()
@@ -278,6 +316,7 @@ final class ReadingSession {
 
     func disable(_ reason: String? = nil, keepIdleReader: Bool = false) {
         pendingResume = nil
+        saveInterrupted()
         let pairedOrPending = channel != nil
         if phoneRequestedPairing {
             _ = receiver?.sendControl(ReadingWire.pairingUnavailable())
@@ -290,7 +329,8 @@ final class ReadingSession {
         approvedOnMac = false
         approvedOnPhone = false
         sendingPreview = false
-        insertionIssue = nil
+        insertionIssue = savedNotice
+        stoppedEarly = savedNotice != nil
         phoneControls = false
         message = reason
         transcript = ""
@@ -336,7 +376,7 @@ final class ReadingSession {
         // already have opened by the time the UI processes the disconnect.
         channel = nil
         phoneRequestedPairing = false
-        // Losing a hold discards its frames and never schedules a final.
+        // Losing a hold drops its frames and never schedules a final.
         // Reuse a warm worker only when it has no inference in flight.
         let idle = work == nil && (phase == .ready || phase == .recording || phase == .finishing)
         disable(Self.connectionEnded, keepIdleReader: idle)
@@ -353,7 +393,9 @@ final class ReadingSession {
         guard next != generation else { return }
         if generation == nil && next != nil { probe("first tracked") }
         generation = next
-        cancelHold("Tracking changed. Face the camera and try again.")
+        // Samples carry their own track, so a negotiated reading waits here.
+        guard !bridgesGaps, !awaitingAcceptance else { return }
+        interrupt("Tracking was lost.", otherwise: "Tracking changed. Face the camera and try again.")
     }
 
     func receive(_ payload: Data, arrival: ContinuousClock.Instant = .now) {
@@ -467,28 +509,55 @@ final class ReadingSession {
                 }
             case let .sample(id, sequence, timestamp, fit, pair):
                 // A cancelled hold can still have records in flight.
-                guard id == holdID, !discarded else { return }
-                guard sequence == UInt64(frameCount), fit == generation,
+                guard id == holdID, !discarded, !ignoreSamples else { return }
+                if awaitingAcceptance { declineContinuous() }
+                let bridges = bridgesGaps
+                guard sequence == UInt64(frameCount), bridges || fit == generation,
                       continuous || frameCount < 200, pair.count == ReadingWire.cropBytes,
                       timestamp.isFinite, timestamp >= 0 else {
-                    return cancelHold("Incomplete phrase. Please try again.")
+                    return interrupt("The video was incomplete.", otherwise: "Incomplete phrase. Please try again.",
+                                     ignoreRest: true)
                 }
-                // While one window is decoding, allow one queued window plus
-                // the tail being captured. Never skip or overwrite a sample.
-                guard frames.count < 2 * Self.segmentFrames * ReadingWire.cropBytes else {
-                    return cancelHold("The reader fell behind. Please try again.")
+                // Never skip or overwrite a sample. When the buffer is full,
+                // stop capturing and decode everything already received.
+                // Older phones wait for at most three passes after stopping.
+                let limit = bridges ? timing.backlogFrames : 2 * Self.segmentFrames
+                guard bufferedFrames < limit else {
+                    return interrupt("The reader fell behind.", otherwise: "", ignoreRest: true, always: true)
                 }
-                if let lastTimestamp, timestamp <= lastTimestamp || timestamp - lastTimestamp > 0.09 {
-                    return cancelHold("Video skipped frames. Please try again.")
+                if let lastTimestamp {
+                    let gap = timestamp - lastTimestamp
+                    if gap <= 0 || (!bridges && gap > ReadingWire.maxSampleGap) {
+                        return interrupt("Video skipped frames.", otherwise: "Video skipped frames. Please try again.",
+                                         ignoreRest: true)
+                    }
+                    if gap > ReadingWire.maxSampleGap || fit != runFit { closeRun() }
                 }
+                runFit = fit
                 lastTimestamp = timestamp
                 lastArrival = .now
-                frames.append(pair)
+                if runClosed { laterRuns[laterRuns.count - 1].append(pair) } else { frames.append(pair) }
                 frameCount += 1
                 if frameCount == 1 { probe("first sample") }
                 updateTextIfNeeded()
+            case .acceptContinuous(let id):
+                guard id == holdID, awaitingAcceptance else { return }
+                awaitingAcceptance = false
+                bridgesGaps = true
+                if phase == .recording { scheduleRenewal() }
+            case .lock(let id):
+                guard id == holdID, !handsFree else { return }
+                handsFree = true
+                lastWords = .now
             case .reject(let id):
                 guard id == holdID else { return }
+                if !discarded && (hasProgress || interruption != nil) {
+                    markInterrupted("The video from your iPhone was interrupted.")
+                    timer?.cancel()
+                    phase = .decoding
+                    updateTextIfNeeded()
+                    return
+                }
                 transcript = ""
                 if !discarded { message = "Tracking lost. Try again." }
                 finishReading()
@@ -541,9 +610,12 @@ final class ReadingSession {
             if origin == .phone { _ = send(.ready) }
             return
         }
-        let id = UInt64.random(in: 1...UInt64.max)
+        let offers = channel?.captions == true
+        var id = ReadingWire.continuousHoldID()
+        while !offers && ReadingWire.offersContinuous(id) { id = UInt64.random(in: 1...UInt64.max) }
         guard send(.begin(id, studyMode: false)) else { return }
         holdID = id
+        awaitingAcceptance = offers
         self.origin = origin
         message = nil
         transcript = ""
@@ -551,21 +623,42 @@ final class ReadingSession {
         phase = .recording
         probe("begin")
         insertionIssue = nil
+        stoppedEarly = false
+        handsFree = origin == .indicator
+        lastWords = .now
+        canDiscard = true
         if continuous {
             scheduleRenewal()
         } else {
             schedule(.milliseconds(7500)) { $0.release() }
         }
         insertion = captureInsertion()
+        if origin == .indicator { onIndicatorReading(true) }
     }
 
-    // Renew the phone's eight-second watchdog only for an uninterrupted
-    // phone gesture. A release, interruption or stale feed ends the lease.
+    private func declineContinuous() {
+        awaitingAcceptance = false
+        if generation == nil {
+            interrupt("Tracking was lost.", otherwise: "Tracking changed. Face the camera and try again.")
+        }
+    }
+
+    // Renew the phone's eight-second watchdog well before it lapses, so a
+    // hung Mac still stops capture. A release ends the lease.
     private func scheduleRenewal() {
-        schedule(.milliseconds(7200)) { session in
+        schedule(timing.renewal) { session in
             guard session.phase == .recording, let id = session.holdID else { return }
-            guard let last = session.lastArrival, last.duration(to: .now) <= .milliseconds(250) else {
-                return session.cancelHold("Video stopped. Please try again.")
+            if session.handsFree, session.lastWords.duration(to: .now) >= session.timing.unattended {
+                let reason = "Stopped after no words were recognized for a while."
+                return session.interrupt(reason, otherwise: reason)
+            }
+            let silence = session.lastArrival?.duration(to: .now)
+            if !session.bridgesGaps, silence.map({ $0 > .milliseconds(250) }) ?? true {
+                // An older phone accepts renewal only on a fresh stream.
+                guard let silence, silence < .seconds(1) else {
+                    return session.interrupt("Video stopped.", otherwise: "Video stopped. Please try again.")
+                }
+                return session.scheduleRenewal()
             }
             if session.send(.renew(id)) { session.scheduleRenewal() }
         }
@@ -575,8 +668,9 @@ final class ReadingSession {
         guard phase == .recording, let holdID, send(.stop(holdID)) else { return }
         phase = .finishing
         if shortcutStarted { onShortcutEnded() }
+        if indicatorStarted { onIndicatorReading(false) }
         // Keep the live draft provisional until the phone flushes its last samples.
-        schedule(.seconds(2)) { $0.failConnection() }
+        schedule(.seconds(bridgesGaps || awaitingAcceptance ? 6 : 2)) { $0.failConnection() }
     }
 
     func cancelHold(_ reason: String = "Phrase discarded.") {
@@ -584,10 +678,94 @@ final class ReadingSession {
         // Drain packets already in flight. Ignore any outstanding draft reply.
         transcript = ""
         discarded = true
-        frames = Data()
+        canDiscard = false
+        dropFrames()
+        committed = ""
         frameCount = 0
         message = reason
         release()
+    }
+
+    /// Throw away the whole reading, up until its text is being typed.
+    func discardReading() {
+        guard canDiscard, phase == .decoding else { return cancelHold() }
+        discarded = true
+        transcript = ""
+        message = "Phrase discarded."
+        finishReading()
+    }
+
+    /// End capture early because the Mac is going away. Keeps finished text.
+    func interruptReading(_ reason: String) {
+        interrupt(reason, otherwise: reason)
+    }
+
+    private var bufferedFrames: Int {
+        laterRuns.reduce(frames.count) { $0 + $1.count } / ReadingWire.cropBytes
+    }
+
+    private var hasProgress: Bool {
+        !committed.isEmpty || segmentInFlight ||
+            (continuous && (runClosed || bufferedFrames >= Self.segmentFrames + 10))
+    }
+
+    private func interrupt(_ reason: String, otherwise legacy: String,
+                           ignoreRest: Bool = false, always: Bool = false) {
+        guard phase == .recording || phase == .finishing, holdID != nil, !discarded else { return }
+        guard always || hasProgress || interruption != nil else { return cancelHold(legacy) }
+        if ignoreRest { ignoreSamples = true }
+        markInterrupted(reason)
+        release()
+    }
+
+    private func markInterrupted(_ reason: String) {
+        if interruption == nil { interruption = reason }
+        insertion = nil
+    }
+
+    private func closeRun() {
+        let minimum = 10 * ReadingWire.cropBytes
+        if runClosed {
+            if laterRuns[laterRuns.count - 1].count < minimum { laterRuns.removeLast() }
+            laterRuns.append(Data())
+        } else if frames.count >= minimum {
+            runClosed = true
+            laterRuns = [Data()]
+        } else {
+            frames = Data()
+            lastPreviewCount = 0
+        }
+    }
+
+    private func advanceRun() {
+        while runClosed && frames.count < 10 * ReadingWire.cropBytes {
+            frames = laterRuns.removeFirst()
+            runClosed = !laterRuns.isEmpty
+            lastPreviewCount = 0
+        }
+    }
+
+    private func dropFrames() {
+        frames = Data()
+        laterRuns = []
+        runClosed = false
+    }
+
+    private func notice(_ reason: String) -> String { reason + " Your text is saved in History." }
+
+    private func saveInterrupted() {
+        guard holdID != nil, !discarded, !settled, !committed.isEmpty else { return }
+        let text = expand(committed)
+        guard !text.isEmpty else { return }
+        addToHistory(text)
+        savedNotice = notice(interruption ?? "The connection ended.")
+    }
+
+    private func addToHistory(_ text: String) {
+        history.insert(HistoryEntry(id: UUID(), date: Date(), text: text), at: 0)
+        if history.count > Self.historyLimit { history.removeLast() }
+        saveHistory()
+        probe("history success=\(historyError == nil && !historyUnreadable)")
     }
 
     func clearText() { transcript = "" }
@@ -600,6 +778,7 @@ final class ReadingSession {
     private func updateTextIfNeeded() {
         guard work == nil, !discarded, let id = holdID,
               phase == .recording || phase == .decoding else { return }
+        advanceRun()
         let count = frames.count / ReadingWire.cropBytes
         let pass: Pass
         let snapshot: Data
@@ -609,54 +788,61 @@ final class ReadingSession {
             snapshot = Data(frames.prefix(split))
             frames = Data(frames.dropFirst(split))
             lastPreviewCount = 0
+        } else if runClosed {
+            pass = .segment
+            snapshot = frames
+            frames = Data()
+            lastPreviewCount = 0
         } else {
             pass = phase == .recording ? .preview : .final
             if pass == .preview {
                 // First look at 640 ms, then at most once per 400 ms of new video.
-                guard count >= 16, count - lastPreviewCount >= 10 else { return }
+                guard !catchingUp, count >= 16, count - lastPreviewCount >= 10 else { return }
                 lastPreviewCount = count
             }
             snapshot = frames
         }
 
+        segmentInFlight = pass == .segment
         work = Task {
             guard !Task.isCancelled else { return }
             do {
-                let reply = try await reader.transcribe(snapshot, preview: pass == .preview)
+                let reply = try await decode(snapshot, pass: pass, id: id)
                 guard !Task.isCancelled else { return }
+                segmentInFlight = false
                 if holdID == id, !discarded {
                     let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
                     let spoken = [committed, text].filter { !$0.isEmpty }.joined(separator: " ")
+                    if pass != .final { noteProgress(text, pass: pass) }
                     switch pass {
                     case .final:
                         // Only the Mac gets saved shortcut expansions. A phone
                         // sees what was spoken, even if insertion takes longer.
-                        guard sendCaption(spoken, final: true) else { return }
-                        probe("final isEmpty=\(spoken.isEmpty)")
-                        transcript = spoken.isEmpty ? "" : expand(spoken)
-                        if spoken.isEmpty { message = "No words recognized." }
-                        if let insertion, !transcript.isEmpty {
-                            let issue = await insertion(transcript)
-                            guard !Task.isCancelled, holdID == id, phase == .decoding else { return }
-                            insertionIssue = issue
+                        let result = spoken.isEmpty ? "" : expand(spoken)
+                        let target = settle(result)
+                        // The text is complete. Neither a lost phone nor its
+                        // finish timeout may drop it or cut typing short.
+                        if !result.isEmpty { addToHistory(result) }
+                        let delivered = sendCaption(spoken, final: true)
+                        if delivered {
+                            probe("final isEmpty=\(spoken.isEmpty)")
+                            transcript = result
+                            if spoken.isEmpty { message = interruption ?? "No words recognized." }
+                        }
+                        if let target, !result.isEmpty {
+                            let issue = await type(result, into: target)
                             probe("insertion success=\(issue == nil)")
                             if issue == nil { insertedCount += 1 }
+                            guard !Task.isCancelled, holdID == id, phase == .decoding else { return }
+                            insertionIssue = issue
                         }
-                        if !transcript.isEmpty {
-                            history.insert(HistoryEntry(id: UUID(), date: Date(), text: transcript), at: 0)
-                            if history.count > Self.historyLimit { history.removeLast() }
-                            saveHistory()
-                            probe("history success=\(historyError == nil && !historyUnreadable)")
-                        }
+                        guard delivered else { return }
                         work = nil
                         finishReading(sentFinal: true)
                         return
                     case .segment:
                         committed = spoken
                         if phase == .recording { showDraft(spoken) }
-                        // Finish exceptionally long dictations with their tail
-                        // intact rather than accumulating unbounded history text.
-                        if committed.utf8.count >= 64 * 1024 { release() }
                     case .preview:
                         if phase == .recording && !text.isEmpty { showDraft(spoken) }
                     }
@@ -667,11 +853,18 @@ final class ReadingSession {
             } catch {
                 guard !Task.isCancelled else { return }
                 work = nil
+                segmentInFlight = false
                 if holdID != id || discarded { updateTextIfNeeded(); return }
                 if pass == .preview {
                     if phase == .recording { showDraft(committed) }
                     lastPreviewCount = 200
                     updateTextIfNeeded()
+                } else if !committed.isEmpty {
+                    // Keep what was finished and stop asking the reader.
+                    markInterrupted("The reader stopped working.")
+                    ignoreSamples = true
+                    dropFrames()
+                    if phase == .decoding { updateTextIfNeeded() } else { release() }
                 } else if phase == .decoding {
                     transcript = ""
                     message = "Couldn’t read that phrase. Try again."
@@ -681,6 +874,55 @@ final class ReadingSession {
                 }
             }
         }
+    }
+
+    private func decode(_ snapshot: Data, pass: Pass, id: UInt64) async throws -> String {
+        // A gap or a fault can leave nothing decodable after the last window.
+        if pass == .final && snapshot.count < 10 * ReadingWire.cropBytes { return "" }
+        do {
+            return try await reader.transcribe(snapshot, preview: pass == .preview)
+        } catch {
+            // Give a failed window one more attempt per reading.
+            guard pass == .segment, bridgesGaps, !retried, !Task.isCancelled,
+                  holdID == id, !discarded else { throw error }
+            retried = true
+            return try await reader.transcribe(snapshot, preview: false)
+        }
+    }
+
+    private func noteProgress(_ text: String, pass: Pass) {
+        if !text.isEmpty { lastWords = .now }
+        guard pass == .segment else { return }
+        // Leave the reader free for full passes until it catches up.
+        catchingUp = bufferedFrames > 75
+        // Progress keeps the phone waiting while a long backlog decodes.
+        if phase == .decoding && bridgesGaps { _ = sendCaption(committed, final: false) }
+    }
+
+    private func settle(_ result: String) -> Insertion? {
+        canDiscard = false
+        settled = true
+        guard let interruption else { return insertion }
+        insertion = nil
+        stoppedEarly = true
+        if !result.isEmpty {
+            insertionIssue = notice(interruption)
+            savedNotice = insertionIssue
+        }
+        return nil
+    }
+
+    // Typing outlives the connection. A later result waits its turn.
+    private func type(_ text: String, into target: @escaping Insertion) async -> String? {
+        let previous = typing
+        let current = Task { @MainActor in
+            _ = await previous?.value
+            return await target(text)
+        }
+        typing = current
+        let issue = await current.value
+        if typing == current { typing = nil }
+        return issue
     }
 
     private func showDraft(_ text: String) {
@@ -703,6 +945,7 @@ final class ReadingSession {
     }
 
     private func finishReading(sentFinal: Bool = false) {
+        savedNotice = nil
         // A rejected, short, cancelled or failed hold invalidates its draft.
         guard sentFinal || sendCaption("", final: true) else { return }
         discardFrames()
@@ -716,6 +959,20 @@ final class ReadingSession {
 
     private func discardFrames() {
         if shortcutStarted && phase != .finishing { onShortcutEnded() }
+        if indicatorStarted { onIndicatorReading(false) }
+        laterRuns = []
+        runClosed = false
+        bridgesGaps = false
+        awaitingAcceptance = false
+        runFit = nil
+        segmentInFlight = false
+        catchingUp = false
+        retried = false
+        handsFree = false
+        interruption = nil
+        ignoreSamples = false
+        settled = false
+        canDiscard = false
         origin = nil
         insertion = nil
         timer?.cancel()

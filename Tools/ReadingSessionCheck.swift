@@ -17,6 +17,10 @@ import simd
     static var busy = false
     static var unavailable = false
     static var failNext = false
+    static var failures = 0
+    static var holdFinals = false
+    static var emptyDrafts = false
+    static var filler = ""
     func warmUp() async throws {
         if Self.unavailable { throw CocoaError(.fileNoSuchFile) }
     }
@@ -27,6 +31,10 @@ import simd
         precondition((10...200).contains(count) && clip.count == stride * count && !Self.busy)
         Self.busy = true
         defer { Self.busy = false }
+        if !preview && Self.failures > 0 {
+            Self.failures -= 1
+            throw CocoaError(.fileReadUnknown)
+        }
         if Self.failNext {
             Self.failNext = false
             throw CocoaError(.fileReadUnknown)
@@ -40,18 +48,21 @@ import simd
         if preview {
             Self.previews.append(count)
             while Self.delay { await Task.yield() }
-            return "Draft \(count)"
+            return Self.emptyDrafts ? "" : "Draft \(count)"
         }
         Self.calls += 1
         Self.windows.append((start, count))
-        return Self.empty ? "" : " Final \(count) "
+        while Self.holdFinals { await Task.yield() }
+        return Self.empty ? "" : " Final \(count)\(Self.filler) "
     }
 }
 
 @MainActor final class USBReceiver: ReadingReceiver {
     var sent = [Data]()
     var resets = 0
+    var broken = false
     func sendControl(_ bytes: Data) -> Bool {
+        if broken { return false }
         sent.append(Data(bytes.dropFirst(ReadingWire.headerSize)))
         return true
     }
@@ -421,7 +432,8 @@ import simd
         try send(.end(fromButton))
         await waitUntil { waitingForConfirmation }
         precondition(receiver.sent.isEmpty && session.phase == .decoding)
-        precondition(session.history.count == 1)
+        // The finished text is saved before typing starts.
+        precondition(session.history.count == 2 && !session.canDiscard)
         confirm = true
         try await expectReady()
         precondition(inserted == ["expanded Final 16", "expanded Final 12"])
@@ -587,8 +599,8 @@ import simd
         try await expectCaption(failedFinal, "", final: true)
         try await expectReady()
 
-        // A stalled preview cannot create an unbounded queue or commit
-        // a partial result. Its late response is ignored after rejection.
+        // A stalled preview cannot create an unbounded queue. Capture stops
+        // and the buffered video is kept in History without typing.
         let overrun = try begin(fromPhone: true)
         ReaderProcess.delay = true
         for n in 0..<16 { try sample(overrun, UInt64(n)) }
@@ -596,11 +608,11 @@ import simd
         for n in 16..<351 { try sample(overrun, UInt64(n)) }
         try expectStop(overrun)
         try send(.end(overrun))
-        try await expectCaption(overrun, "", final: true)
-        try await expectReady()
         ReaderProcess.delay = false
-        await waitUntil { !ReaderProcess.busy }
-        precondition(session.transcript.isEmpty && inserted.count == 1 && session.history.count == 1)
+        try await expectCaption(overrun, "Final 175 Final 175", final: true)
+        try await expectReady()
+        precondition(inserted.count == 1 && session.history.count == 2 && session.stoppedEarly)
+        precondition(session.insertionIssue?.hasPrefix("The reader fell behind.") == true)
         print("Live captions, uninterrupted multi-window capture, final correction and bounded backlog passed")
 
         // Expensive inference can complete after a disconnect. Drop its output,
@@ -651,6 +663,299 @@ import simd
         try await expectReady()
         precondition(inserted == ["Final 16"] && session.history.map(\.text) == inserted)
         print("Wireless camera delay, stale approval rejection, idle reuse and interrupted decode recovery passed")
+        session.disconnected()
+        try await checkContinuous()
         print("Phone and Mac controls, live draft, final, cancellation and stream checks passed")
+    }
+
+    @MainActor static func checkContinuous() async throws {
+        let receiver = USBReceiver()
+        let store = TestPairingStore()
+        let credential = Data(repeating: 9, count: 32)
+        store.save(credential)
+        let session = ReadingSession(pairingStore: store)
+        session.nearby = true
+        session.receiver = receiver
+        var inserted = [String]()
+        session.captureInsertion = { { inserted.append($0); return nil } }
+        var escapes = [Bool]()
+        session.onIndicatorReading = { escapes.append($0) }
+        var phone = ReadingChannel(role: .phone)
+        var id: UInt64 = 0
+        var sequence: UInt64 = 0
+        var time = 0.0
+        var fit: UInt16 = 2
+        var renewals = 0
+        var stops = 0
+        var finals = [String]()
+
+        func wait(_ line: Int = #line, _ condition: () -> Bool) async {
+            let deadline = ContinuousClock.now + .seconds(5)
+            while !condition() {
+                precondition(ContinuousClock.now < deadline, "Timed out at test line \(line): \(session.phase)")
+                try? await Task.sleep(for: .milliseconds(1))
+            }
+        }
+        func send(_ message: ReadingMessage) throws {
+            session.receive(Data(try phone.packet(message).dropFirst(ReadingWire.headerSize)))
+        }
+        func drain() {
+            while !receiver.sent.isEmpty {
+                switch try! phone.receive(receiver.take()) {
+                case .begin(let next, _): id = next
+                case .renew: renewals += 1
+                case .stop: stops += 1
+                case .caption(_, let text, true): finals.append(text)
+                default: break
+                }
+            }
+        }
+        func connect() async throws {
+            phone = ReadingChannel(role: .phone)
+            session.receive(Data(try phone.resumeOffer().dropFirst(8)))
+            session.receive(Data(try phone.resumeApproval(for: receiver.take(), using: credential).dropFirst(8)))
+            await wait { session.phase == .ready }
+            drain()
+            session.trackGeneration(2)
+        }
+        func start(_ how: String) throws {
+            (sequence, time, fit, renewals, stops) = (0, 0, 2, 0, 0)
+            ReaderProcess.windows = []
+            ReaderProcess.previews = []
+            switch how {
+            case "phone": try send(.requestStart)
+            case "pill": precondition(session.toggleIndicator())
+            default: session.pressShortcut()
+            }
+            drain()
+            precondition(session.phase == .recording && session.canDiscard)
+            try send(.acceptContinuous(id))
+        }
+        func feed(_ count: Int) throws {
+            let size = ReadingWire.cropBytes / 2
+            for _ in 0..<count {
+                let byte = UInt8(truncatingIfNeeded: sequence)
+                let pair = Data(repeating: byte, count: size) + Data(repeating: byte &+ 1, count: size)
+                try send(.sample(holdID: id, sequence: sequence, timestamp: time, fitGeneration: fit, cropPair: pair))
+                sequence += 1
+                time += 0.04
+            }
+        }
+        func commit() async throws {
+            let before = ReaderProcess.windows.count
+            try feed(185)
+            await wait { ReaderProcess.windows.count > before && !ReaderProcess.busy }
+            try await Task.sleep(for: .milliseconds(5))
+            drain()
+        }
+        func finish() async throws {
+            drain()
+            try send(.end(id))
+            await wait { session.phase == .ready }
+            drain()
+            precondition(!session.canDiscard)
+        }
+
+        try await connect()
+        // Every way of starting continues past the old limit and types once.
+        for how in ["phone", "shortcut", "pill"] {
+            try start(how)
+            try await commit()
+            try feed(100)
+            try await finish()
+            precondition(inserted.last == "Final 175 Final 110" && session.insertionIssue == nil)
+        }
+        precondition(inserted.count == 3 && escapes.first == true && escapes.last == false)
+
+        // More than 64 KiB of text no longer ends the reading.
+        ReaderProcess.filler = String(repeating: "a", count: 70_000)
+        try start("shortcut")
+        try await commit()
+        precondition(session.phase == .recording && stops == 0)
+        ReaderProcess.filler = ""
+        try await finish()
+        precondition(inserted.last!.utf8.count > 70_000)
+
+        // A lost face, a new track and a hiccup each close the current run.
+        try start("shortcut")
+        try feed(40)
+        session.trackGeneration(nil)
+        precondition(session.phase == .recording)
+        time += 3
+        fit = 3
+        session.trackGeneration(3)
+        try feed(30)
+        time += 0.2
+        try feed(5)
+        fit = 4
+        try feed(20)
+        time += 1
+        try feed(3)
+        try await finish()
+        precondition(ReaderProcess.windows.map(\.count) == [40, 30, 20])
+        precondition(inserted.last == "Final 40 Final 30 Final 20")
+        print("Continuous shortcut, pill and phone readings, long text and gap recovery passed")
+
+        // Faults keep finished text and the valid tail, and never type.
+        let typed = inserted.count
+        try start("shortcut")
+        try await commit()
+        try send(.reject(id))
+        await wait { session.phase == .ready }
+        drain()
+        precondition(finals.last == "Final 175 Final 10" && session.history.first?.text == finals.last)
+        precondition(session.insertionIssue?.contains("saved in History") == true && inserted.count == typed)
+
+        // One failed window is retried. A second failure keeps earlier text.
+        try start("shortcut")
+        ReaderProcess.failures = 1
+        try await commit()
+        precondition(session.phase == .recording)
+        ReaderProcess.failures = 1
+        try feed(175)
+        await wait { session.phase == .finishing }
+        try await finish()
+        precondition(finals.last == "Final 175" && inserted.count == typed)
+        precondition(session.insertionIssue?.hasPrefix("The reader stopped working.") == true)
+
+        try start("pill")
+        try await commit()
+        session.interruptReading("Asleep.")
+        try await finish()
+        precondition(session.insertionIssue == "Asleep. Your text is saved in History." && inserted.count == typed)
+
+        // A short fault with nothing finished still leaves no history.
+        var saved = session.history.count
+        try start("shortcut")
+        try feed(20)
+        try send(.reject(id))
+        await wait { session.phase == .ready }
+        drain()
+        precondition(session.history.count == saved && finals.last == "")
+
+        // Discarding drops everything, while recording and while decoding.
+        try start("pill")
+        try await commit()
+        session.discardReading()
+        try await finish()
+        precondition(session.history.count == saved && finals.last == "" && session.transcript.isEmpty)
+        try start("phone")
+        try await commit()
+        ReaderProcess.holdFinals = true
+        try send(.end(id))
+        await wait { ReaderProcess.busy }
+        session.discardReading()
+        drain()
+        ReaderProcess.holdFinals = false
+        await wait { !ReaderProcess.busy }
+        try await Task.sleep(for: .milliseconds(10))
+        precondition(session.phase == .ready && session.history.count == saved && inserted.count == typed)
+
+        // Disconnecting saves finished text and explains it after reconnecting.
+        try start("shortcut")
+        try await commit()
+        session.disconnected()
+        saved += 1
+        precondition(session.history.count == saved && session.history.first?.text == "Final 175")
+        precondition(session.message == ReadingSession.connectionEnded && inserted.count == typed)
+        try await connect()
+        precondition(session.stoppedEarly && session.insertionIssue?.hasPrefix("The connection ended.") == true)
+        print("Faults, reader retry, discard and disconnect handling passed")
+
+        // Losing the phone while typing neither drops nor cuts off the text.
+        var typingNow = false, finishTyping = false
+        session.captureInsertion = {
+            { text in
+                typingNow = true
+                while !finishTyping { await Task.yield() }
+                precondition(!Task.isCancelled)
+                inserted.append(text)
+                return nil
+            }
+        }
+        try start("phone")
+        try feed(12)
+        try send(.end(id))
+        await wait { typingNow }
+        precondition(session.history.first?.text == "Final 12" && session.history.count == saved + 1)
+        session.disconnected()
+        receiver.sent = []
+        try await connect()
+        let insertedBefore = session.insertedCount
+        finishTyping = true
+        await wait { session.insertedCount == insertedBefore + 1 }
+        precondition(inserted.last == "Final 12" && session.history.count == saved + 1)
+        precondition(session.phase == .ready && receiver.sent.isEmpty)
+        // The same holds when the final caption itself cannot be sent.
+        try start("phone")
+        try feed(13)
+        receiver.broken = true
+        try send(.end(id))
+        await wait { inserted.last == "Final 13" }
+        precondition(session.phase == .off && session.history.first?.text == "Final 13")
+        receiver.broken = false
+        session.captureInsertion = { { inserted.append($0); return nil } }
+        try await connect()
+        print("Typing and History survived a disconnect during insertion")
+
+        // A full buffer stops capture and decodes all of it without drafts.
+        session.timing.backlogFrames = 600
+        try start("shortcut")
+        ReaderProcess.holdFinals = true
+        try feed(185)
+        await wait { ReaderProcess.busy }
+        try feed(601)
+        drain()
+        precondition(stops == 1 && session.frameCount == 775)
+        try send(.end(id))
+        ReaderProcess.holdFinals = false
+        await wait { session.phase == .ready }
+        drain()
+        precondition(ReaderProcess.windows.map(\.count) == [175, 175, 175, 175, 75] && inserted.count == typed + 2)
+        // Falling behind pauses drafts until the reader catches up.
+        try start("shortcut")
+        ReaderProcess.holdFinals = true
+        try feed(185)
+        await wait { ReaderProcess.busy }
+        try feed(90)
+        ReaderProcess.previews = []
+        ReaderProcess.holdFinals = false
+        try await Task.sleep(for: .milliseconds(20))
+        try feed(20)
+        try await Task.sleep(for: .milliseconds(20))
+        precondition(ReaderProcess.previews.isEmpty)
+        try feed(70)
+        await wait { ReaderProcess.windows.count == 2 }
+        try await Task.sleep(for: .milliseconds(10))
+        try feed(10)
+        await wait { !ReaderProcess.previews.isEmpty }
+        try await finish()
+        print("Backlog buffering and draft suppression passed")
+
+        // Held readings renew through silence. Hands-free ones time out.
+        session.timing.renewal = .milliseconds(20)
+        session.timing.unattended = .milliseconds(150)
+        ReaderProcess.empty = true
+        ReaderProcess.emptyDrafts = true
+        for how in ["shortcut", "phone"] {
+            try start(how)
+            try await commit()
+            await wait { drain(); return renewals >= 15 }
+            precondition(session.phase == .recording && stops == 0)
+            if how == "phone" {
+                try send(.lock(id))
+                await wait { session.phase == .finishing }
+            }
+            try await finish()
+        }
+        ReaderProcess.empty = false
+        try start("pill")
+        try await commit()
+        await wait { session.phase == .finishing }
+        try await finish()
+        precondition(session.insertionIssue?.hasPrefix("Stopped after no words") == true)
+        ReaderProcess.emptyDrafts = false
+        session.disconnected()
+        print("Lease renewal and the hands-free unattended timeout passed")
     }
 }

@@ -42,6 +42,10 @@ struct IndicatorPill: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
+            if session.canDiscard {
+                Button("Discard Reading", role: .destructive) { session.discardReading() }
+                Divider()
+            }
             Button("Open LipSync", action: open)
             Divider()
             Button("Quit LipSync") { NSApp.terminate(nil) }
@@ -58,6 +62,9 @@ struct IndicatorPill: View {
         .accessibilityLabel(actionTitle)
         .accessibilityValue(status)
         .accessibilityAction(named: "Open LipSync", open)
+        .accessibilityActions {
+            if session.canDiscard { Button("Discard Reading") { session.discardReading() } }
+        }
         .help("\(actionTitle) · \(status)\nRight-click for LipSync or drag to an edge.")
     }
 

@@ -478,7 +478,7 @@ private struct ReadingPanel: View {
     }
 
     @ViewBuilder private var status: some View {
-        if session.phase == .ready, !session.canStart {
+        if session.phase == .ready, !session.canStart, !session.stoppedEarly {
             Label("Face your iPhone", systemImage: "viewfinder")
         } else if let message = session.message, viewer.link == .connected {
             Label(message, systemImage: "info.circle")

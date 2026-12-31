@@ -60,6 +60,32 @@ struct HoldShortcut: Codable, Equatable {
     }
 
     var label: String { Self.modifierLabel(modifiers) + key }
+
+    fileprivate static func held(_ modifiers: UInt32) -> Bool {
+        let state = CGEventSource.flagsState(.combinedSessionState)
+        var flags = NSEvent.ModifierFlags()
+        if state.contains(.maskControl) { flags.insert(.control) }
+        if state.contains(.maskAlternate) { flags.insert(.option) }
+        if state.contains(.maskCommand) { flags.insert(.command) }
+        if state.contains(.maskShift) { flags.insert(.shift) }
+        return modifierCodes(flags) & modifiers == modifiers
+    }
+}
+
+/// Detects a key-up that macOS never delivered. Each signal counts only
+/// after it was seen down, and must read as up on consecutive checks.
+struct HoldWatch {
+    private var sawKey = false
+    private var sawModifiers = false
+    private var misses = 0
+
+    mutating func lost(key: Bool, modifiers: Bool) -> Bool {
+        sawKey = sawKey || key
+        sawModifiers = sawModifiers || modifiers
+        let up = (sawKey && !key) || (sawModifiers && !modifiers)
+        misses = up ? misses + 1 : 0
+        return misses >= 2
+    }
 }
 
 /// Subscribe only to the registered chord. No event tap, recording permission
@@ -72,13 +98,19 @@ final class ShortcutMonitor {
     private var escapes: [EventHotKeyRef] = []
     private var identifier: UInt32 = 0
     private var modifiers: UInt32 = 0
+    private var code: UInt32 = 0
     private var pressed: (() -> Void)?
     private var released: (() -> Void)?
     private var cancelled: (() -> Void)?
     private var keyDown = false
     private var active = false
-    private var timeout: Task<Void, Never>?
+    private var watch: Task<Void, Never>?
     var isReading: () -> Bool = { true }
+    var watchInterval = Duration.milliseconds(250)
+    var probe: ((_ code: UInt32, _ modifiers: UInt32) -> (key: Bool, modifiers: Bool))?
+    private var handsFreeEscape: EventHotKeyRef?
+    private var handsFreeCancel: (() -> Void)?
+    private static let handsFreeID: UInt32 = 0xFFFF_FFFF
 
     private struct Unavailable: LocalizedError {
         let errorDescription: String? = "Shortcut unavailable. Try a different combination."
@@ -87,9 +119,24 @@ final class ShortcutMonitor {
     func register(_ shortcut: HoldShortcut, pressed: @escaping () -> Void,
                   released: @escaping () -> Void, cancelled: @escaping () -> Void) throws {
         unregister()
-        let target = GetApplicationEventTarget()
         guard shortcut.modifiers & UInt32(controlKey | optionKey | cmdKey) != 0,
-              !reserved(shortcut.code, shortcut.modifiers) else { throw Unavailable() }
+              !reserved(shortcut.code, shortcut.modifiers), installHandler() else { throw Unavailable() }
+        identifier &+= 2
+        guard let ref = bind(shortcut.code, shortcut.modifiers, identifier) else {
+            unregister()
+            throw Unavailable()
+        }
+        self.hotKey = ref
+        self.code = shortcut.code
+        self.modifiers = shortcut.modifiers
+        self.pressed = pressed
+        self.released = released
+        self.cancelled = cancelled
+    }
+
+    private func installHandler() -> Bool {
+        guard handler == nil else { return true }
+        let target = GetApplicationEventTarget()
         var events = [kEventHotKeyPressed, kEventHotKeyReleased].map {
             EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0))
         }
@@ -104,17 +151,28 @@ final class ShortcutMonitor {
             let down = GetEventKind(event) == kEventHotKeyPressed
             return MainActor.assumeIsolated { monitor.handle(key, down: down) }
         }, events.count, &events, Unmanaged.passUnretained(self).toOpaque(), &handler)
-        guard status == noErr else { throw Unavailable() }
-        identifier &+= 2
-        guard let ref = bind(shortcut.code, shortcut.modifiers, identifier) else {
-            unregister()
-            throw Unavailable()
-        }
-        self.hotKey = ref
-        self.modifiers = shortcut.modifiers
-        self.pressed = pressed
-        self.released = released
-        self.cancelled = cancelled
+        if status != noErr { handler = nil }
+        return status == noErr
+    }
+
+    private func removeIdleHandler() {
+        guard hotKey == nil, handsFreeEscape == nil, let handler else { return }
+        RemoveEventHandler(handler)
+        self.handler = nil
+    }
+
+    /// Bind plain Escape while a hands-free reading captures, even when
+    /// the hold shortcut is turned off. Nil releases the binding.
+    func bindHandsFreeEscape(_ cancel: (() -> Void)?) {
+        if let handsFreeEscape { UnregisterEventHotKey(handsFreeEscape) }
+        handsFreeEscape = nil
+        handsFreeCancel = nil
+        defer { removeIdleHandler() }
+        let escape = UInt32(kVK_Escape)
+        guard let cancel, !reserved(escape, 0), installHandler(),
+              let ref = bind(escape, 0, Self.handsFreeID) else { return }
+        handsFreeEscape = ref
+        handsFreeCancel = cancel
     }
 
     private func bind(_ code: UInt32, _ modifiers: UInt32, _ id: UInt32) -> EventHotKeyRef? {
@@ -142,60 +200,100 @@ final class ShortcutMonitor {
 
     private func handle(_ key: EventHotKeyID, down: Bool) -> OSStatus {
         guard key.signature == Self.signature else { return OSStatus(eventNotHandledErr) }
-        if key.id == (identifier | 1) {
-            if down, active {
-                endHold()
-                cancelled?()
+        if key.id == Self.handsFreeID {
+            if down, let cancel = handsFreeCancel {
+                bindHandsFreeEscape(nil)
+                cancel()
             }
             return noErr
         }
-        guard key.id == identifier, keyDown != down else { return noErr }
+        if key.id == (identifier | 1) {
+            if down { cancelHold() }
+            return noErr
+        }
+        guard key.id == identifier else { return noErr }
+        holdChanged(down: down)
+        return noErr
+    }
+
+    func cancelHold() {
+        guard active else { return }
+        endHold()
+        cancelled?()
+    }
+
+    func holdChanged(down: Bool) {
+        guard keyDown != down else { return }
         keyDown = down
         if down {
             pressed?()
-            guard keyDown, isReading() else { return noErr }
+            guard keyDown, isReading() else { return }
             active = true
             let escape = UInt32(kVK_Escape)
             // Escape can arrive with the original modifiers still down.
             for flags in [modifiers, 0] where !reserved(escape, flags) {
                 if let ref = bind(escape, flags, identifier | 1) { escapes.append(ref) }
             }
-            // The same limit as the reader. Escape must never stay registered
-            // if macOS loses the key-up event during sleep or a session switch.
-            timeout = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(8))
-                guard !Task.isCancelled, let self else { return }
-                self.keyDown = false
-                self.endHold()
+            // The hold lasts as long as the chord stays down. Finish it if
+            // macOS loses the key-up, so Escape never stays registered.
+            var check = HoldWatch()
+            let initial = keyState()
+            _ = check.lost(key: initial.key, modifiers: initial.modifiers)
+            let interval = watchInterval
+            watch = Task { [weak self, check] in
+                var check = check
+                while true {
+                    do { try await Task.sleep(for: interval) } catch { return }
+                    guard !Task.isCancelled, let self, self.active else { return }
+                    let state = self.keyState()
+                    if check.lost(key: state.key, modifiers: state.modifiers) {
+                        self.holdChanged(down: false)
+                        return
+                    }
+                }
             }
         } else if active {
             endHold()
             released?()
         }
-        return noErr
+    }
+
+    private func keyState() -> (key: Bool, modifiers: Bool) {
+        if let probe { return probe(code, modifiers) }
+        return (CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(code)),
+                HoldShortcut.held(modifiers))
+    }
+
+    /// Forget a chord whose key-up will not arrive, as after sleep.
+    func abandonHold() {
+        keyDown = false
+        endHold()
     }
 
     func endHold() {
         active = false
-        timeout?.cancel()
-        timeout = nil
+        watch?.cancel()
+        watch = nil
         escapes.forEach { UnregisterEventHotKey($0) }
         escapes.removeAll()
     }
 
     func unregister() {
-        let cancel = active ? cancelled : nil
-        endHold()
-        keyDown = false
+        // Losing the binding mid-hold finishes the reading like a release.
+        let finish = active ? released : nil
+        abandonHold()
         if let hotKey { UnregisterEventHotKey(hotKey) }
-        if let handler { RemoveEventHandler(handler) }
         hotKey = nil
-        handler = nil
+        removeIdleHandler()
         pressed = nil
         released = nil
         cancelled = nil
-        cancel?()
+        finish?()
     }
 
-    isolated deinit { unregister() }
+    isolated deinit {
+        abandonHold()
+        bindHandsFreeEscape(nil)
+        unregister()
+    }
 }

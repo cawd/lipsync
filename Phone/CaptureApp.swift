@@ -373,7 +373,7 @@ final class Camera {
     private func lostFace() {
         // Loss may straddle the Mac's response. Cover both a pending
         // request and a sample that began on the previous camera frame.
-        if sharing || link == .starting { stream.stopReading(discard: true) }
+        if sharing || link == .starting, stream.lostFace() { return }
         light = .idle
     }
 
@@ -402,7 +402,10 @@ final class Camera {
         case .moved(let point, let progress):
             if input == .holding { light = .holding(at: point, progress: progress) }
         case .locked:
-            if input == .holding { light = .locked }
+            if input == .holding {
+                light = .locked
+                stream.lockReading()
+            }
         case .stop, .ended, .cancelled:
             guard input == (event == .stop ? .locked : .holding) else { return }
             light = .idle
@@ -414,6 +417,7 @@ final class Camera {
         if input == .idle {
             light = .locked
             requestReading()
+            if link == .starting { stream.lockReading() }
         } else if input == .locked {
             handle(.stop)
         }
