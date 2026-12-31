@@ -13,7 +13,7 @@ import Synchronization
     func retire() { cancel() }
     func transcribeLearning(_ clip: Data) async throws -> ScoredReading { fatalError("Self improvement is off") }
     func learn(_ feedback: ReadingFeedback, readings: [String]) -> Task<Int?, Never> { fatalError() }
-    func corrections() async throws -> CorrectionPage { fatalError() }
+    func corrections() async throws -> [CorrectionRecord] { fatalError() }
     func removeCorrection(_ id: String) async throws { fatalError() }
     func clearCorrections() async throws { fatalError() }
     func warmUp() async throws {

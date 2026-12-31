@@ -30,10 +30,10 @@ import simd
         let ok = Self.accepts
         return Task { ok ? 1 : nil }
     }
-    func corrections() async throws -> CorrectionPage {
+    func corrections() async throws -> [CorrectionRecord] {
         await Task.yield()
         if Self.broken { throw CocoaError(.fileReadUnknown) }
-        return CorrectionPage(entries: Self.stored, total: Self.stored.count + 2)
+        return Self.stored
     }
     func removeCorrection(_ id: String) async throws { Self.stored.removeAll { $0.id == id } }
     func clearCorrections() async throws {
@@ -385,7 +385,7 @@ import simd
         let library = session.corrections
         ReaderProcess.stored = ["1", "2", "3"].map { CorrectionRecord(id: $0, heard: "a", corrected: "b", count: 1) }
         await library.refresh().value
-        precondition(library.loaded && library.entries.count == 3 && library.total == 5 && !library.loading)
+        precondition(library.loaded && library.entries.count == 3 && !library.loading)
         library.remove("1")
         precondition(library.entries.map(\.id) == ["2", "3"])
         await library.remove("2").value

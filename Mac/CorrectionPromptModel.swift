@@ -29,13 +29,8 @@ extension LearnedCorrection {
         return count > 1 ? "\(change). Confirmed \(count) times" : change
     }
 
-    static let pageSize = 8
-
-    /// The engine may send only the newest entries.
-    static func summary(shown: Int, total: Int) -> String {
-        let all = max(shown, total)
-        if shown < all { return "Newest \(shown) of \(all) corrections" }
-        return all == 1 ? "1 correction" : "\(all) corrections"
+    static func summary(_ count: Int) -> String {
+        count == 1 ? "1 correction" : "\(count) corrections"
     }
 }
 

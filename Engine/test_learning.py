@@ -1,5 +1,6 @@
 import io
 import json
+import subprocess
 import sys
 from types import SimpleNamespace
 import weakref
@@ -8,6 +9,7 @@ import numpy as np
 import pytest
 
 import confidence
+import corrections
 import runner
 from rerank import Reranker
 from runner import Learning, LiveReader, Reading, serve, split_correction
@@ -264,13 +266,71 @@ def test_old_readings_expire():
     assert learning.handle(dict(feedback="confirm", readings=ids[1:]))["ok"]
 
 
-def test_list_is_truncated_under_limit():
+def test_list_pages_reach_every_entry():
     memory = FakeMemory(fixes={f"heard phrase number {i} " * 3: "corrected" for i in range(500)})
+    seen, pages = [], []
+
+    def script(s):
+        yield line(memory="list")
+        while True:
+            pages.append(len(s.sink.getvalue().splitlines(keepends=True)[-1]))
+            reply = s.last()
+            assert reply["total"] == 500 and reply["entries"]
+            seen.extend(reply["entries"])
+            if "next" not in reply:
+                break
+            assert reply["next"] == len(seen)
+            yield line(memory="list", offset=reply["next"])
+        yield line(memory="list", offset=500)
+        assert s.last() == {"entries": [], "total": 500}
+
+    Script(None, Learning(memory=memory), script)
+    assert len(pages) > 1 and max(pages) < 12_000
+    assert seen == memory.entries()
+
+
+def full_store(path):
+    """The largest store corrections.py accepts."""
+    wide = "w" * corrections.MAX_WORD
+    rows = [dict(id=f"{i:016x}", heard=f"{wide} {wide} w{i}", corrected=f"{wide} {wide} {wide}",
+                 count=10**9, weight=1.0, order=i, examples=[dict(left="", right="")], rejects=[])
+            for i in range(corrections.MAX_ENTRIES)]
+    path.write_text(json.dumps(dict(version=corrections.VERSION, entries=rows)))
+    return [row["id"] for row in reversed(rows)]
+
+
+def test_full_store_is_listed_without_models(tmp_path):
+    path = tmp_path / "Corrections.json"
+    expected = full_store(path)
+    with subprocess.Popen([sys.executable, "-E", "-s", "-u", runner.__file__, "--memory-only",
+                           "--models", str(tmp_path / "none"), "--corrections", str(path)],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as worker:
+        def ask(**fields):
+            worker.stdin.write(line(**fields))
+            worker.stdin.flush()
+            raw = worker.stdout.readline()
+            assert len(raw) < 12_000
+            return json.loads(raw)
+
+        assert json.loads(worker.stdout.readline()) == {"ready": True}
+        seen, offset = [], 0
+        while offset is not None:
+            reply = ask(memory="list", offset=offset)
+            seen += [row["id"] for row in reply["entries"]]
+            offset = reply.get("next")
+        assert seen == expected and len(seen) == 300
+        assert ask(memory="remove", id=expected[-1]) == {"ok": True}
+        assert ask(memory="list")["total"] == 299
+        assert ask(memory="clear") == {"ok": True}
+        worker.stdin.close()
+    assert worker.returncode == 0 and not path.exists()
+
+
+@pytest.mark.parametrize("packet", [line(frames=25) + DATA, feedback("confirm", ["a"])])
+def test_memory_only_refuses_reading(packet):
     sink = io.BytesIO()
-    serve(None, io.BytesIO(line(memory="list")), sink, Learning(memory=memory))
-    raw = sink.getvalue().splitlines(keepends=True)[-1]
-    reply = json.loads(raw)
-    assert len(raw) < 12_000 and reply["total"] == 500 and 0 < len(reply["entries"]) < 500
+    serve(None, io.BytesIO(packet), sink, Learning(memory=FakeMemory()), memory_only=True)
+    assert json.loads(sink.getvalue().splitlines()[-1]) == {"error": "Invalid or interrupted capture."}
 
 
 @pytest.mark.parametrize("header", [
@@ -282,7 +342,8 @@ def test_list_is_truncated_under_limit():
     dict(feedback="correct", readings=["x" * 17], bytes=1), dict(feedback="correct", readings=["a", "a"], bytes=1),
     dict(feedback="correct", readings="a", bytes=1), dict(feedback="confirm", readings=["a"], frames=25),
     dict(memory="drop"), dict(memory="remove"), dict(memory="remove", id=3), dict(memory="list", id="a"),
-    dict(memory=["list"]),
+    dict(memory=["list"]), dict(memory="list", offset=-1), dict(memory="list", offset=True),
+    dict(memory="list", offset="1"), dict(memory="list", offset=10_001), dict(memory="clear", offset=0),
 ])
 def test_invalid_learning_headers_stop(header):
     head = line(**header)

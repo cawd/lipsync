@@ -3,6 +3,7 @@ import SwiftUI
 enum WorkspaceSection: String {
     case history = "History"
     case shortcuts = "Shortcuts"
+    case learning = "Learning"
     case settings = "Settings"
 }
 
@@ -16,6 +17,8 @@ struct WorkspaceSidebar: View {
                 .keyboardShortcut("1", modifiers: .command)
             destination(.shortcuts, symbol: "command")
                 .keyboardShortcut("2", modifiers: .command)
+            destination(.learning, symbol: "graduationcap")
+                .keyboardShortcut("3", modifiers: .command)
             Spacer(minLength: DesktopStyle.inset)
             Button { select(.settings) } label: {
                 Label { Text("Settings") } icon: { SettingsIcon() }

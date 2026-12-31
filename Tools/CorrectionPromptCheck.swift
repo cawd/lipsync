@@ -222,8 +222,7 @@ import Foundation
         precondition(entries[0].spokenDescription == "pear, corrected to pier. Confirmed 3 times")
         precondition(LearnedCorrection(id: "b", heard: "", corrected: "the", count: 1).kind == .addition)
         precondition(LearnedCorrection(id: "c", heard: "um", corrected: "", count: 1).spokenDescription == "Leave out um")
-        precondition(LearnedCorrection.summary(shown: 1, total: 1) == "1 correction")
-        precondition(LearnedCorrection.summary(shown: 4, total: 0) == "4 corrections")
-        precondition(LearnedCorrection.summary(shown: 50, total: 80) == "Newest 50 of 80 corrections")
+        precondition(LearnedCorrection.summary(1) == "1 correction")
+        precondition(LearnedCorrection.summary(300) == "300 corrections")
     }
 }

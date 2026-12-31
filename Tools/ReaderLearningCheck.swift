@@ -12,7 +12,12 @@ src, out = sys.stdin.buffer, sys.stdout
 def reply(**k): out.write(json.dumps(k) + "\n"); out.flush()
 entries, n = [], 0
 def flag(name): return os.path.exists(os.path.join(root, name))
-if flag("slow"): time.sleep(0.6)
+helper = "--memory-only" in sys.argv
+saved = os.path.join(root, "saved.json")
+if os.path.exists(saved): entries = json.load(open(saved))
+def save():
+    if os.path.exists(saved): json.dump(entries, open(saved, "w"))
+if flag("slow") and not helper: time.sleep(0.8)
 if flag("broken"): sys.exit(1)
 reply(ready=True)
 while True:
@@ -20,6 +25,7 @@ while True:
     if not line: break
     assert len(line) <= 512 and line.endswith(b"\n")
     h = json.loads(line)
+    if helper: assert "memory" in h
     if "frames" in h:
         data = src.read(h["frames"] * 15488)
         log.write(line.decode()); log.flush()
@@ -42,12 +48,17 @@ while True:
         if h["feedback"] == "correct":
             entries.insert(0, {"id": str(len(entries)), "heard": "heard", "corrected": body, "count": 1, "extra": 1})
         reply(ok=True, learned=1 if body else 0)
-    elif h["memory"] == "list": reply(entries=entries, total=len(entries))
+    elif h["memory"] == "list":
+        start = h["offset"]; end = start + 40
+        page = dict(entries=entries[start:end], total=len(entries))
+        if flag("stuck"): page["next"] = start
+        elif end < len(entries) and not flag("short"): page["next"] = end
+        reply(**page)
     elif h["memory"] == "remove":
         if flag("readonly"): reply(ok=False); continue
         before = len(entries); entries[:] = [e for e in entries if e["id"] != h["id"]]
-        reply(ok=len(entries) < before)
-    elif h["memory"] == "clear": entries.clear(); reply(ok=True)
+        save(); reply(ok=len(entries) < before)
+    elif h["memory"] == "clear": entries.clear(); save(); reply(ok=True)
 """#
 
 @main struct ReaderLearningCheck {
@@ -144,7 +155,7 @@ while True:
 
         _ = await reader.learn(.correct("again"), readings: ["r1", clamped.reading!]).value
         var page = try await reader.corrections()
-        precondition(page.total == 2 && page.entries.map(\.corrected) == ["again", "héllo there"])
+        precondition(page.map(\.corrected) == ["again", "héllo there"])
         let readonly = root.appending(path: "readonly")
         try Data().write(to: readonly)
         do { try await reader.removeCorrection("0"); preconditionFailure("Hid a failed removal") }
@@ -153,10 +164,10 @@ while True:
         try await reader.removeCorrection("0")
         try await reader.removeCorrection("missing")
         page = try await reader.corrections()
-        precondition(page.entries.map(\.id) == ["1"])
+        precondition(page.map(\.id) == ["1"])
         try await reader.clearCorrections()
         page = try await reader.corrections()
-        precondition(page == CorrectionPage(entries: [], total: 0) && starts() == 1)
+        precondition(page.isEmpty && starts() == 1)
 
         // Ending a session lets accepted feedback land. Old IDs then expire.
         let last = reader.learn(.confirm, readings: ["r1"])
@@ -175,60 +186,52 @@ while True:
         precondition(stale == nil && starts() == 2)
         reader.cancel()
 
-        // Managing corrections alone borrows a worker and returns it.
-        reader.lingerTime = .milliseconds(400)
-        _ = try await reader.corrections()
-        try await reader.clearCorrections()
-        precondition(starts() == 3)
-        try await Task.sleep(for: .milliseconds(800))
-        _ = try await reader.corrections()
-        precondition(starts() == 4)
-        // A session adopts the borrowed worker.
-        try await reader.warmUp()
-        try await Task.sleep(for: .milliseconds(800))
-        _ = try await reader.transcribe(clip())
-        precondition(starts() == 4)
-        reader.cancel()
-
-        // A listing during session startup shares that worker.
-        let startup = Task { try await reader.warmUp() }
-        await Task.yield()
-        _ = try await reader.corrections()
-        try await startup.value
-        precondition(starts() == 5)
-        reader.cancel()
-
-        // A session adopting a loading worker waits for it and sees its failure.
+        // Without a reader, a helper manages the store and every page arrives.
         func flag(_ name: String, _ on: Bool) throws {
             let url = root.appending(path: name)
             if on { try Data().write(to: url) } else { try FileManager.default.removeItem(at: url) }
         }
-        try flag("slow", true)
-        var listing = Task { try await reader.corrections() }
-        await waitFor(6)
-        let began = ContinuousClock.now
-        try await reader.warmUp()
-        precondition(began.duration(to: .now) > .milliseconds(100))
-        _ = try await listing.value
-        precondition(starts() == 6)
-        reader.cancel()
+        func helperStarts() -> Int {
+            log().filter { ($0["start"] as? [String])?.contains("--memory-only") == true }.count
+        }
+        let full = (0..<300).map { CorrectionRecord(id: String($0, radix: 16), heard: "heard \($0)",
+                                                    corrected: "fixed \($0)", count: 1) }
+        let saved = root.appending(path: "saved.json")
+        try JSONEncoder().encode(full).write(to: saved)
+        page = try await reader.corrections()
+        precondition(page == full && starts() == 3 && helperStarts() == 1)
+        precondition(log().last?["offset"] as? Int == 280)
+        try flag("readonly", true)
+        do { try await reader.removeCorrection(full[299].id); preconditionFailure("Hid a failed removal") }
+        catch is LocalizedError {}
+        try flag("readonly", false)
+        try await reader.removeCorrection(full[299].id)
+        for broken in ["stuck", "short"] {
+            try flag(broken, true)
+            do { _ = try await reader.corrections(); preconditionFailure("Accepted a broken listing") }
+            catch is LocalizedError {}
+            try flag(broken, false)
+        }
         try flag("broken", true)
-        listing = Task { try await reader.corrections() }
-        await waitFor(7)
-        do { try await reader.warmUp(); preconditionFailure("Adopted a failed reader") } catch {}
-        _ = try? await listing.value
+        do { _ = try await reader.corrections(); preconditionFailure() } catch {}
         try flag("broken", false)
-        listing = Task { try await reader.corrections() }
-        await waitFor(8)
-        let adopting = Task { try await reader.warmUp() }
-        try await Task.sleep(for: .milliseconds(30))
-        adopting.cancel()
-        reader.cancel()
-        do { try await adopting.value; preconditionFailure() } catch is CancellationError {}
-        _ = try? await listing.value
+        precondition(starts() == helperStarts() + 2)
+
+        // A listing doesn't wait for a loading reader, which then takes over.
+        try flag("slow", true)
+        let before = starts()
+        let startup = Task { try await reader.warmUp() }
+        await waitFor(before + 1)
+        let began = ContinuousClock.now
+        page = try await reader.corrections()
+        precondition(page == Array(full.prefix(299)) && began.duration(to: .now) < .milliseconds(700))
+        try await startup.value
         try flag("slow", false)
-        try await reader.warmUp()
-        precondition(starts() == 9)
+        let helpers = helperStarts()
+        try await reader.clearCorrections()
+        page = try await reader.corrections()
+        precondition(page.isEmpty && starts() == before + 2 && helperStarts() == helpers)
+        reader.cancel()
         print("Learning protocol, ordered feedback, limits and correction management passed")
     }
 }

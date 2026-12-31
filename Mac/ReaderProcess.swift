@@ -18,9 +18,10 @@ private struct ReaderReply: Decodable, Sendable {
     let learned: Int?
     let entries: [CorrectionRecord]?
     let total: Int?
+    let next: Int?
 
     private enum CodingKeys: String, CodingKey {
-        case ready, text, error, confidence, low, reading, ok, learned, entries, total
+        case ready, text, error, confidence, low, reading, ok, learned, entries, total, next
     }
 
     init(from decoder: any Decoder) throws {
@@ -36,6 +37,7 @@ private struct ReaderReply: Decodable, Sendable {
         learned = try? values.decodeIfPresent(Int.self, forKey: .learned)
         entries = try? values.decodeIfPresent([CorrectionRecord].self, forKey: .entries)
         total = try? values.decodeIfPresent(Int.self, forKey: .total)
+        next = try? values.decodeIfPresent(Int.self, forKey: .next)
     }
 }
 
@@ -44,8 +46,10 @@ private final class Worker: Sendable {
     private let process = Process()
     private let input = Pipe()
     private let output = Pipe()
+    let memoryOnly: Bool
 
-    init(corrections: URL? = nil) throws {
+    init(corrections: URL? = nil, memoryOnly: Bool = false) throws {
+        self.memoryOnly = memoryOnly
         let env = ProcessInfo.processInfo.environment
         // Local development build. No implicit search of cwd or PATH for executable code.
         let folder = env["LIPSYNC_ENGINE"].map { URL(fileURLWithPath: $0) }
@@ -60,6 +64,7 @@ private final class Worker: Sendable {
         process.executableURL = python
         process.arguments = ["-E", "-s", "-u", script.path]
         if let corrections { process.arguments! += ["--corrections", corrections.path] }
+        if memoryOnly { process.arguments!.append("--memory-only") }
         process.currentDirectoryURL = folder
         process.environment = [
             "HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
@@ -115,11 +120,9 @@ final class ReaderProcess {
     private var issued = [String]()
     private var unsentFeedback = 0
     private var generation = 0
-    // A worker started only to manage corrections stops again when idle.
-    private var borrowed = false
-    private var startup: Task<Void, any Error>?
-    private var linger: Task<Void, Never>?
-    var lingerTime = Duration.seconds(20)
+    // A retired worker finishing its feedback, unless a new session adopts it.
+    private var retiring = false
+    private var ready = false
 
     init(corrections: URL? = nil) { store = corrections }
 
@@ -127,23 +130,21 @@ final class ReaderProcess {
         worker?.stop()
         worker = nil
         busy = false
-        borrowed = false
-        startup = nil
+        retiring = false
+        ready = false
         issued = []
         generation += 1
-        linger?.cancel()
-        linger = nil
     }
 
     /// End a session without dropping feedback the user already gave.
     func retire() {
         guard unsentFeedback > 0, let child = worker else { return cancel() }
         let current = generation
-        borrowed = true
+        retiring = true
         Task {
             await acquire()
             defer { release() }
-            if worker === child, generation == current, borrowed { cancel() }
+            if worker === child, generation == current, retiring { cancel() }
         }
     }
 
@@ -190,33 +191,15 @@ final class ReaderProcess {
 
     func warmUp() async throws {
         try Task.checkCancellation()
-        if borrowed {
-            borrowed = false
-            linger?.cancel()
-            linger = nil
-        }
-        if let startup {
-            // Adopt a worker that is still loading for the corrections list.
-            let child = worker
-            try await withTaskCancellationHandler {
-                try await startup.value
-            } onCancel: {
-                child?.stop()
-            }
-            try Task.checkCancellation()
-            return
-        }
+        retiring = false
         guard worker == nil else { return }
-        try await start()
-    }
-
-    private func start() async throws {
         let child = try Worker(corrections: store)
         worker = child
         guard try await exchange(child).ready == true else {
             cancel()
             throw ReaderFailure("The local reader did not start.")
         }
+        ready = true
     }
 
     private func request(_ frames: Data, preview: Bool, learn: Bool = false) throws -> Data {
@@ -236,7 +219,7 @@ final class ReaderProcess {
     private func read(_ frames: Data, preview: Bool, learn: Bool) async throws -> (String, ReaderReply) {
         try Task.checkCancellation()
         let request = try request(frames, preview: preview, learn: learn)
-        if worker == nil || borrowed { try await warmUp() }
+        if worker == nil || retiring { try await warmUp() }
         let current = generation
         await acquire()
         defer { release() }
@@ -303,61 +286,74 @@ final class ReaderProcess {
         }
     }
 
-    private func manage(_ header: [String: Any]) async throws -> ReaderReply {
-        let request = try command(header)
-        linger?.cancel()
-        linger = nil
+    /// Runs `body` with exclusive use of the store. A loaded reader answers
+    /// from its own copy. Otherwise a short-lived helper opens the store
+    /// without loading the models.
+    private func manage<T>(_ body: (Worker) async throws -> T) async throws -> T {
         await acquire()
+        defer { release() }
+        if let child = worker, ready { return try await body(child) }
+        // A reader still loading opens the store only for its first command,
+        // which waits in this queue.
+        let helper = try Worker(corrections: store, memoryOnly: true)
+        let timeout = Task {
+            try await Task.sleep(for: .seconds(15))
+            helper.stop()
+        }
         defer {
-            release()
-            if borrowed {
-                linger?.cancel()
-                linger = Task { [weak self, lingerTime] in
-                    do { try await Task.sleep(for: lingerTime) } catch { return }
-                    guard let self, self.borrowed, !self.occupied else { return }
-                    self.cancel()
-                }
-            }
+            timeout.cancel()
+            helper.stop()
         }
-        if worker == nil {
-            borrowed = true
-            let loading = Task { try await self.start() }
-            startup = loading
-            defer { if startup == loading { startup = nil } }
-            do { try await loading.value } catch {
-                if worker == nil { borrowed = false }
-                throw error
-            }
-        }
-        // A session may be starting its own worker outside the queue.
-        while busy {
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        guard let child = worker else { throw CancellationError() }
-        return try await exchange(child, request: request)
+        guard try await ask(helper, nil).ready == true else { throw ReaderFailure("Couldn’t open corrections.") }
+        return try await body(helper)
     }
 
-    func corrections() async throws -> CorrectionPage {
-        let reply = try await manage(["memory": "list"])
-        guard let entries = reply.entries else { throw ReaderFailure("Couldn’t load corrections.") }
-        return CorrectionPage(entries: entries, total: max(reply.total ?? entries.count, entries.count))
+    private func ask(_ child: Worker, _ header: [String: Any]?) async throws -> ReaderReply {
+        let request = try header.map { try command($0) }
+        guard child.memoryOnly else {
+            guard child === worker else { throw CancellationError() }
+            return try await exchange(child, request: request)
+        }
+        return try await Task.detached(priority: .userInitiated) { try child.exchange(request) }.value
+    }
+
+    private func list(_ child: Worker) async throws -> [CorrectionRecord] {
+        var entries = [CorrectionRecord]()
+        while true {
+            let reply = try await ask(child, ["memory": "list", "offset": entries.count])
+            guard let page = reply.entries else { throw ReaderFailure("Couldn’t load corrections.") }
+            entries += page
+            guard let next = reply.next else {
+                guard (reply.total ?? entries.count) == entries.count else {
+                    throw ReaderFailure("Couldn’t load corrections.")
+                }
+                return entries
+            }
+            guard !page.isEmpty, next == entries.count else { throw ReaderFailure("Couldn’t load corrections.") }
+        }
+    }
+
+    /// Every saved correction, newest first.
+    func corrections() async throws -> [CorrectionRecord] {
+        try await manage { try await list($0) }
     }
 
     func removeCorrection(_ id: String) async throws {
-        switch try await manage(["memory": "remove", "id": id]).ok {
-        case true?: return
-        case false?:
-            // The engine also answers false for an entry that is already gone.
-            let page = try await corrections()
-            if page.entries.contains(where: { $0.id == id }) || page.total > page.entries.count {
-                throw ReaderFailure("Couldn’t remove that correction.")
+        try await manage { child in
+            switch try await ask(child, ["memory": "remove", "id": id]).ok {
+            case true?: return
+            case false?:
+                // The engine also answers false for an entry that is already gone.
+                if try await list(child).contains(where: { $0.id == id }) {
+                    throw ReaderFailure("Couldn’t remove that correction.")
+                }
+            case nil: throw ReaderFailure("Couldn’t remove that correction.")
             }
-        case nil: throw ReaderFailure("Couldn’t remove that correction.")
         }
     }
 
     func clearCorrections() async throws {
-        guard try await manage(["memory": "clear"]).ok == true else {
+        guard try await manage({ try await ask($0, ["memory": "clear"]).ok }) == true else {
             throw ReaderFailure("Couldn’t clear corrections.")
         }
     }

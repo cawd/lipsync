@@ -22,11 +22,6 @@ struct CorrectionRecord: Identifiable, Equatable, Codable, Sendable {
     let count: Int
 }
 
-struct CorrectionPage: Equatable, Sendable {
-    var entries: [CorrectionRecord]
-    var total: Int
-}
-
 enum ReviewLimits {
     static let maxReadings = 8
     static let rememberedReadings = 16
@@ -108,18 +103,17 @@ struct Delivery {
     static let earlier = "The previous phrase wasn’t fully updated. Check the text field and History."
 }
 
-/// The corrections list shown in Settings. Commands run one at a time and
+/// The corrections list shown in Learning. Commands run one at a time and
 /// each change is followed by a fresh listing.
 @MainActor @Observable
 final class CorrectionLibrary {
     struct Source {
-        var list: @MainActor () async throws -> CorrectionPage
+        var list: @MainActor () async throws -> [CorrectionRecord]
         var remove: @MainActor (String) async throws -> Void
         var clear: @MainActor () async throws -> Void
     }
 
     private(set) var entries = [CorrectionRecord]()
-    private(set) var total = 0
     private(set) var loading = false
     private(set) var loaded = false
     private(set) var error: String?
@@ -132,16 +126,12 @@ final class CorrectionLibrary {
     @discardableResult func refresh() -> Task<Void, Never> { run(nil) }
 
     @discardableResult func remove(_ id: String) -> Task<Void, Never> {
-        if let index = entries.firstIndex(where: { $0.id == id }) {
-            entries.remove(at: index)
-            total = max(entries.count, total - 1)
-        }
+        entries.removeAll { $0.id == id }
         return run { [source] in try await source.remove(id) }
     }
 
     @discardableResult func clear() -> Task<Void, Never> {
         entries = []
-        total = 0
         return run { [source] in try await source.clear() }
     }
 
@@ -154,11 +144,10 @@ final class CorrectionLibrary {
             var failure: String?
             do { try await change?() } catch { failure = "Couldn’t update corrections. Try again." }
             do {
-                let page = try await source.list()
+                let listed = try await source.list()
                 // A later command will publish the settled list.
                 if pending == 1 {
-                    entries = page.entries
-                    total = max(page.total, page.entries.count)
+                    entries = listed
                     loaded = true
                 }
             } catch {

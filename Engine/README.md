@@ -42,7 +42,7 @@ The threshold is absolute, so the prompt appears more often when the reader stru
 
 [corrections.py](corrections.py) stores each corrected span with a compact summary of its visual features in `~/Library/Application Support/LipSync/Corrections.json`, readable only by the user. `--corrections PATH` selects another file. No images are stored. On a learning read the memory proposes rewrites of the likely winner. `Plain.score` gives each rewrite a real FLARE score by forced decoding, the memory adds a bounded bonus to matching phrases, and Qwen reranks them with the beam. If the memory fails, the worker returns the ordinary reading.
 
-The Mac sends feedback as `{"feedback": "correct", "readings": [ids], "bytes": N}` followed by N bytes of UTF-8, or `"confirm"` with no bytes. Up to eight ids describe one multi-window phrase, and each id can be answered once. `{"memory": "list"}`, `{"memory": "remove", "id": ...}` and `{"memory": "clear"}` manage the store.
+The Mac sends feedback as `{"feedback": "correct", "readings": [ids], "bytes": N}` followed by N bytes of UTF-8, or `"confirm"` with no bytes. Up to eight ids describe one multi-window phrase, and each id can be answered once. `{"memory": "list"}`, `{"memory": "remove", "id": ...}` and `{"memory": "clear"}` manage the store. A list reply holds at most 12 KB. When more entries remain it includes `next`, which the client sends back as `"offset"` to get the following page. With no reader loaded, the Mac starts `runner.py --memory-only`, which answers only these three commands and loads no models.
 
 ## Existing evaluation clips
 
