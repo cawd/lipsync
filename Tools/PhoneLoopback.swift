@@ -80,12 +80,124 @@ private enum PhoneLoopback {
             try rejectUnsupported(phone, study: true)
             let previous = try run(phone, staleRequest: UUID(), pairFromPhone: false, stopTracking: false)
             _ = try run(phone, staleRequest: previous, pairFromPhone: true, stopTracking: true)
+            try checkContinuous(phone)
             try checkRememberedMac()
             print("Phone stream passed mesh, pairing, early release, long hold, caption and revocation checks.")
         } catch {
             print("Phone loopback failed. \(error)")
             exit(1)
         }
+    }
+
+    private static func checkContinuous(_ phone: PhoneStream) throws {
+        phone.start()
+        try wait(for: .listening)
+        let mac = try Viewer()
+        try wait(for: .connected)
+        try mac.write(mac.channel.hello())
+        try mac.expect(.hello(studyMode: false))
+        guard case .confirm(_, let request) = state.withLock({ $0 }) else { throw Failure("Missing approval") }
+        try mac.channel.confirmPairing()
+        phone.allowReading(request)
+        try mac.expect(.allowCaptions)
+        try wait(for: .reading(sharing: false))
+
+        let ids = [UInt64(0)] + (1...6).map { _ in ReadingWire.continuousHoldID() }
+        func begin(_ n: Int) throws -> UInt64 {
+            try mac.send(.begin(ids[n], studyMode: false))
+            try mac.expect(.acceptContinuous(ids[n]))
+            try wait(for: .reading(sharing: true))
+            guard let token = phone.visualRequest() else { throw Failure("Missing active hold.") }
+            return token
+        }
+        func sample(_ token: UInt64, _ n: Int, _ sequence: UInt64, _ time: Double, fit: UInt16 = 2) throws {
+            phone.sendVisual(token, time, fit, pair)
+            try mac.expect(.sample(holdID: ids[n], sequence: sequence, timestamp: time,
+                                   fitGeneration: fit, cropPair: pair))
+        }
+        func finish(_ expected: ReadingMessage, line: Int = #line) throws {
+            try mac.expect(expected, line: line)
+            try wait(for: .finishing)
+            try mac.send(.ready)
+            try wait(for: .reading(sharing: false))
+        }
+
+        // A Mac-started reading renews, even across a pause in video.
+        let remote = try begin(1)
+        for i in UInt64(0)..<150 { try sample(remote, 1, i, 1 + Double(i) * 0.04) }
+        precondition(phone.lostFace())
+        phone.sendVisual(remote, 7, 0, Data())
+        usleep(300_000)
+        try mac.send(.renew(ids[1]))
+        usleep(20_000)
+        for i in UInt64(0)..<150 { try sample(remote, 1, 150 + i, 10 + Double(i) * 0.04, fit: 3) }
+        try sample(remote, 1, 300, 16.5, fit: 3)
+        try sample(remote, 1, 301, 16.54, fit: 4)
+        // Releasing while the face is away still ends normally.
+        usleep(250_000)
+        try mac.send(.stop(ids[1]))
+        try mac.expect(.end(ids[1]))
+        try wait(for: .finishing)
+        captions.withLock { $0 = [] }
+        try mac.send(.caption(holdID: ids[1], text: "Progress", final: false))
+        try mac.send(.caption(holdID: ids[1], text: "Done", final: true))
+        try mac.send(.ready)
+        try wait(for: .reading(sharing: false))
+        guard captions.withLock({ $0 == ["Done"] }) else { throw Failure("Progress leaked into captions.") }
+
+        // A burst of samples is queued in order.
+        let burst = try begin(2)
+        for i in 0..<30 { phone.sendVisual(burst, 20 + Double(i) * 0.04, 2, pair) }
+        for i in 0..<30 {
+            try mac.expect(.sample(holdID: ids[2], sequence: UInt64(i), timestamp: 20 + Double(i) * 0.04,
+                                   fitGeneration: 2, cropPair: pair))
+        }
+        phone.stopReading()
+        try finish(.end(ids[2]))
+
+        // Locking is reported once, before or after the Mac's reply.
+        phone.startReading()
+        phone.lockReading()
+        precondition(phone.lostFace())
+        try mac.expect(.requestStart)
+        let early = try begin(3)
+        try mac.expect(.lock(ids[3]))
+        phone.lockReading()
+        try sample(early, 3, 0, 30)
+        phone.stopReading()
+        try finish(.end(ids[3]))
+        phone.startReading()
+        try mac.expect(.requestStart)
+        let late = try begin(4)
+        try sample(late, 4, 0, 31)
+        phone.lockReading()
+        phone.lockReading()
+        try mac.expect(.lock(ids[4]))
+        phone.stopReading()
+        try finish(.end(ids[4]))
+
+        // Sustained slow capture is caught while the reading is running.
+        let slow = try begin(5)
+        for i in UInt64(0)..<200 { try sample(slow, 5, i, 40 + Double(i) * 0.04) }
+        var time = 40 + 199 * 0.04
+        var rejected = false
+        for _ in 0..<120 {
+            time += 0.06
+            phone.sendVisual(slow, time, 2, pair)
+            if try mac.channel.receive(mac.readControl()) == .reject(ids[5]) { rejected = true; break }
+        }
+        guard rejected else { throw Failure("Slow capture went unnoticed.") }
+        try wait(for: .finishing)
+        try mac.send(.ready)
+        try wait(for: .reading(sharing: false))
+
+        let backwards = try begin(6)
+        try sample(backwards, 6, 0, 60)
+        phone.sendVisual(backwards, 59, 2, pair)
+        try finish(.reject(ids[6]))
+        phone.stop()
+        try wait(for: .stopped)
+        print("Negotiated continuous holds, gaps, bursts, locking and rolling cadence passed")
     }
 
     private static func checkRememberedMac() throws {
@@ -295,6 +407,14 @@ private enum PhoneLoopback {
         try sample(interrupted, id: 92, sequence: 0, at: 1)
         phone.stopReading(discard: true)
         try finish(.reject(92))
+        // An older Mac still ends the reading when the face is lost.
+        try requestStart()
+        precondition(phone.lostFace())
+        try mac.send(.begin(93, studyMode: false))
+        try finish(.reject(93))
+        _ = try begin(94)
+        precondition(!phone.lostFace())
+        try finish(.reject(94))
 
         try requestStart()
         let local = try begin(10)

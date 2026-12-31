@@ -480,7 +480,7 @@ private struct ReadingPanel: View {
     @ViewBuilder private var status: some View {
         if session.phase == .ready, session.review != nil {
             Label("Check the last phrase beside the pill.", systemImage: "questionmark.bubble")
-        } else if session.phase == .ready, !session.canStart {
+        } else if session.phase == .ready, !session.canStart, !session.stoppedEarly {
             Label("Face your iPhone", systemImage: "viewfinder")
         } else if let message = session.message, viewer.link == .connected {
             Label(message, systemImage: "info.circle")

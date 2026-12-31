@@ -124,6 +124,31 @@ import Synchronization
         precondition(received.withLock { $0 == ["Draft", "Finished"] })
         precondition(session.history.map(\.text) == ["Finished"])
         print("Phone hold, motion, draft, final, history and stop passed")
+        // A Mac-started reading survives a lost face and resumes on a new track.
+        precondition(session.toggleIndicator())
+        try await wait { phone.visualRequest() != nil }
+        let resumed = phone.visualRequest()!
+        precondition(phone.lostFace())
+        let crop = Data(repeating: 1, count: ReadingWire.cropBytes)
+        for n in 0..<12 {
+            phone.send(face(3 + 0.04 * Double(n)))
+            phone.sendVisual(resumed, 3 + 0.04 * Double(n), UInt16.max, crop)
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        phone.send(.absent(at: 3.5))
+        phone.sendVisual(resumed, 3.5, 0, Data())
+        try await wait { !viewer.tracked }
+        try await Task.sleep(for: .milliseconds(400))
+        precondition(session.phase == .recording && phone.visualRequest() == resumed)
+        for n in 0..<12 {
+            phone.sendVisual(resumed, 4 + 0.04 * Double(n), 7, crop)
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        precondition(session.toggleIndicator())
+        try await wait { state.withLock { $0 == .reading(sharing: false) } }
+        precondition(session.history.first?.text == "Finished Finished")
+        session.removeHistory(session.history[0])
+        print("Mac reading recovered from a lost face over the negotiated link")
         phone.stop()
         try await wait { state.withLock { $0 == .stopped } && session.phase == .off }
         phone.start(nearby: true)

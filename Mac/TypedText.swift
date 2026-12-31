@@ -34,15 +34,13 @@ enum Revision: Equatable {
 final class KeyWait {
     var holdActive = false
     static let grace = 75       // 1.5 s in 20 ms steps
-    static let holdLimit = 450  // 9 s, beyond the 7.5 s hold
 
-    /// The grace period starts over whenever a hold ends.
+    /// A hold has no time limit. The grace period starts over when it ends.
     func released(held: () -> Bool, step: () async -> Void) async -> Bool {
-        var idle = 0, holding = 0
+        var idle = 0
         while held() {
             if Task.isCancelled { return false }
-            if holdActive && holding < Self.holdLimit {
-                holding += 1
+            if holdActive {
                 idle = 0
             } else {
                 guard idle < Self.grace else { return false }
