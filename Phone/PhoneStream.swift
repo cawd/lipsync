@@ -6,6 +6,7 @@ import dnssd
 #endif
 
 enum StreamState: Equatable, Sendable {
+    static let setupFailed = "Scan the code on your Mac again."
     static let localNetworkDenied = "Allow Local Network access for LipSync in Settings."
 
     case stopped, listening, connected, failed(String)
@@ -21,9 +22,29 @@ enum StreamState: Equatable, Sendable {
     }
 }
 
+/// A Clip launch has exactly one short-lived setup key. A retry must prove
+/// possession of that same key again before it can publish .restoring.
+struct ScanApproval {
+    private(set) var granted = false
+    private var receivedFrame = false
+
+    mutating func allow(_ request: UUID, on link: StreamState) {
+        guard link == .restoring(request), PhoneStream.hasSetupKey else { return }
+        granted = true
+    }
+
+    mutating func cameraStopped() { receivedFrame = false }
+    mutating func cameraReady() { receivedFrame = true }
+
+    var canResume: Bool { granted && receivedFrame && PhoneStream.hasSetupKey }
+}
+
 /// One listener at a time. USB uses the phone's loopback interface.
 /// Nearby only sends authenticated sensor records.
 final class PhoneStream: Sendable {
+    #if !APPCLIP
+    static let hasSetupKey = false
+    #endif
     #if APPCLIP
     // Only the Xcode preview supplies a Mac and port. The Clip accepts
     // incoming Wi-Fi connections, never browsing or advertising a service.
@@ -65,6 +86,16 @@ final class PhoneStream: Sendable {
 
     static var previewRequested: Bool { requestedRoute != nil }
     static var previewWireless: Bool { preview != nil }
+
+    // The development Mac delivers this separately from the QR URL. Share
+    // its lifetime across replacement streams, but never persist it.
+    private static let setup = Mutex<Data?>({
+        guard previewRequested, let hex = ProcessInfo.processInfo.environment["LIPSYNC_SETUP_KEY"] else { return nil }
+        return SetupKey.decode(hex) ?? Data()
+    }())
+    private static let setupDeadline = ContinuousClock.now + .seconds(150)
+    static var hasSetupKey: Bool { setup.withLock { $0 != nil } && .now < setupDeadline }
+    static func discardSetupKey() { setup.withLock { $0 = nil } }
 
     static func forgetPreview() {
         UserDefaults.standard.removeObject(forKey: routeKey)
@@ -155,6 +186,7 @@ final class PhoneStream: Sendable {
         var channel: ReadingChannel?
         var autoConnect = true
         var allowPairing = false
+        var enrolling = false
         var resumeApproval: Data?
         var request: UUID?
         var startToken: UInt64?
@@ -262,6 +294,23 @@ final class PhoneStream: Sendable {
         do {
             let listener = try makeListener()
             session.withLock { $0.listener = listener }
+            #if APPCLIP
+            // The Mac can leave setup without ever opening another socket.
+            // Bound the entire invitation, including time spent listening
+            // between attempts. A successful pair consumes the key.
+            if Self.setup.withLock({ $0 != nil }) {
+                guard Self.hasSetupKey else { return failSetup() }
+                Task { [weak self, weak listener] in
+                    do { try await Task.sleep(until: Self.setupDeadline, clock: .continuous) }
+                    catch { return }
+                    self?.queue.async { [weak self, weak listener] in
+                        guard let self, let listener, self.session.withLock({ $0.listener === listener }),
+                              Self.setup.withLock({ $0 != nil }) else { return }
+                        self.failSetup()
+                    }
+                }
+            }
+            #endif
             listener.stateUpdateHandler = { [weak self, weak listener] state in
                 guard let self, let listener, self.session.withLock({ $0.listener === listener }) else { return }
                 switch state {
@@ -346,6 +395,15 @@ final class PhoneStream: Sendable {
             switch state {
             case .ready:
                 guard self.session.withLock({ $0.peer === peer }) else { return }
+                #if APPCLIP
+                if Self.setup.withLock({ $0 != nil }) {
+                    guard Self.hasSetupKey, self.beginResume(peer, enrolling: true) else {
+                        return self.failSetup()
+                    }
+                    self.receive(peer)
+                    return
+                }
+                #endif
                 // Never send a mesh to a new peer on the strength of a
                 // previous socket. Wait for Connect or verified resumption.
                 if self.session.withLock({ $0.autoConnect }), self.beginResume(peer) {
@@ -403,6 +461,20 @@ final class PhoneStream: Sendable {
 
     private func handle(_ payload: Data, from peer: NWConnection) throws {
         let phase = session.withLock { $0.phase }
+        #if APPCLIP
+        if session.withLock({ $0.enrolling }) {
+            guard let key = Self.setup.withLock({ $0 }), Self.hasSetupKey,
+                  payload != ReadingWire.pairingUnavailablePayload else { return failSetup() }
+            if phase == .reconnecting {
+                guard let response = try? session.withLock({ try $0.channel?.resumeApproval(for: payload, using: key) })
+                else { return failSetup() }
+                // Hold the proof until the user consents on this phone.
+                session.withLock { $0.resumeApproval = response }
+                publish(.restoring(UUID()), timeout: 150)
+                return
+            }
+        }
+        #endif
         if phase == .reconnecting {
             if payload == ReadingWire.pairingUnavailablePayload {
                 if session.withLock({ $0.nearby && !$0.allowPairing }) { return disconnect(peer) }
@@ -463,6 +535,12 @@ final class PhoneStream: Sendable {
                 // credential lives only in this channel until its encrypted
                 // Ready arrives, so a disconnect preserves the previous pair.
                 saveApprovedPair()
+                #if APPCLIP
+                if session.withLock({ $0.enrolling }) {
+                    Self.discardSetupKey()
+                    session.withLock { $0.enrolling = false }
+                }
+                #endif
             }
             publish(.reading(sharing: false))
         case .preview(let enabled):
@@ -529,11 +607,12 @@ final class PhoneStream: Sendable {
         }
     }
 
-    private func beginResume(_ peer: NWConnection) -> Bool {
-        guard (try? pairingStore?.load()) != nil else { return false }
+    private func beginResume(_ peer: NWConnection, enrolling: Bool = false) -> Bool {
+        guard enrolling || (try? pairingStore?.load()) != nil else { return false }
         guard let offer = try? session.withLock({ state -> Data in
             let channel = ReadingChannel(role: .phone)
-            let offer = try channel.resumeOffer()
+            let offer = try channel.resumeOffer(enrolling: enrolling)
+            state.enrolling = enrolling
             state.channel = channel
             return offer
         }) else { return false }
@@ -550,6 +629,13 @@ final class PhoneStream: Sendable {
         return true
     }
 
+    #if APPCLIP
+    private func failSetup() {
+        close()
+        publish(.failed(StreamState.setupFailed))
+    }
+    #endif
+
     private func resumeUnavailable() {
         session.withLock {
             $0.channel = nil
@@ -562,6 +648,9 @@ final class PhoneStream: Sendable {
     // delayed callback cannot approve another connection.
     func resume(_ request: UUID) {
         queue.async { [self] in
+            #if APPCLIP
+            if session.withLock({ $0.enrolling }), !Self.hasSetupKey { return failSetup() }
+            #endif
             guard let (peer, approval) = session.withLock({ state -> (NWConnection, Data)? in
                 guard state.phase == .restoring(request), let peer = state.peer,
                       let approval = state.resumeApproval else { return nil }

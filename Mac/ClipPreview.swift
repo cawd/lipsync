@@ -9,6 +9,13 @@ final class ClipPreview {
     struct Destination: Equatable {
         let host: String
         let port: UInt16
+        let setupKey: Data?
+
+        init(host: String, port: UInt16, setupKey: Data? = nil) {
+            self.host = host
+            self.port = port
+            self.setupKey = setupKey
+        }
     }
 
     private(set) var symbol: ClipCode.Symbol?
@@ -21,7 +28,7 @@ final class ClipPreview {
     var instruction: String {
         if destination != nil { return "Connecting over Wi-Fi…" }
         if networkDenied { return "Allow LipSync in Local Network." }
-        if failed { return "Unlock your iPhone and try again." }
+        if failed { return "Try again for a new code." }
         if symbol == nil { return "Looking for your iPhone…" }
         return "Scan the code and tap Open."
     }
@@ -32,7 +39,6 @@ final class ClipPreview {
 
     func start() {
         stop()
-        destination = nil
         failed = false
         networkDenied = false
         symbol = nil
@@ -67,7 +73,7 @@ final class ClipPreview {
             .deletingLastPathComponent().appendingPathComponent("Tools/ClipPreview.py")
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        task.arguments = ["-I", "-B", helper.path, "--qr"]
+        task.arguments = ["-I", "-B", helper.path, "--qr", "--setup-key"]
         let pipe = Pipe()
         task.standardOutput = pipe
         do { try task.run() } catch { failed = true; return }
@@ -77,9 +83,11 @@ final class ClipPreview {
                 for try await line in pipe.fileHandleForReading.bytes.lines {
                     guard process === task else { return }
                     let fields = line.split(separator: " ")
-                    if fields.count == 3, fields[0] == "opened",
-                       let port = UInt16(fields[2]), port >= 49152 {
-                        destination = Destination(host: String(fields[1]), port: port)
+                    if fields.count == 4, fields[0] == "opened",
+                       let port = UInt16(fields[2]), port >= 49152,
+                       NearbyReceiver.isPrivateHost(String(fields[1])),
+                       let key = SetupKey.decode(String(fields[3])) {
+                        destination = Destination(host: String(fields[1]), port: port, setupKey: key)
                     } else if line.hasPrefix("http://") {
                         symbol = ClipCode.render(line)
                     }
@@ -95,6 +103,7 @@ final class ClipPreview {
     }
 
     func stop() {
+        destination = nil
         browser?.cancel()
         browser = nil
         if let process, process.isRunning { process.terminate() }

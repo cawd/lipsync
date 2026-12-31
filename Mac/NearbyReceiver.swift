@@ -232,7 +232,7 @@ final class NearbyReceiver: Sendable {
                     // First launch may show a camera permission dialog before
                     // even sending the first request. Trusted phones send a
                     // resume offer immediately, before camera setup.
-                    let prompt = self.direct == nil ? promptSeconds : ($0.autoResume ? 5 : 95)
+                    let prompt = self.direct == nil ? promptSeconds : ($0.autoResume ? 5 : 150)
                     $0.deadline = .now() + .seconds(prompt)
                 }
                 report(.waitingForConnect)
@@ -319,7 +319,11 @@ final class NearbyReceiver: Sendable {
                     // completing resumption. Repeated offers cannot extend it.
                     guard state.setupPackets == 0 else { return false }
                     state.setupPackets = -1
-                    state.deadline = .now() + 100
+                    // Initial discovery succeeded. A reconnect during the
+                    // permission sheet gets a fresh discovery window within
+                    // the original invitation's overall expiry.
+                    if !state.autoResume { state.directDeadline = nil }
+                    state.deadline = .now() + .seconds(state.autoResume ? 100 : 150)
                 }
                 return true
             }) else { return disconnected(peer) }

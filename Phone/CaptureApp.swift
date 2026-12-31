@@ -1,3 +1,6 @@
+import Foundation
+import Observation
+#if os(iOS)
 import AVFoundation
 import SwiftUI
 
@@ -9,6 +12,7 @@ struct CaptureApp: App {
         }
     }
 }
+#endif
 
 @Observable @MainActor
 final class Camera {
@@ -37,17 +41,31 @@ final class Camera {
     private(set) var paused = false
     @ObservationIgnored private var connectionID = UUID()
     private var needsPairingCode = false
+    private var requestedResume = false
+    private(set) var scannedSetup = false
+    private var approval = ScanApproval()
+    var pendingApproval: UUID? {
+        guard scannedSetup, case .restoring(let request) = link, !approval.granted else { return nil }
+        return request
+    }
     var searching: Bool { state == .idle && needsPairingCode }
     var waitingForSavedMac: Bool {
         remembersMac && !paused && state == .idle && !searching && (link == .stopped || link == .listening)
     }
+    var canResumeSavedMac: Bool {
+        paused && remembersMac && state == .idle && !needsScan
+    }
 
-    init() {
-        let saved = (try? PairingKeychain().load()) != nil
+    private let pairingStore: any PairingStore
+
+    init(pairingStore: any PairingStore = PairingKeychain()) {
+        self.pairingStore = pairingStore
+        let saved = (try? pairingStore.load()) != nil
         remembersMac = saved
         paused = saved && UserDefaults.standard.bool(forKey: Self.disconnectedKey)
         #if APPCLIP
         nearby = PhoneStream.previewWireless
+        scannedSetup = PhoneStream.hasSetupKey
         // A cached network address locates the Mac but never authorizes a new pair.
         if PhoneStream.previewRequested {
             paused = false
@@ -55,15 +73,14 @@ final class Camera {
             needsPairingCode = true
         }
         #else
-        // The full app can inherit a Clip credential without its preferences.
-        nearby = !saved || (UserDefaults.standard.object(forKey: "pairedWirelessly") as? Bool ?? true)
+        nearby = true
         #endif
     }
 
     @ObservationIgnored private lazy var stream = makeStream(id: connectionID)
 
     private func makeStream(id: UUID) -> PhoneStream {
-        PhoneStream(pairingStore: PairingKeychain(), onStorageError: { [weak self] in
+        PhoneStream(pairingStore: pairingStore, onStorageError: { [weak self] in
             DispatchQueue.main.async { self?.storageIssue = "Couldn’t save this pairing. You may need to pair again." }
         }) { [weak self] event in
             DispatchQueue.main.async {
@@ -85,6 +102,7 @@ final class Camera {
             return
         }
         if case .failed = event {
+            approval = ScanApproval()
             if state != .idle { stop() }
             needsPairingCode = false
             link = event
@@ -93,8 +111,7 @@ final class Camera {
         if event == .listening && state != .idle && link.hasPeer {
             // A replacement connection may already be queued. Tear down
             // capture and the interrupted phrase but keep the listener.
-            capture?.stop()
-            capture = nil
+            pauseCapture()
             link = .listening
             return
         }
@@ -107,10 +124,16 @@ final class Camera {
         }
         approvedCode = nil
         if case .reading(sharing: false) = event, confirming || reconnecting {
-            remembersMac = (try? PairingKeychain().load()) != nil
-            #if !APPCLIP
-            UserDefaults.standard.set(nearby, forKey: "pairedWirelessly")
-            #endif
+            scannedSetup = false
+            approval = ScanApproval()
+            remembersMac = (try? pairingStore.load()) != nil
+            // Ready can arrive during a temporary camera pause. Reopen
+            // the saved pair in the foreground with a fresh camera run.
+            if state == .idle {
+                stop()
+                if UIApplication.shared.applicationState == .active { listen() }
+                return
+            }
         }
         switch link {
         case .pairing, .restoring: checkMac = event == .connected
@@ -128,6 +151,7 @@ final class Camera {
     private func requestCodeIfReady() {
         guard state == .running else { return }
         if case .restoring(let request) = link {
+            guard !scannedSetup || (approval.canResume && UIApplication.shared.applicationState == .active) else { return }
             stream.resume(request)
             return
         }
@@ -140,11 +164,16 @@ final class Camera {
     // A saved pair can resume in the foreground once camera access is granted.
     private func startIfReady() {
         guard state == .idle, !paused, UIApplication.shared.applicationState == .active else { return }
-        if case .restoring = link {
-            guard needsPairingCode || AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
+        if scannedSetup {
+            guard case .restoring = link, approval.granted, PhoneStream.hasSetupKey else { return }
+            needsPairingCode = false
+        } else if case .restoring = link {
+            guard requestedResume || needsPairingCode ||
+                    AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
                 disconnect()
                 return
             }
+            requestedResume = false
             needsPairingCode = false
         } else if !needsPairingCode || link != .connected {
             return
@@ -152,9 +181,47 @@ final class Camera {
         beginCapture()
     }
 
+    func approveSetup(_ request: UUID) {
+        guard state == .idle, pendingApproval == request else { return }
+        approval.allow(request, on: link)
+        startIfReady()
+    }
+
+    func resumeAfterPermission() {
+        capture?.resumeAfterPermission()
+        if state == .idle { startIfReady() }
+        else if scannedSetup { requestCodeIfReady() }
+    }
+
+    // An iOS permission sheet can deactivate the scene just as ARKit starts.
+    // Pause the sensor without throwing away consent for this invitation.
+    func becameInactive() {
+        guard tracking else { return }
+        if scannedSetup { pauseCapture() } else { stop() }
+    }
+
+    private func pauseCapture() {
+        capture?.stop()
+        capture = nil
+        needsPairingCode = scannedSetup
+    }
+
+    var needsScan: Bool {
+        #if APPCLIP
+        // Cancelling the invitation or forgetting the Mac invalidates the
+        // launch route even though the Clip process may still be alive.
+        (!nearby || (paused && !remembersMac)) &&
+            ProcessInfo.processInfo.environment["LIPSYNC_PREVIEW_USB"] != "1"
+        #else
+        false
+        #endif
+    }
+
     func listen() {
+        guard !needsScan else { return }
         // Never request wireless discovery on first launch or after Disconnect.
         guard !paused, !nearby || remembersMac || searching else { return }
+        if scannedSetup && link == .failed(StreamState.setupFailed) { return }
         stream.start(nearby: nearby, allowPairing: searching)
         startIfReady()
     }
@@ -163,22 +230,27 @@ final class Camera {
     func openClip() {
         // Spotlight can replay the old invocation. Never treat that as a
         // new request for camera access or revive a disconnected session.
-        guard !paused, !nearby, state == .idle, !searching else { return }
+        guard !needsScan, !paused, !nearby, state == .idle, !searching else { return }
         start()
     }
     #endif
 
-    #if !APPCLIP
-    func switchConnection() {
-        disconnect()
-        nearby.toggle()
+    func resumeSavedMac() {
+        guard canResumeSavedMac else { return }
+        // Resume only the saved pairing. Starting a new search would also
+        // allow a different Mac to initiate a pairing request.
+        paused = false
+        UserDefaults.standard.removeObject(forKey: Self.disconnectedKey)
+        needsPairingCode = false
+        requestedResume = true
+        listen()
     }
-    #endif
 
     func start() {
         guard !tracking, state != .requesting else { return }
         paused = false
         UserDefaults.standard.removeObject(forKey: Self.disconnectedKey)
+        if scannedSetup, state != .idle { stop() }
         needsPairingCode = true
         if state == .idle {
             // Keep the camera off until a Mac has responded.
@@ -196,6 +268,12 @@ final class Camera {
             for await frame in frames {
                 guard !Task.isCancelled else { return }
                 if self?.state == .running {
+                    // session.run() can be interrupted before the sensor is ready.
+                    // An untracked frame is enough, even while looking away.
+                    if let self, self.scannedSetup, !self.approval.canResume {
+                        self.approval.cameraReady()
+                        self.requestCodeIfReady()
+                    }
                     self?.capture?.updateOrientation()
                     self?.tracked = frame.isTracked
                     if !frame.isTracked { self?.lostFace() }
@@ -222,27 +300,35 @@ final class Camera {
             } else if state == .running {
                 stream.start(nearby: nearby)
                 requestCodeIfReady()
+            } else if state == .interrupted && scannedSetup {
+                pauseCapture()
             } else {
+                if state == .idle { approval.cameraStopped() }
+                else { approval = ScanApproval() }
                 needsPairingCode = false
                 if state != .interrupted { monitor?.cancel() }
                 tracked = false
                 motion = .init()
                 approvedCode = nil
                 checkMac = false
-                link = .stopped
-                if state != .idle { stream.stop() }
+                // A camera-only pause leaves the authenticated socket open.
+                // Its pending request won't be emitted again on activation.
+                if state != .idle {
+                    link = .stopped
+                    stream.stop()
+                }
             }
         })
         capture?.start()
     }
 
     func stop() {
-        needsPairingCode = false
+        requestedResume = false
+        approval = ScanApproval()
         approvedCode = nil
         checkMac = false
-        capture?.stop()
+        pauseCapture()
         stream.stop()
-        capture = nil
         link = .stopped
         // Drop callbacks already queued by the old socket, including a late
         // successful restore delivered just as this scene comes back.
@@ -252,6 +338,10 @@ final class Camera {
 
     func disconnect() {
         paused = true
+        #if APPCLIP
+        PhoneStream.discardSetupKey()
+        scannedSetup = false
+        #endif
         if remembersMac { UserDefaults.standard.set(true, forKey: Self.disconnectedKey) }
         stop()
     }
@@ -259,13 +349,11 @@ final class Camera {
     func forgetMac() {
         disconnect()
         do {
-            try PairingKeychain().forget()
+            try pairingStore.forget()
             remembersMac = false
             UserDefaults.standard.removeObject(forKey: Self.disconnectedKey)
             #if APPCLIP
             PhoneStream.forgetPreview()
-            #else
-            UserDefaults.standard.removeObject(forKey: "pairedWirelessly")
             #endif
             storageIssue = nil
         } catch {
@@ -351,13 +439,18 @@ final class Camera {
     }
 }
 
+#if os(iOS)
 private struct CaptureView: View {
     @State private var camera = Camera()
     @State private var confirmForget = false
-    @State private var recoveryHint = false
     @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .largeTitle) private var codeSize: CGFloat = 40
+
+    private var showsControls: Bool {
+        !camera.paired && !camera.waitingForSavedMac && !camera.canResumeSavedMac
+    }
 
     var body: some View {
         GeometryReader { layout in
@@ -369,7 +462,7 @@ private struct CaptureView: View {
                         if !camera.confirming && camera.approvedCode == nil {
                             artwork().frame(minHeight: min(210, layout.size.height * 0.28))
                         }
-                        controls
+                        if showsControls { controls }
                         privacy
                     }
                     .padding(.vertical, 16)
@@ -389,7 +482,7 @@ private struct CaptureView: View {
                                 }
                                 .padding(.bottom, 14)
                                 .frame(maxWidth: .infinity)
-                            } else {
+                            } else if showsControls {
                                 ScrollView { controls.padding(.vertical, 8) }
                                     .scrollBounceBehavior(.basedOnSize)
                                     .defaultScrollAnchor(.center, for: .alignment)
@@ -411,7 +504,7 @@ private struct CaptureView: View {
                         if camera.paired {
                             ReadingGuide(camera: camera, availableHeight: layout.size.height)
                                 .padding(.bottom, min(86, layout.size.height * 0.105))
-                        } else {
+                        } else if showsControls {
                             controls.padding(.bottom, min(80, layout.size.height * 0.09))
                         }
                     }
@@ -431,26 +524,28 @@ private struct CaptureView: View {
             if phase == .active && camera.state == .idle { camera.listen() }
         }
         #if APPCLIP
-        .task(id: camera.nearby && camera.waitingForSavedMac) {
-            recoveryHint = false
-            guard camera.nearby && camera.waitingForSavedMac else { return }
-            do { try await Task.sleep(for: .seconds(8)) } catch { return }
-            recoveryHint = true
-        }
         .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
             if activity.webpageURL?.scheme == "https" { camera.openClip() }
         }
         #endif
         .onChange(of: phase) { _, phase in
-            if phase == .background || (phase == .inactive && camera.tracking) {
+            if phase == .active {
+                camera.resumeAfterPermission()
+            } else if phase == .background {
                 camera.stop()
+            } else if phase == .inactive {
+                camera.becameInactive()
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            // Scene activation can precede UIApplication's active state.
+            camera.resumeAfterPermission()
         }
         .alert("Forget this Mac?", isPresented: $confirmForget) {
             Button("Forget Mac", role: .destructive) { camera.forgetMac() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("You’ll need to compare codes before connecting again.")
+            Text("You’ll need to pair again.")
         }
         .alert("Pairing", isPresented: Binding(get: { camera.storageIssue != nil },
                                                set: { if !$0 { camera.storageIssue = nil } })) {
@@ -472,15 +567,20 @@ private struct CaptureView: View {
 
     private var connectionTitle: String {
         if camera.paired { return "Connected" }
-        if camera.paused { return "Disconnected" }
+        if camera.waitingForSavedMac { return "Waiting for Mac" }
+        if camera.scannedSetup {
+            if case .failed = camera.link { return "Connection unavailable" }
+            if camera.pendingApproval != nil { return "Connect to Mac" }
+            return camera.tracking ? "Preparing to read" : "Connecting to Mac"
+        }
         if camera.approvedCode != nil { return "Waiting for Mac" }
-        if camera.reconnecting || camera.waitingForSavedMac {
-            return camera.tracking ? "Preparing to read" : "Reconnecting to Mac"
+        if camera.reconnecting {
+            return camera.tracking ? "Preparing to read" : "Connecting to Mac"
         }
         if camera.confirming || camera.link == .pairing { return "Pairing with Mac" }
         if camera.link.hasPeer { return "Mac available" }
         if case .failed = camera.link { return "Connection unavailable" }
-        if camera.searching { return camera.nearby ? "Looking for Mac" : "Waiting for USB" }
+        if camera.searching { return "Looking for Mac" }
         return "Waiting for Mac"
     }
 
@@ -489,12 +589,12 @@ private struct CaptureView: View {
     }
 
     private var canDisconnect: Bool {
-        camera.waitingForSavedMac || (camera.link == .reading(sharing: false) && camera.light == .idle)
+        camera.link == .reading(sharing: false) && camera.light == .idle
     }
 
     private var connectionLabel: some View {
         HStack(spacing: 6) {
-            if camera.paired {
+            if camera.paired || camera.waitingForSavedMac {
                 Image(systemName: "laptopcomputer")
                     .accessibilityHidden(true)
             }
@@ -516,10 +616,27 @@ private struct CaptureView: View {
 
     private var connection: some View {
         Group {
-            if canDisconnect || canForget {
+            if camera.needsScan {
+                Color.clear.frame(height: 44).accessibilityHidden(true)
+            } else if camera.canResumeSavedMac {
+                Button(action: camera.resumeSavedMac) {
+                    Label("Connect", systemImage: "laptopcomputer")
+                        .padding(.horizontal, 24)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Connect to Mac")
+                .accessibilityAction(named: "Forget Mac") { confirmForget = true }
+                .contextMenu {
+                    Button("Forget Mac", role: .destructive) { confirmForget = true }
+                }
+            } else if canDisconnect || canForget {
                 Menu {
                     if canDisconnect {
                         Button("Disconnect", action: camera.disconnect)
+                    } else if camera.waitingForSavedMac {
+                        Button("Stop Waiting", action: camera.disconnect)
                     }
                     if canForget {
                         Button("Forget Mac", role: .destructive) { confirmForget = true }
@@ -536,10 +653,12 @@ private struct CaptureView: View {
             }
         }
         .font(.readingPrompt)
-        .foregroundStyle(camera.link.hasPeer ? .primary : .secondary)
+        .foregroundStyle(camera.link.hasPeer || camera.canResumeSavedMac ? .primary : .secondary)
         .multilineTextAlignment(.center)
         .padding(.horizontal, 16)
         .frame(maxWidth: .infinity)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: camera.canResumeSavedMac)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: camera.waitingForSavedMac)
     }
 
     private func artwork(centerY: CGFloat? = nil) -> some View {
@@ -571,7 +690,13 @@ private struct CaptureView: View {
         VStack(spacing: 18) {
             switch camera.state {
             case .idle:
-                if camera.reconnecting {
+                if let request = camera.pendingApproval {
+                    Text("Your Mac receives face movement while connected and images only while reading.")
+                    primary("Allow Lip Reading") { camera.approveSetup(request) }
+                    Button("Cancel", action: camera.disconnect)
+                        .buttonStyle(.plain)
+                        .frame(minHeight: 44)
+                } else if camera.reconnecting {
                     ProgressView()
                 } else {
                     connectionControls
@@ -610,7 +735,7 @@ private struct CaptureView: View {
     private func openSettings() {
         if let settings = URL(string: UIApplication.openSettingsURLString) {
             // Offer Connect again even if Settings only deactivates this scene.
-            camera.disconnect()
+            if camera.scannedSetup { camera.stop() } else { camera.disconnect() }
             UIApplication.shared.open(settings)
         }
     }
@@ -620,25 +745,16 @@ private struct CaptureView: View {
             Text(message)
             if camera.nearby && message == StreamState.localNetworkDenied {
                 primary("Open Settings", action: openSettings)
-            } else {
+            } else if message != StreamState.setupFailed {
                 primary("Try Again", action: camera.start)
             }
-        } else if camera.waitingForSavedMac {
-            if recoveryHint {
-                Text("Scan the code on your Mac")
-            } else {
-                ProgressView()
-            }
+        } else if camera.needsScan {
+            Text("Scan the code on your Mac")
         } else if camera.searching {
             primary("Cancel", action: camera.disconnect)
         } else {
             primary("Connect to Mac", action: camera.start)
         }
-        #if !APPCLIP
-        Button(camera.nearby ? "Use USB" : "Use Wi-Fi", action: camera.switchConnection)
-            .buttonStyle(.plain)
-            .frame(minHeight: 44)
-        #endif
     }
 
     @ViewBuilder private var streamControls: some View {
@@ -706,3 +822,4 @@ private struct SignalView: View {
         }
     }
 }
+#endif

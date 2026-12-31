@@ -20,7 +20,7 @@ check_clip test -n "$(plutil -extract NSCameraUsageDescription raw "$clip/Info.p
 check_clip test "$(plutil -type NSAppClip "$clip/Info.plist")" = dictionary
 for key in NSBonjourServices NSLocalNetworkUsageDescription; do
     if plutil -type "$key" "$clip/Info.plist" >/dev/null 2>&1; then
-        echo "Unexpected wireless permission in the USB-only Clip: $key" >&2
+        echo "Unexpected discovery permission in the Clip: $key" >&2
         exit 1
     fi
 done

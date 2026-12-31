@@ -29,6 +29,8 @@ private struct ViewerScreen: View {
     @State private var settings = false
     @State private var newShortcut = false
     @State private var previousNewest: UUID?
+    @Namespace private var connectionMotion
+    @State private var previewStarted = false
 
     private var viewer: Viewer { desktop.viewer }
     private var session: ReadingSession { viewer.reading }
@@ -47,10 +49,8 @@ private struct ViewerScreen: View {
         ZStack {
             if inSetup {
                 ConnectPage(stage: setupStage, nearby: viewer.setupNearby,
-                            start: viewer.connect, switchMode: {
-                                viewer.setupNearby.toggle()
-                                viewer.connect()
-                            }, cancel: { viewer.cancelSetup(dismiss: false) },
+                            motion: connectionMotion, previewStarted: previewStarted,
+                            start: viewer.connect, cancel: { viewer.cancelSetup(dismiss: false) },
                             dismiss: { viewer.cancelSetup(dismiss: true) },
                             confirm: approvePair, confirmed: session.approvedOnMac,
                             access: desktop.access)
@@ -69,7 +69,7 @@ private struct ViewerScreen: View {
                                 PreferencesView(preferences: desktop.preferences, access: desktop.access, viewer: viewer,
                                                 dismiss: { settings = false })
                                     .padding([.horizontal, .bottom], DesktopStyle.inset)
-                                    .padding(.top, 52)
+                                    .padding(.top, ConnectPage.headerHeight)
                                     .transition(reduceMotion ? .opacity : .scale(scale: 0.97, anchor: .topTrailing).combined(with: .opacity))
                             }
                         }
@@ -78,8 +78,15 @@ private struct ViewerScreen: View {
                     .transition(.opacity)
             }
         }
-        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: inSetup)
+        .animation(reduceMotion ? nil : .timingCurve(0.37, 0, 0.27, 1, duration: inSetup ? 0.48 : 0.38),
+                   value: inSetup)
         #if LIPSYNC_CLIP_PREVIEW
+        // The window owns the invitation. A fading page must never stop a
+        // newly opened helper if Skip is followed immediately by Connect.
+        .onChange(of: wantsPreview, initial: true) {
+            if wantsPreview { ClipCode.preview.start() } else { ClipCode.preview.stop() }
+            previewStarted = wantsPreview
+        }
         .onChange(of: ClipCode.preview.destination) {
             if let destination = ClipCode.preview.destination, desktop.access.allowed {
                 viewer.connectPreview(destination)
@@ -109,6 +116,10 @@ private struct ViewerScreen: View {
         }
         .onDisappear {
             settings = false
+            #if LIPSYNC_CLIP_PREVIEW
+            previewStarted = false
+            ClipCode.preview.stop()
+            #endif
             if viewer.showingSetup { viewer.cancelSetup(dismiss: true) }
             desktop.setSetupVisible(false)
         }
@@ -119,6 +130,7 @@ private struct ViewerScreen: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             desktop.access.refresh()
             #if LIPSYNC_CLIP_PREVIEW
+            if wantsPreview && ClipCode.preview.networkDenied { ClipCode.preview.start() }
             if desktop.access.allowed && !inSetup { viewer.reconnectPreview() }
             #endif
         }
@@ -138,6 +150,13 @@ private struct ViewerScreen: View {
         }
         .onChange(of: newShortcut) { if newShortcut { section = .shortcuts } }
     }
+
+    #if LIPSYNC_CLIP_PREVIEW
+    private var wantsPreview: Bool {
+        viewer.showingSetup && desktop.access.allowed && !viewer.setupNearby &&
+            (setupStage == .welcome || setupStage == .searching)
+    }
+    #endif
 
     private var approvePair: (() -> Void)? {
         guard case let .pairing(code) = session.phase, viewer.nearby else { return nil }
@@ -170,6 +189,7 @@ private struct ViewerScreen: View {
             header
             VStack(spacing: DesktopStyle.plateSpacing) {
                 ReadingPanel(viewer: viewer, access: desktop.access, preferences: desktop.preferences,
+                             motion: connectionMotion,
                              showSettings: { settings = true })
                     .padding(.horizontal, DesktopStyle.inset)
 
@@ -213,7 +233,7 @@ private struct ViewerScreen: View {
             }
             .padding(.trailing, DesktopStyle.inset)
         }
-        .frame(height: 52)
+        .frame(height: ConnectPage.headerHeight)
     }
 }
 
@@ -262,13 +282,37 @@ struct PairingPrompt: View {
     }
 }
 
+// Extend only the shaft so the tail and the label stay still.
+private struct ConnectArrow: Shape {
+    var extensionLength: CGFloat
+    var animatableData: CGFloat {
+        get { extensionLength }
+        set { extensionLength = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let tip = CGPoint(x: rect.minX + 5 - extensionLength, y: rect.midY)
+        return Path { path in
+            path.move(to: CGPoint(x: rect.maxX - 1, y: tip.y))
+            path.addLine(to: tip)
+            path.move(to: CGPoint(x: tip.x + 4, y: tip.y - 4))
+            path.addLine(to: tip)
+            path.addLine(to: CGPoint(x: tip.x + 4, y: tip.y + 4))
+        }
+    }
+}
+
 private struct ReadingPanel: View {
     let viewer: Viewer
     let access: TypingAccess
     let preferences: LipPreferences
+    let motion: Namespace.ID
     let showSettings: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var draftHeight: CGFloat = 0
+    @State private var hoveringConnect = false
+    @State private var arrowReach: CGFloat = 0
+    @State private var confirmingForget = false
     private var session: ReadingSession { viewer.reading }
     private var active: Bool {
         [.recording, .finishing, .decoding].contains(session.phase)
@@ -288,13 +332,7 @@ private struct ReadingPanel: View {
             } else if active {
                 draft.transition(.identity)
             } else if viewer.phonePaused {
-                Text("iPhone disconnected.")
-                Spacer(minLength: 0)
-                Button("Reconnect", action: viewer.reconnectPhone)
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(.tint)
-                    .font(DesktopStyle.fieldLabel)
-                    .fixedSize()
+                connectButton
             } else if session.phase == .off {
                 connection
             } else {
@@ -312,7 +350,13 @@ private struct ReadingPanel: View {
             if active {
                 ReadingPlate(shape: DesktopStyle.surface, active: true).transition(.identity)
             } else {
-                ReadingPlate(shape: DesktopStyle.surface, active: false).transition(promptTransition)
+                ReadingPlate(shape: DesktopStyle.surface, active: false)
+                    .matchedGeometryEffect(id: ConnectPage.Element.plate, in: motion)
+                    .transition(promptTransition)
+                Color.clear
+                    .matchedGeometryEffect(id: ConnectPage.Element.symbol, in: motion)
+                    .frame(width: DesktopStyle.plateHeight, height: DesktopStyle.plateHeight)
+                    .allowsHitTesting(false)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -326,50 +370,81 @@ private struct ReadingPanel: View {
             Button("Open Settings", action: ClipCode.preview.openSettings)
                 .buttonStyle(.borderless)
                 .fixedSize()
-        } else if session.reconnecting {
-            Text("Reconnecting to iPhone…")
         } else {
-            if viewer.reconnectingPreview {
-                Text("Reconnecting to iPhone…")
-            } else {
-                Text(session.remembersPhone ? "Open LipSync on your iPhone." : "Connect your iPhone to read.")
-            }
-            Spacer(minLength: 0)
-            Button("Show QR Code", action: viewer.presentSetup)
-                .buttonStyle(.borderless)
-                .foregroundStyle(.tint)
-                .font(DesktopStyle.fieldLabel)
+            connectButton
         }
         #else
         if (!session.remembersPhone && viewer.link == .disconnected) ||
             (viewer.nearby && !session.reconnecting && viewer.link == .connected) {
-            Text(session.message.flatMap { $0 == ReadingSession.connectionEnded ? nil : $0 }
-                  ?? "Use your iPhone to read silent speech.")
-            Spacer()
-            Button("Connect iPhone", action: viewer.presentSetup)
-                .buttonStyle(.borderless)
-                .foregroundStyle(.tint)
-                .font(DesktopStyle.fieldLabel)
-                .fixedSize()
+            connectButton
+            if let message = session.message, message != ReadingSession.connectionEnded {
+                Text(message).foregroundStyle(.secondary)
+            }
         } else {
             connectionHint
         }
         #endif
     }
 
+    private var connectButton: some View {
+        Button {
+            if viewer.phonePaused { viewer.reconnectPhone() }
+            else if !session.reconnecting { viewer.presentSetup() }
+        } label: {
+            HStack(spacing: 7) {
+                ConnectionTitle(motion: motion, expanded: false)
+                ConnectArrow(extensionLength: arrowReach)
+                    .stroke(style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
+                    .frame(width: 19, height: 12)
+                    .opacity(hoveringConnect ? 1 : 0.73)
+                    .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: hoveringConnect)
+                    .matchedGeometryEffect(id: ConnectPage.Element.arrow, in: motion, properties: .position)
+                    .accessibilityHidden(true)
+                    .task(id: hoveringConnect || reduceMotion) {
+                        if reduceMotion { arrowReach = 0; return }
+                        if hoveringConnect {
+                            withAnimation(.smooth(duration: 0.2)) { arrowReach = 4 }
+                            return
+                        }
+                        withAnimation(.easeOut(duration: 0.28)) { arrowReach = 0 }
+                        do {
+                            try await Task.sleep(for: .milliseconds(480))
+                            while !Task.isCancelled {
+                                withAnimation(.easeInOut(duration: 0.42)) { arrowReach = 4 }
+                                try await Task.sleep(for: .milliseconds(420))
+                                withAnimation(.easeInOut(duration: 0.55)) { arrowReach = 0 }
+                                try await Task.sleep(for: .seconds(2))
+                            }
+                        } catch { return }
+                    }
+            }
+            .frame(maxWidth: .infinity, minHeight: DesktopStyle.iconSize, alignment: .leading)
+            .padding(DesktopStyle.rowPadding)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .modifier(DesktopActionAppearance(idleColor: .primary.opacity(0.82)))
+        .onHover { hoveringConnect = $0 }
+        .padding(-DesktopStyle.rowPadding)
+        .accessibilityLabel("Connect your iPhone")
+        .contextMenu {
+            if session.remembersPhone {
+                if viewer.phonePaused {
+                    Button("Pair Another iPhone", action: viewer.presentSetup)
+                }
+                Button("Forget iPhone") { confirmingForget = true }
+            }
+        }
+        .forgetConfirmation(viewer, presented: $confirmingForget)
+    }
+
     @ViewBuilder private var connectionHint: some View {
         switch viewer.link {
         case .waitingForApp where !viewer.nearby && ConnectPage.hasClip,
              .disconnected where !viewer.nearby && ConnectPage.hasClip:
-            Text(viewer.link == .disconnected ? "Connect your iPhone by USB." : "Open LipSync on your iPhone.")
-            Spacer()
-            Button("Show QR Code", action: viewer.presentSetup)
-                .buttonStyle(.borderless)
-                .foregroundStyle(.tint)
-                .font(DesktopStyle.fieldLabel)
-                .fixedSize()
+            connectButton
         case .disconnected:
-            Text(viewer.nearby ? "Open LipSync on your iPhone." : "Connect your iPhone with a USB cable.")
+            Text("Open LipSync on your iPhone.")
         case .waitingForApp:
             Text("Open **LipSync** on your iPhone.")
         case .waitingForConnect:
@@ -526,46 +601,33 @@ private struct ConnectionControls: View {
     }
 
     var body: some View {
-        Group {
-            if connected {
-                DisconnectButton(action: viewer.disconnectPhone)
-                    .accessibilityValue(viewer.nearby ? "Connected over Wi-Fi" : "Connected over USB")
-                    .contextMenu { connectionOptions }
-            } else if viewer.reading.phase == .off && viewer.reading.remembersPhone {
-                Menu("Offline") { connectionOptions }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .modifier(DesktopActionAppearance())
-                    .accessibilityLabel("iPhone pairing")
-                    .accessibilityValue("Offline")
-            }
+        if connected {
+            DisconnectButton(action: viewer.disconnectPhone)
+                .accessibilityValue(viewer.nearby ? "Connected over Wi-Fi" : "Connected")
+                .contextMenu {
+                    #if !LIPSYNC_CLIP_PREVIEW
+                    Button("iPhone Setup", action: viewer.presentSetup)
+                        .disabled(viewer.reading.phase != .ready)
+                    Divider()
+                    #endif
+                    if viewer.reading.remembersPhone {
+                        Button("Forget iPhone") { confirmingForget = true }
+                    } else {
+                        Button("End Pairing", action: viewer.disconnectPhone)
+                    }
+                }
+                .forgetConfirmation(viewer, presented: $confirmingForget)
         }
-        .alert("Forget this iPhone?", isPresented: $confirmingForget) {
+    }
+}
+
+private extension View {
+    func forgetConfirmation(_ viewer: Viewer, presented: Binding<Bool>) -> some View {
+        alert("Forget this iPhone?", isPresented: presented) {
             Button("Forget iPhone", role: .destructive) { viewer.forgetPhone() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("You’ll need to compare codes to pair again.")
-        }
-    }
-
-    @ViewBuilder private var connectionOptions: some View {
-        if viewer.phonePaused {
-            Button("Reconnect", action: viewer.reconnectPhone)
-        }
-        #if LIPSYNC_CLIP_PREVIEW
-        if !connected {
-            Button("Show QR Code", action: viewer.presentSetup)
-            Divider()
-        }
-        #else
-        Button("iPhone Setup", action: viewer.presentSetup)
-            .disabled(![.ready, .off].contains(viewer.reading.phase))
-        Divider()
-        #endif
-        if viewer.reading.remembersPhone {
-            Button("Forget iPhone") { confirmingForget = true }
-        } else {
-            Button("End Pairing", action: viewer.disconnectPhone)
+            Text("You’ll need to pair again.")
         }
     }
 }

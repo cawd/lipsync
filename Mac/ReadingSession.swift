@@ -94,6 +94,7 @@ final class ReadingSession {
     @ObservationIgnored private var idleExpiry: Task<Void, Never>?
     @ObservationIgnored private var sendingPreview = false
     @ObservationIgnored private var channel: ReadingChannel?
+    @ObservationIgnored private var enrollment: (key: Data, deadline: ContinuousClock.Instant)?
     private var pendingResume: ReadingChannel?
     var reconnecting: Bool { pendingResume != nil }
     private let pairingStore: (any PairingStore)?
@@ -148,8 +149,30 @@ final class ReadingSession {
 
     func startPairingSearch() {
         guard phase == .off else { return }
-        pairingAllowed = true
+        pairingAllowed = enrollment == nil
         message = nil
+    }
+
+    #if LIPSYNC_CLIP_PREVIEW
+    func startClipSetup(key: Data, deadline: ContinuousClock.Instant) {
+        enrollment = (key, deadline)
+        startPairingSearch()
+    }
+    #endif
+
+    func endPairingSearch() {
+        pairingAllowed = false
+        enrollment = nil
+    }
+
+    // A freshly launched Clip must prove this specific invitation. Never
+    // fall back to a saved pair or a comparison-code exchange on this route.
+    private func resumeCredential() -> Data? {
+        if let enrollment {
+            guard nearby, ContinuousClock.now < enrollment.deadline else { return nil }
+            return enrollment.key
+        }
+        return try? pairingStore?.load()
     }
 
     func enable() {
@@ -240,7 +263,7 @@ final class ReadingSession {
     private func becomeReady() {
         phase = .ready
         probe("ready")
-        pairingAllowed = false
+        endPairingSearch()
         onReady()
     }
 
@@ -292,6 +315,7 @@ final class ReadingSession {
     func forgetPhone() {
         do {
             try pairingStore?.forget()
+            endPairingSearch()
             remembersPhone = false
             pairingIssue = nil
             disable()
@@ -336,8 +360,8 @@ final class ReadingSession {
         if phase == .off, ReadingWire.isResumeOffer(payload) {
             let candidate = ReadingChannel(role: .mac)
             pendingResume = nil
-            guard let credential = try? pairingStore?.load(),
-                  let reply = try? candidate.resumeReply(to: payload, using: credential),
+            guard let credential = resumeCredential(),
+                  let reply = try? candidate.resumeReply(to: payload, using: credential, enrolling: enrollment != nil),
                   receiver?.sendControl(reply) == true else {
                 _ = receiver?.sendControl(ReadingWire.pairingUnavailable())
                 return
@@ -345,14 +369,14 @@ final class ReadingSession {
             pendingResume = candidate
             // The phone waits for camera authorization and capture startup
             // before returning its proof. Match the restoring state timeout.
-            schedule(.seconds(95)) { session in session.pendingResume = nil }
+            schedule(.seconds(enrollment == nil ? 95 : 150)) { session in session.pendingResume = nil }
             return
         }
         if phase == .off, ReadingWire.isResumeApproval(payload) {
             let candidate = pendingResume
             timer?.cancel()
             pendingResume = nil
-            guard let candidate, let credential = try? pairingStore?.load() else {
+            guard let candidate, let credential = resumeCredential() else {
                 _ = receiver?.sendControl(ReadingWire.pairingUnavailable())
                 return
             }
@@ -364,8 +388,16 @@ final class ReadingSession {
             }
             // Warm up only after both proofs succeed. Don't bring the window
             // forward, resume an interrupted phrase or send a begin command.
-            remembersPhone = true
-            pairingIssue = nil
+            if enrollment != nil {
+                // The Mac issued the invitation to its paired development
+                // device. The phone released its proof only after approval.
+                // Save the channel's separate binding only after Ready.
+                approvedOnMac = true
+                approvedOnPhone = true
+            } else {
+                remembersPhone = true
+                pairingIssue = nil
+            }
             phoneRequestedPairing = true
             prepare(resuming: candidate)
             return

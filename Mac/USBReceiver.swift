@@ -152,7 +152,7 @@ private final class USBSession: Sendable {
                     }
                 }
             } catch {
-                report(.error("Can’t reach the Mac’s USB service. Reconnect your iPhone."))
+                report(.error("Unable to connect. Try again."))
             }
             _ = wake.wait(timeout: .now() + 1)
         }

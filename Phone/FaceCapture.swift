@@ -18,6 +18,7 @@ final class FaceCapture {
     private let onVisualFrame: VisualFrameHandler
     private let onState: @MainActor @Sendable (CaptureState) -> Void
     private var runID: UUID?
+    private var pendingFormat: ARConfiguration.VideoFormat?
     private var session: ARSession?
     private var receiver: FrameReceiver?
     private weak var scene: UIWindowScene?
@@ -57,11 +58,22 @@ final class FaceCapture {
             Task { [weak self] in
                 let granted = await AVCaptureDevice.requestAccess(for: .video)
                 guard let self, runID == id else { return }
-                if granted { begin(format, id: id) } else { finish(.denied) }
+                guard granted else { finish(.denied); return }
+                // The authorization callback can run before the permission
+                // sheet leaves. Starting ARKit there can interrupt setup.
+                pendingFormat = format
+                resumeAfterPermission()
             }
         default:
             finish(.denied)
         }
+    }
+
+    func resumeAfterPermission() {
+        guard let format = pendingFormat, let id = runID,
+              UIApplication.shared.applicationState == .active else { return }
+        pendingFormat = nil
+        begin(format, id: id)
     }
 
     func stop() {
@@ -82,6 +94,7 @@ final class FaceCapture {
 
     private func finish(_ state: CaptureState) {
         runID = nil
+        pendingFormat = nil
         session?.delegate = nil
         session?.pause()
         receiver?.invalidate()

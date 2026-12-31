@@ -12,4 +12,4 @@ xcrun swiftc -swift-version 6 -target "$(uname -m)-apple-macosx15.0" \
   Phone/PhoneStream.swift Tools/TestPairingStore.swift Tools/test-direct-reading.swift -o "$work/test"
 # Test mode confines the actual transport to loopback. The private address
 # selects the Clip's wireless framing instead of USB. No camera or real keys.
-LIPSYNC_ENGINE="$PWD/Engine" LIPSYNC_PREVIEW_MAC=192.168.0.15 LIPSYNC_PREVIEW_PORT=53741 "$work/test"
+LIPSYNC_SETUP_KEY="$(/usr/bin/openssl rand -hex 32)" LIPSYNC_ENGINE="$PWD/Engine" LIPSYNC_PREVIEW_MAC=192.168.0.15 LIPSYNC_PREVIEW_PORT=53741 "$work/test"

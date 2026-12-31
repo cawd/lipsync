@@ -45,7 +45,6 @@ final class Viewer {
     }
     private var needsMesh: Bool { previewRequested || output != nil }
     @ObservationIgnored private var topology = [UInt16]()
-    private static let nearbyPreference = "LipSync.preferNearby"
     @ObservationIgnored private var lastArrival = ContinuousClock.now
     @ObservationIgnored private var receiver: (any CaptureReceiver)?
     @ObservationIgnored private var listener: Task<Void, Never>?
@@ -88,7 +87,6 @@ final class Viewer {
         }
     }
 
-    /// Existing pairs keep their cable path until both devices choose Wi-Fi.
     /// A first launch shouldn't trigger a local network prompt by itself.
     func launch(offerClip: Bool = false) {
         #if LIPSYNC_MESH_PHONE
@@ -98,7 +96,7 @@ final class Viewer {
         if defaults.bool(forKey: Self.pausePreference) {
             phonePaused = reading.remembersPhone
             if phonePaused {
-                nearby = defaults.bool(forKey: Self.nearbyPreference)
+                nearby = true
                 return
             }
         }
@@ -109,8 +107,8 @@ final class Viewer {
             return
         }
         #endif
-        if reading.remembersPhone && (!offerClip || defaults.bool(forKey: Self.nearbyPreference)) {
-            start(nearby: defaults.bool(forKey: Self.nearbyPreference))
+        if reading.remembersPhone && !offerClip {
+            start(nearby: true)
         } else {
             presentSetup()
         }
@@ -123,7 +121,6 @@ final class Viewer {
         guard !showingSetup, [.ready, .recording, .finishing, .decoding].contains(reading.phase) else { return }
         phonePaused = reading.remembersPhone
         stop()
-        if !phonePaused { presentSetup() }
     }
 
     func reconnectPhone() {
@@ -136,7 +133,7 @@ final class Viewer {
             return
         }
         #endif
-        start(nearby: defaults.bool(forKey: Self.nearbyPreference))
+        start(nearby: !offerClip)
     }
 
     func presentSetup() {
@@ -183,6 +180,7 @@ final class Viewer {
 
     #if LIPSYNC_CLIP_PREVIEW
     private static let previewPreference = "LipSync.previewDestination"
+    @ObservationIgnored private var setupExpiry: Task<Void, Never>?
 
     // The address is a routing hint only. Authentication still requires the
     // Keychain credential and a new, mutually verified reading channel.
@@ -195,11 +193,6 @@ final class Viewer {
         return ClipPreview.Destination(host: host, port: port)
     }
 
-    var reconnectingPreview: Bool {
-        offerClip && !showingSetup && reading.remembersPhone && reading.phase == .off &&
-            (link == .waitingForApp || link == .waitingForConnect || reading.reconnecting)
-    }
-
     func reconnectPreview() {
         guard offerClip, !phonePaused, !showingSetup, !searching, reading.phase == .off,
               !reading.reconnecting, link != .connected, link != .waitingForConnect,
@@ -210,10 +203,24 @@ final class Viewer {
 
     func connectPreview(_ destination: ClipPreview.Destination) {
         guard offerClip, showingSetup, !searching, reading.phase == .off else { return }
+        ClipCode.preview.stop()
         stop()
         setupNearby = true
         searching = true
-        reading.startPairingSearch()
+        if let key = destination.setupKey {
+            // Network retries share the original deadline. Cancel the entire
+            // route on expiry before allowing any other connection method.
+            let deadline = ContinuousClock.now + .seconds(150)
+            reading.startClipSetup(key: key, deadline: deadline)
+            setupExpiry = Task { [weak self] in
+                do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+                guard let self, !Task.isCancelled, searching else { return }
+                stop()
+                link = .error("Connection timed out. Scan again.")
+            }
+        } else {
+            reading.startPairingSearch()
+        }
         start(nearby: true, direct: (destination.host, destination.port))
     }
     #endif
@@ -234,7 +241,7 @@ final class Viewer {
         // Stay on the chooser after Cancel. Only resume the previous route
         // once the user actually returns to the workspace.
         if dismiss, !phonePaused, receiver == nil, reading.remembersPhone {
-            start(nearby: defaults.bool(forKey: Self.nearbyPreference))
+            start(nearby: !offerClip)
         }
         if !dismiss { setupNearby = true }
         showingSetup = !dismiss
@@ -244,7 +251,6 @@ final class Viewer {
         reading.forgetPhone()
         if !reading.remembersPhone {
             phonePaused = false
-            defaults.removeObject(forKey: Self.nearbyPreference)
             #if LIPSYNC_CLIP_PREVIEW
             defaults.removeObject(forKey: Self.previewPreference)
             #endif
@@ -276,10 +282,9 @@ final class Viewer {
         reading.onReady = { [weak self] in
             guard let self else { return }
             if self.phonePaused { self.phonePaused = false }
-            if self.reading.remembersPhone && direct == nil {
-                self.defaults.set(nearby, forKey: Self.nearbyPreference)
-            }
             #if LIPSYNC_CLIP_PREVIEW
+            self.setupExpiry?.cancel()
+            self.setupExpiry = nil
             if let direct, self.reading.remembersPhone, self.reading.pairingIssue == nil {
                 self.defaults.set(["host": direct.host, "port": Int(direct.port)], forKey: Self.previewPreference)
                 (self.receiver as? NearbyReceiver)?.authenticated()
@@ -302,12 +307,16 @@ final class Viewer {
     }
 
     func stop() {
+        #if LIPSYNC_CLIP_PREVIEW
+        setupExpiry?.cancel()
+        setupExpiry = nil
+        #endif
         listener?.cancel()
         listener = nil
         receiver?.stop()
         receiver = nil
         reading.disconnected()
-        reading.pairingAllowed = false
+        reading.endPairingSearch()
         reading.receiver = nil
         link = .disconnected
         topology.removeAll()

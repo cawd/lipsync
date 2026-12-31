@@ -111,19 +111,42 @@ import Synchronization
         precondition(viewer.showingSetup && !viewer.searching && PhoneStream.previewWireless)
         phone.start(nearby: true, allowPairing: true)
         try await wait { state.withLock { $0 == .listening } }
-        viewer.connectPreview(.init(host: "127.0.0.1", port: FaceWire.port))
-        try await wait { state.withLock { $0 == .connected } }
-        phone.requestPairing()
-        try await wait { if case .pairing = session.phase { true } else { false } }
-        guard case .confirm(let code, let request) = state.withLock({ $0 }) else { fatalError() }
-        precondition(session.phase == .pairing(code))
-        phone.allowReading(request)
-        try await wait { session.approvedOnPhone }
+        guard let hex = ProcessInfo.processInfo.environment["LIPSYNC_SETUP_KEY"],
+              let launchKey = SetupKey.decode(hex), PhoneStream.hasSetupKey else { fatalError() }
+        viewer.connectPreview(.init(host: "127.0.0.1", port: FaceWire.port, setupKey: launchKey))
+        try await wait { state.withLock { if case .restoring = $0 { true } else { false } } }
+        guard case .restoring(let approval) = state.withLock({ $0 }) else { fatalError() }
+        precondition(session.phase == .off && !session.pairingAllowed && !session.canStart)
+        phone.resume(UUID()) // A stale tap cannot approve a replacement request.
+        try await Task.sleep(for: .milliseconds(150))
         precondition(phoneStore.load() == nil && macStore.load() == nil && !session.canStart)
-        session.approveNearby(code: code)
+        var consent = ScanApproval()
+        consent.allow(UUID(), on: .restoring(approval))
+        precondition(!consent.granted)
+        consent.allow(approval, on: .restoring(approval))
+        precondition(consent.granted && !consent.canResume)
+        // Reproduce a connection lost while iOS is showing the camera prompt.
+        phone.stop()
+        try await wait { state.withLock { $0 == .stopped } }
+        phone.start(nearby: true, allowPairing: true)
+        try await wait { state.withLock { if case .restoring = $0 { true } else { false } } }
+        guard case .restoring(let retry) = state.withLock({ $0 }) else { fatalError() }
+        precondition(retry != approval && consent.granted && !consent.canResume)
+        phone.resume(approval)
+        try await Task.sleep(for: .milliseconds(100))
+        precondition(session.phase == .off && phoneStore.load() == nil && macStore.load() == nil)
+        consent.cameraReady()
+        consent.cameraStopped()
+        precondition(!consent.canResume)
+        consent.cameraReady()
+        precondition(consent.canResume)
+        phone.resume(retry)
         try await wait(90, until: ready)
+        precondition(!consent.canResume)
+        print("One approval survived interrupted camera startup and a fresh authenticated connection")
         precondition(phoneStore.load() != nil && macStore.load() == phoneStore.load() && viewer.nearby)
-        print("Direct pairing and real reader warmup", begin.duration(to: .now))
+        precondition(!PhoneStream.hasSetupKey && macStore.load() != launchKey)
+        print("Authenticated scan, phone consent and real reader warmup", begin.duration(to: .now))
         try await hold(start: 1, fromPhone: true, count: 56)
         let credential = macStore.load()
         viewer.disconnectPhone()

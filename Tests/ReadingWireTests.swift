@@ -35,6 +35,29 @@ struct ReadingWireTests {
         #expect(throws: (any Error).self) { _ = try phone.packet(.requestStart) }
     }
 
+    @Test func scanCredentialIsSinglePurposeAndReplacedByAPairing() throws {
+        let key = try #require(SetupKey.decode(String(repeating: "ab", count: 32)))
+        #expect(SetupKey.decode(String(repeating: "ab", count: 31)) == nil)
+        #expect(SetupKey.decode(String(repeating: "zz", count: 32)) == nil)
+        let phone = ReadingChannel(role: .phone)
+        let mac = ReadingChannel(role: .mac)
+        let offer = try payload(phone.resumeOffer(enrolling: true))
+        let reply = try payload(mac.resumeReply(to: offer, using: key, enrolling: true))
+        let approval = try payload(phone.resumeApproval(for: reply, using: key))
+        #expect(mac.approvedCredential == nil)
+        try mac.acceptResume(approval, using: key)
+        #expect(try phone.receive(payload(mac.packet(.ready))) == .ready)
+        let stored = try #require(mac.approvedCredential)
+        #expect(phone.approvedCredential == stored && stored != key)
+
+        let wrongMode = ReadingChannel(role: .phone)
+        let otherMac = ReadingChannel(role: .mac)
+        let otherOffer = try payload(wrongMode.resumeOffer(enrolling: true))
+        let otherReply = try payload(otherMac.resumeReply(to: otherOffer, using: key))
+        #expect(throws: (any Error).self) { _ = try wrongMode.resumeApproval(for: otherReply, using: key) }
+        #expect(wrongMode.approvedCredential == nil)
+    }
+
     @Test func savedPairingSurvivesFreshSessionsWithoutResumingAHold() throws {
         let firstMac = ReadingChannel(role: .mac)
         let firstPhone = ReadingChannel(role: .phone)

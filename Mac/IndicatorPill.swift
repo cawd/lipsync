@@ -82,7 +82,7 @@ struct IndicatorPill: View {
     }
 
     private var status: String {
-        if viewer.phonePaused { return "iPhone disconnected" }
+        if viewer.phonePaused { return "Connect your iPhone" }
         if inserted { return "Text inserted" }
         if let issue = viewer.reading.insertionIssue { return issue }
         switch viewer.link {

@@ -3,6 +3,23 @@ import Foundation
 
 enum ReadingRole: Sendable { case mac, phone }
 
+/// Only for the private, out-of-band handoff between the Mac and development Clip.
+enum SetupKey {
+    static func decode(_ text: String) -> Data? {
+        guard text.utf8.count == 64, text.utf8.allSatisfy({
+            (48...57).contains($0) || (97...102).contains($0)
+        }) else { return nil }
+        var bytes = Data()
+        var rest = text[...]
+        while !rest.isEmpty {
+            guard let byte = UInt8(rest.prefix(2), radix: 16) else { return nil }
+            bytes.append(byte)
+            rest = rest.dropFirst(2)
+        }
+        return bytes
+    }
+}
+
 enum ReadingMessage: Equatable, Sendable {
     case hello(studyMode: Bool)
     case allow
@@ -97,6 +114,7 @@ enum ReadingWire {
         private var pairFingerprint: String?
         private var binding: Data?
         private var reconnecting = false
+        private var enrolling = false
         private var expectedSample: [UInt64: UInt64] = [:]
         private var outgoingSample: [UInt64: UInt64] = [:]
         private var outgoingHold: UInt64?
@@ -118,12 +136,13 @@ enum ReadingWire {
         /// Persist only a separately derived credential after live approval.
         /// Session keys, counters and comparison codes never leave the channel.
         var approvedCredential: Data? {
-            isConfirmed && captions && !reconnecting ? binding : nil
+            isConfirmed && captions && (!reconnecting || enrolling) ? binding : nil
         }
 
-        func resumeOffer() throws -> Data {
+        func resumeOffer(enrolling: Bool = false) throws -> Data {
             guard role == .phone, !sentHello, mode == nil else { throw WireError.badPairing }
             reconnecting = true
+            self.enrolling = enrolling
             return frameHandshake(offer + hello().dropFirst(headerSize))
         }
 
@@ -131,7 +150,8 @@ enum ReadingWire {
         // direction. The shared Keychain credential cannot act as a session key.
         private func challenge(_ sender: ReadingRole) throws -> Data {
             guard reconnecting, mode == .live, let binding else { throw WireError.badPairing }
-            let label = sender == .mac ? "LipSync reconnect v1 Mac" : "LipSync reconnect v1 iPhone"
+            let context = enrolling ? "LipSync setup v1" : "LipSync reconnect v1"
+            let label = context + (sender == .mac ? " Mac" : " iPhone")
             return Data(label.utf8) + binding
         }
 
@@ -148,11 +168,12 @@ enum ReadingWire {
             else { throw WireError.badPairing }
         }
 
-        func resumeReply(to payload: Data, using credential: Data) throws -> Data {
+        func resumeReply(to payload: Data, using credential: Data, enrolling: Bool = false) throws -> Data {
             guard role == .mac, !sentHello, mode == nil, payload.starts(with: offer),
                   case .hello(false) = try receive(payload.dropFirst(offer.count)), !dual
             else { throw WireError.badPairing }
             reconnecting = true
+            self.enrolling = enrolling
             let response = hello().dropFirst(headerSize)
             return try frameHandshake(reply + response + proof(using: credential))
         }

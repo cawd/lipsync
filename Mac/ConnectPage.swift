@@ -1,14 +1,17 @@
 import SwiftUI
 
 struct ConnectPage: View {
+    static let headerHeight: CGFloat = 52
+    enum Element { case title, plate, symbol, arrow }
     enum Stage: Hashable {
         case welcome, searching, found, preparing, pairing(String), error(String), typing
     }
 
     let stage: Stage
     let nearby: Bool
+    let motion: Namespace.ID
+    let previewStarted: Bool
     let start: () -> Void
-    let switchMode: () -> Void
     let cancel: () -> Void
     let dismiss: () -> Void
     var confirm: (() -> Void)? = nil
@@ -24,7 +27,11 @@ struct ConnectPage: View {
                 Spacer()
                 if !needsAccess && (stage == .welcome || failed) {
                     Button(action: dismiss) {
-                        Text("Skip").padding(8).contentShape(Rectangle())
+                        Text("Skip")
+                            .font(DesktopStyle.fieldLabel)
+                            .padding(.horizontal, 6)
+                            .frame(height: DesktopStyle.iconSize)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .modifier(DesktopActionAppearance())
@@ -32,38 +39,56 @@ struct ConnectPage: View {
                     .help("Continue to LipSync without connecting an iPhone")
                 }
             }
-            .frame(height: 42)
+            .frame(height: Self.headerHeight)
 
             Spacer(minLength: 0)
+            Group {
+                if showsClip && !needsAccess {
+                    ConnectionTitle(motion: motion, expanded: true)
+                        .overlay(alignment: .trailing) {
+                            // Keep the arrow beside the moving label as it fades.
+                            Color.clear.frame(width: 19, height: 12)
+                                .matchedGeometryEffect(id: Element.arrow, in: motion, properties: .position)
+                                .offset(x: 26)
+                        }
+                } else {
+                    Text(title)
+                        .font(.system(size: 26, weight: .semibold))
+                        .id(title)
+                        .transition(replace)
+                }
+            }
+            .accessibilityAddTraits(.isHeader)
+            .padding(.bottom, showsClip ? 18 : 12)
             hero
-                .frame(width: 324, height: showsClip ? ClipCode.size : 96)
+                .frame(width: 324, height: awaitingCode ? ClipCode.size : 96)
             VStack(spacing: 0) {
-                Text(title)
-                    .font(.system(size: 26, weight: .semibold))
-                    .padding(.top, showsClip ? 18 : 12)
-                    .accessibilityAddTraits(.isHeader)
                 detail
                     .font(.system(size: 14))
+                    .contentTransition(.opacity)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: displayingCode)
                     .lineSpacing(3)
                     .multilineTextAlignment(.center)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: 380, minHeight: showsClip ? 18 : 40, alignment: .top)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 9)
-                VStack(spacing: 8) {
-                    if let access, needsAccess, stage == .typing || showsClip {
-                        primary(access.openedSettings ? "Open Settings" : "Allow Typing", access.openSettings)
-                            .help("Allow LipSync to type at the cursor in other apps")
-                            .keyboardShortcut(.defaultAction)
-                        if access.openedSettings {
-                            Button("Show LipSync in Finder", action: access.revealApp)
-                                .buttonStyle(.plain).modifier(DesktopActionAppearance())
+                    .padding(.top, showsClip ? 16 : 9)
+                if hasActions {
+                    VStack(spacing: 8) {
+                        if let access, needsAccess, stage == .typing || showsClip {
+                            primary(access.openedSettings ? "Open Settings" : "Allow Typing", access.openSettings)
+                                .help("Allow LipSync to type at the cursor in other apps")
+                                .keyboardShortcut(.defaultAction)
+                            if access.openedSettings {
+                                Button("Show LipSync in Finder", action: access.revealApp)
+                                    .buttonStyle(.plain).modifier(DesktopActionAppearance())
+                            }
                         }
+                        if stage != .typing { actions }
                     }
-                    if stage != .typing { actions }
+                    .frame(minHeight: showsClip ? 28 : 68, alignment: .top)
+                    .padding(.top, showsClip ? 12 : 20)
                 }
-                .frame(minHeight: showsClip ? 28 : 68, alignment: .top)
-                .padding(.top, showsClip ? 12 : 20)
             }
             .id(confirmed)
             .id(stage)
@@ -78,14 +103,14 @@ struct ConnectPage: View {
         .animation(reduceMotion ? nil : .smooth(duration: 0.42), value: stage)
         .animation(reduceMotion ? nil : .smooth(duration: 0.26), value: confirmed)
         .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: needsAccess)
+    }
+
+    private var hasActions: Bool {
+        if needsAccess || !showsClip { return true }
         #if LIPSYNC_CLIP_PREVIEW
-        .onChange(of: showsClip && !needsAccess, initial: true) {
-            if showsClip && !needsAccess { ClipCode.preview.start() } else { ClipCode.preview.stop() }
-        }
-        .onDisappear { ClipCode.preview.stop() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            if showsClip && !needsAccess && ClipCode.preview.networkDenied { ClipCode.preview.start() }
-        }
+        return previewStarted && ClipCode.preview.failed
+        #else
+        return false
         #endif
     }
 
@@ -107,10 +132,22 @@ struct ConnectPage: View {
                     .transition(replace)
             } else {
                 let color = stage == .found || stage == .preparing || stage == .typing
-                ConnectWave(reveal: color ? 1 : 0, gather: displayingCode ? 0 : 1)
+                if awaitingCode {
+                    ReadingPlate(shape: RoundedRectangle(cornerRadius: 24, style: .continuous), active: false)
+                        .matchedGeometryEffect(id: Element.plate, in: motion)
+                        .frame(width: ClipCode.size, height: ClipCode.size)
+                    if !displayingCode {
+                        ProgressView()
+                            .controlSize(.small)
+                            .accessibilityLabel("Preparing code")
+                            .transition(reduceMotion ? .identity : .opacity.animation(.easeIn(duration: 0.1).delay(0.32)))
+                    }
+                }
+                ConnectWave(reveal: color ? 1 : 0, gather: awaitingCode ? 0 : 1, motion: motion,
+                            showSymbol: !showsClip || displayingCode)
                     .frame(width: 324, height: ClipCode.size)
-                    .animation(reduceMotion ? nil : .timingCurve(0.38, 0, 0.26, 1, duration: 0.66),
-                               value: displayingCode)
+                    .animation(reduceMotion ? nil : .timingCurve(0.38, 0, 0.26, 1, duration: 0.56),
+                               value: awaitingCode)
                     .transition(replace)
             }
         }
@@ -118,11 +155,19 @@ struct ConnectPage: View {
 
     static var hasClip: Bool { ClipCode.available }
 
-    private var displayingCode: Bool {
+    private var awaitingCode: Bool {
         #if LIPSYNC_CLIP_PREVIEW
-        showsClip && !needsAccess && ClipCode.preview.symbol != nil && ClipCode.preview.destination == nil
+        showsClip && !needsAccess && (!previewStarted || !ClipCode.preview.failed)
         #else
         showsClip
+        #endif
+    }
+
+    private var displayingCode: Bool {
+        #if LIPSYNC_CLIP_PREVIEW
+        awaitingCode && previewStarted && ClipCode.preview.symbol != nil
+        #else
+        awaitingCode
         #endif
     }
 
@@ -138,9 +183,13 @@ struct ConnectPage: View {
         case .welcome where showsClip: needsAccess ? "Type at cursor" : "Connect your iPhone"
         case .welcome: "LipSync"
         case .searching: nearby ? "Looking for your iPhone" : "Connect your iPhone"
+        #if LIPSYNC_CLIP_PREVIEW
+        case .found: "Continue on your iPhone"
+        #else
         case .found: "iPhone found"
+        #endif
         case .pairing where nearby && confirmed: "Finish on your iPhone"
-        case .pairing: "Check the code"
+        case .pairing: "Pair your iPhone"
         case .preparing: "Preparing lip reading"
         case .error: "Unable to connect"
         }
@@ -152,9 +201,10 @@ struct ConnectPage: View {
             Text(access?.settingsError ?? "Allow LipSync in \(TypingAccess.pane)\nto type in other apps.")
         case .welcome where showsClip, .searching where showsClip:
             #if LIPSYNC_CLIP_PREVIEW
-            Text(needsAccess ? "Allow LipSync to type in other apps." : ClipCode.preview.instruction)
+            Text(needsAccess ? "Allow LipSync to type in other apps." :
+                    awaitingCode && !displayingCode ? "" : ClipCode.preview.instruction)
             #else
-            Text("Plug in via USB, then scan and tap **Open**.")
+            Text("Scan the code and tap **Open**.")
             #endif
         case .welcome:
             Text("Turn silent speech into text on your Mac.\nOpen **LipSync** on your iPhone to begin.")
@@ -165,12 +215,12 @@ struct ConnectPage: View {
             Text("Open LipSync and tap **Connect to Mac**.")
             #endif
         case .searching:
-            Text("Plug your iPhone into this Mac.\nTap **Use USB** if shown, then **Connect to Mac**.")
+            Text("Open LipSync on your iPhone.")
         case .found where !nearby && Self.hasClip:
             Text("Allow camera access on your iPhone.\nTap **Connect to Mac** if shown.")
         case .found:
             #if LIPSYNC_CLIP_PREVIEW
-            Text("Keep LipSync open on your iPhone.")
+            Text("")
             #else
             Text("Open LipSync on your iPhone\nand tap **Connect to Mac**.")
             #endif
@@ -195,19 +245,10 @@ struct ConnectPage: View {
             } else if !needsAccess && ClipCode.preview.failed {
                 primary("Try Again", ClipCode.preview.start)
             }
-            #else
-            if !needsAccess {
-                alternate.help("Wi-Fi requires the full iPhone app")
-            }
             #endif
         } else if stage == .welcome || failed {
-            VStack(spacing: 10) {
-                primary(failed ? "Try Again" : (nearby ? "Connect Wirelessly" : "Connect via USB"), start)
-                    .keyboardShortcut(.defaultAction)
-                #if !LIPSYNC_CLIP_PREVIEW
-                alternate
-                #endif
-            }
+            primary(failed ? "Try Again" : "Connect iPhone", start)
+                .keyboardShortcut(.defaultAction)
         } else if case .pairing = stage, nearby, let confirm, !confirmed {
             VStack(spacing: 5) {
                 primary("Pair", confirm)
@@ -216,13 +257,7 @@ struct ConnectPage: View {
         } else {
             // Keep Cancel below the old primary target, avoiding accidental
             // cancellation on the second click of a double-click.
-            HStack(spacing: 12) {
-                cancelButton
-                #if !LIPSYNC_CLIP_PREVIEW
-                if stage == .searching { alternate }
-                #endif
-            }
-            .frame(height: 68, alignment: .bottom)
+            cancelButton.frame(height: 68, alignment: .bottom)
         }
     }
 
@@ -251,16 +286,26 @@ struct ConnectPage: View {
         .modifier(DesktopActionAppearance())
         .keyboardShortcut(.cancelAction)
     }
+}
 
-    private var alternate: some View {
-        Button(action: switchMode) {
-            Text(nearby ? "Use USB" : showsClip ? "Use Wi-Fi with the full app" : "Use Wi-Fi")
-                .padding(.horizontal, 6)
-                .frame(height: 22)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .modifier(DesktopActionAppearance())
+// The label and the paper travel independently. Scale the same title to the
+// available text bounds instead of crossfading two different font sizes.
+struct ConnectionTitle: View {
+    let motion: Namespace.ID
+    let expanded: Bool
+
+    var body: some View {
+        Text("Connect your iPhone")
+            .font(expanded ? .system(size: 26, weight: .bold) : DesktopStyle.phrase.bold())
+            .fixedSize()
+            .hidden()
+            .overlay {
+                Text("Connect your iPhone")
+                    .font(.system(size: 26, weight: .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.4)
+                    .matchedGeometryEffect(id: ConnectPage.Element.title, in: motion)
+            }
     }
 }
 
@@ -269,6 +314,8 @@ struct ConnectPage: View {
 private struct ConnectWave: View, Animatable {
     nonisolated var reveal: Double
     nonisolated var gather: Double
+    let motion: Namespace.ID
+    let showSymbol: Bool
     nonisolated var animatableData: AnimatablePair<Double, Double> {
         get { AnimatablePair(reveal, gather) }
         set { reveal = newValue.first; gather = newValue.second }
@@ -280,9 +327,21 @@ private struct ConnectWave: View, Animatable {
 
     var body: some View {
         ZStack {
-            ClipCode()
-                .opacity(max(0, 1 - gather / 0.25))
-                .accessibilityHidden(gather > 0)
+            // Keep the symbol square as the wide reading bar folds into the
+            // code. On Skip it shrinks back along the same center line.
+            GeometryReader { bounds in
+                let side = min(bounds.size.width, bounds.size.height)
+                let progress = min(1, max(0, (side - DesktopStyle.plateHeight) /
+                                           (ClipCode.size - DesktopStyle.plateHeight)))
+                ClipCode()
+                    .scaleEffect(side / ClipCode.size)
+                    .position(x: bounds.size.width / 2, y: bounds.size.height / 2)
+                    .opacity(showSymbol ? max(0, 1 - gather / 0.25) * progress * progress : 0)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: showSymbol)
+                    .accessibilityHidden(gather > 0 || !showSymbol)
+            }
+            .matchedGeometryEffect(id: ConnectPage.Element.symbol, in: motion)
+            .frame(width: ClipCode.size, height: ClipCode.size)
             let seeds = gather > 0 && gather < 1 ? ClipCode.points : []
             TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion || gather == 0)) { clock in
                 let time = reduceMotion ? 0 : clock.date.timeIntervalSince(start)
