@@ -758,6 +758,8 @@ enum ProtocolFeature: String, CaseIterable, Sendable {
     case continuous
     /// The Mac may send `PhoneSettings`.
     case settings
+    /// Both sides exchange `ScriptChannel` messages.
+    case jsChannel
 }
 
 /// What one peer supports. `version` and `minimumVersion` are permanent, so
@@ -942,5 +944,341 @@ struct PhoneSettings: Codable, Equatable, Sendable {
         for key in entries.allKeys {
             if let value = try? entries.decode(Double.self, forKey: key) { values[key.stringValue] = value }
         }
+    }
+}
+
+// MARK: - Script channel
+
+/// Any JSON value, as carried by `ScriptChannel`.
+enum ChannelJSON: Equatable, Sendable {
+    case null
+    case bool(Bool)
+    case number(Double)
+    case string(String)
+    case array([ChannelJSON])
+    case object([String: ChannelJSON])
+
+    static let maxDepth = 64
+
+    subscript(_ key: String) -> ChannelJSON? {
+        if case .object(let fields) = self { return fields[key] }
+        return nil
+    }
+    var string: String? { if case .string(let value) = self { value } else { nil } }
+    var number: Double? { if case .number(let value) = self { value } else { nil } }
+    var bool: Bool? { if case .bool(let value) = self { value } else { nil } }
+    var array: [ChannelJSON]? { if case .array(let value) = self { value } else { nil } }
+    var object: [String: ChannelJSON]? { if case .object(let value) = self { value } else { nil } }
+
+    /// Converts Foundation values. Nil for anything JSON can't express.
+    init?(foundation value: Any?, depth: Int = 0) {
+        guard depth <= Self.maxDepth else { return nil }
+        guard let value else { self = .null; return }
+        switch value {
+        case is NSNull: self = .null
+        case let text as String: self = .string(text)
+        case let number as NSNumber:
+            if CFGetTypeID(number) == CFBooleanGetTypeID() { self = .bool(number.boolValue); return }
+            let double = number.doubleValue
+            guard double.isFinite else { return nil }
+            self = .number(double)
+        case let items as [Any]:
+            var result = [ChannelJSON]()
+            result.reserveCapacity(items.count)
+            for item in items {
+                guard let next = ChannelJSON(foundation: item, depth: depth + 1) else { return nil }
+                result.append(next)
+            }
+            self = .array(result)
+        case let fields as [String: Any]:
+            var result = [String: ChannelJSON](minimumCapacity: fields.count)
+            for (key, item) in fields {
+                guard let next = ChannelJSON(foundation: item, depth: depth + 1) else { return nil }
+                result[key] = next
+            }
+            self = .object(result)
+        default: return nil
+        }
+    }
+
+    var foundation: Any {
+        switch self {
+        case .null: NSNull()
+        case .bool(let value): value
+        case .number(let value): value
+        case .string(let value): value
+        case .array(let items): items.map(\.foundation)
+        case .object(let fields): fields.mapValues(\.foundation)
+        }
+    }
+
+    fileprivate func write(to out: inout [UInt8], depth: Int) -> Bool {
+        guard depth <= Self.maxDepth, out.count <= ScriptChannel.maxMessageBytes else { return false }
+        switch self {
+        case .null: out.append(contentsOf: "null".utf8)
+        case .bool(let value): out.append(contentsOf: (value ? "true" : "false").utf8)
+        case .number(let value):
+            guard value.isFinite else { return false }
+            if value == value.rounded(), abs(value) < 9_007_199_254_740_992 {
+                out.append(contentsOf: String(Int64(value)).utf8)
+            } else {
+                out.append(contentsOf: value.description.utf8)
+            }
+        case .string(let value): Self.write(value, to: &out)
+        case .array(let items):
+            out.append(0x5B)
+            for (index, item) in items.enumerated() {
+                if index > 0 { out.append(0x2C) }
+                guard item.write(to: &out, depth: depth + 1) else { return false }
+            }
+            out.append(0x5D)
+        case .object(let fields):
+            out.append(0x7B)
+            for (index, key) in fields.keys.sorted().enumerated() {
+                if index > 0 { out.append(0x2C) }
+                Self.write(key, to: &out)
+                out.append(0x3A)
+                guard fields[key]!.write(to: &out, depth: depth + 1) else { return false }
+            }
+            out.append(0x7D)
+        }
+        return out.count <= ScriptChannel.maxMessageBytes
+    }
+
+    fileprivate static func write(_ text: String, to out: inout [UInt8]) {
+        let hex = Array("0123456789abcdef".utf8)
+        out.append(0x22)
+        for byte in text.utf8 {
+            switch byte {
+            case 0x22, 0x5C: out.append(0x5C); out.append(byte)
+            case 0x0A: out.append(0x5C); out.append(0x6E)
+            case 0x0D: out.append(0x5C); out.append(0x72)
+            case 0x09: out.append(0x5C); out.append(0x74)
+            case 0..<0x20: out.append(contentsOf: [0x5C, 0x75, 0x30, 0x30, hex[Int(byte >> 4)], hex[Int(byte & 15)]])
+            default: out.append(byte)
+            }
+        }
+        out.append(0x22)
+    }
+}
+
+extension ChannelJSON: ExpressibleByNilLiteral, ExpressibleByBooleanLiteral, ExpressibleByIntegerLiteral,
+                       ExpressibleByFloatLiteral, ExpressibleByStringLiteral, ExpressibleByArrayLiteral,
+                       ExpressibleByDictionaryLiteral {
+    init(nilLiteral: ()) { self = .null }
+    init(booleanLiteral value: Bool) { self = .bool(value) }
+    init(integerLiteral value: Int) { self = .number(Double(value)) }
+    init(floatLiteral value: Double) { self = .number(value) }
+    init(stringLiteral value: String) { self = .string(value) }
+    init(arrayLiteral elements: ChannelJSON...) { self = .array(elements) }
+    init(dictionaryLiteral elements: (String, ChannelJSON)...) {
+        self = .object(Dictionary(elements, uniquingKeysWith: { _, last in last }))
+    }
+}
+
+struct ChannelMessage: Equatable, Sendable {
+    let topic: String
+    let data: ChannelJSON
+}
+
+/// Messages between the Mac and the scripted iPhone interface. They travel
+/// as optional records, only on sessions that agreed to `.jsChannel`.
+/// Nothing here throws: bad input is dropped and the session continues.
+enum ScriptChannel {
+    static let tag: UInt8 = 200
+    static let rawTags: ClosedRange<UInt8> = 201...255
+    static let version: UInt8 = 1
+    /// version, flags, then little-endian UInt16 id, index and count.
+    static let headerSize = 8
+    static let maxMessageBytes = 256 * 1024
+    static let maxChunkBytes = ReadingWire.maxExtensionBytes - headerSize
+    static let maxChunks = 1024
+    static let maxTopicBytes = 256
+    static let maxReassembling = 4
+    /// Seconds a partial message may wait for its next chunk.
+    static let timeout = 10.0
+    static let bytesPerSecond = 64.0 * 1024
+    static let burstBytes = 256.0 * 1024
+    static let maxFeatures = 32
+
+    static func carries(_ tag: UInt8) -> Bool { tag >= Self.tag }
+
+    static var now: Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
+
+    /// `js.` followed by 1 to 40 of a-z, 0-9, `.` and `-`.
+    static func isFeature(_ name: String) -> Bool {
+        let bytes = Array(name.utf8)
+        guard (4...43).contains(bytes.count), bytes.starts(with: "js.".utf8) else { return false }
+        return bytes.dropFirst(3).allSatisfy {
+            (97...122).contains($0) || (48...57).contains($0) || $0 == 46 || $0 == 45
+        }
+    }
+
+    /// Valid, distinct names in their given order.
+    static func features(_ names: [String]) -> [String] {
+        var seen = Set<String>()
+        return Array(names.filter { isFeature($0) && seen.insert($0).inserted }.prefix(maxFeatures))
+    }
+
+    static func encode(topic: String, data: ChannelJSON) -> Data? {
+        guard (1...maxTopicBytes).contains(topic.utf8.count) else { return nil }
+        var out = Array(#"{"topic":"#.utf8)
+        ChannelJSON.write(topic, to: &out)
+        out.append(contentsOf: #","data":"#.utf8)
+        guard data.write(to: &out, depth: 0) else { return nil }
+        out.append(0x7D)
+        return out.count <= maxMessageBytes ? Data(out) : nil
+    }
+
+    static func decode(_ payload: Data) -> ChannelMessage? {
+        guard !payload.isEmpty, payload.count <= maxMessageBytes,
+              String(validating: payload, as: UTF8.self) != nil,
+              let parsed = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+              let topic = parsed["topic"] as? String, (1...maxTopicBytes).contains(topic.utf8.count),
+              let body = parsed["data"], let data = ChannelJSON(foundation: body)
+        else { return nil }
+        return ChannelMessage(topic: topic, data: data)
+    }
+
+    static func chunk(id: UInt16, index: UInt16, count: UInt16, _ bytes: Data) -> Data {
+        var record = Data(capacity: headerSize + bytes.count)
+        record.append(version)
+        record.append(0)
+        for field in [id, index, count] {
+            record.append(UInt8(truncatingIfNeeded: field))
+            record.append(UInt8(truncatingIfNeeded: field >> 8))
+        }
+        record.append(bytes)
+        return record
+    }
+
+    /// Splits one encoded message into records for tag 200.
+    static func chunks(_ payload: Data, id: UInt16, size: Int = maxChunkBytes) -> [Data]? {
+        guard !payload.isEmpty, payload.count <= maxMessageBytes, (1...maxChunkBytes).contains(size) else { return nil }
+        let count = (payload.count + size - 1) / size
+        guard count <= maxChunks else { return nil }
+        return (0..<count).map { index in
+            let start = payload.startIndex + index * size
+            return chunk(id: id, index: UInt16(index), count: UInt16(count),
+                         payload[start..<min(start + size, payload.endIndex)])
+        }
+    }
+
+    struct Reassembler: Sendable {
+        private struct Partial {
+            let id: UInt16
+            let count: UInt16
+            var next: UInt16
+            var updated: Double
+            var bytes: Data
+        }
+        private var partials = [Partial]()
+        var pending: Int { partials.count }
+
+        init() {}
+
+        /// Returns the payload once its last chunk arrives.
+        mutating func receive(_ record: Data, now: Double = ScriptChannel.now) -> Data? {
+            partials.removeAll { now - $0.updated > timeout }
+            guard record.count > headerSize, record.count <= ReadingWire.maxExtensionBytes else { return nil }
+            let head = [UInt8](record.prefix(headerSize))
+            func field(_ at: Int) -> UInt16 { UInt16(head[at]) | UInt16(head[at + 1]) << 8 }
+            let id = field(2), index = field(4), count = field(6)
+            let slot = partials.firstIndex { $0.id == id }
+            guard head[0] == version, head[1] == 0, count >= 1, Int(count) <= maxChunks, index < count else {
+                if let slot { partials.remove(at: slot) }
+                return nil
+            }
+            let bytes = record.dropFirst(headerSize)
+            if index == 0 {
+                if let slot { partials.remove(at: slot) }
+                if count == 1 { return Data(bytes) }
+                // The oldest partial message is the likeliest to be abandoned.
+                if partials.count == maxReassembling { partials.removeFirst() }
+                partials.append(Partial(id: id, count: count, next: 1, updated: now, bytes: Data(bytes)))
+                return nil
+            }
+            guard let slot else { return nil }
+            guard partials[slot].count == count, partials[slot].next == index,
+                  partials[slot].bytes.count + bytes.count <= maxMessageBytes else {
+                partials.remove(at: slot)
+                return nil
+            }
+            partials[slot].bytes.append(bytes)
+            partials[slot].next += 1
+            partials[slot].updated = now
+            guard partials[slot].next == count else { return nil }
+            return partials.remove(at: slot).bytes
+        }
+    }
+
+    /// Outgoing records of one session, admitted whole and released one at a time.
+    struct Outbox: Sendable {
+        struct Record: Equatable, Sendable {
+            let tag: UInt8
+            let body: Data
+        }
+        /// Keeps a flood of tiny messages from crowding out samples.
+        static let maxQueued = 256
+        static let minimumCost = 256
+
+        private var queue = [Record]()
+        private var head = 0
+        private var allowance = burstBytes
+        private var refilled: Double?
+        private var nextID: UInt16 = 0
+        var chunkSize = maxChunkBytes
+        var maxRawBytes = ReadingWire.maxExtensionBytes
+
+        init(chunkSize: Int = maxChunkBytes, maxRawBytes: Int = ReadingWire.maxExtensionBytes) {
+            self.chunkSize = chunkSize
+            self.maxRawBytes = maxRawBytes
+        }
+
+        var count: Int { queue.count - head }
+        var isEmpty: Bool { count == 0 }
+
+        private mutating func admit(_ records: Int, bytes: Int, now: Double) -> Bool {
+            if let refilled { allowance = min(burstBytes, allowance + max(0, now - refilled) * bytesPerSecond) }
+            refilled = now
+            let cost = Double(max(bytes, Self.minimumCost))
+            guard count + records <= Self.maxQueued, cost <= allowance else { return false }
+            allowance -= cost
+            return true
+        }
+
+        mutating func enqueue(message payload: Data, now: Double = ScriptChannel.now) -> Bool {
+            guard let parts = chunks(payload, id: nextID, size: chunkSize),
+                  admit(parts.count, bytes: payload.count, now: now) else { return false }
+            nextID &+= 1
+            queue.append(contentsOf: parts.map { Record(tag: tag, body: $0) })
+            return true
+        }
+
+        /// One record as given. Tag 200 is accepted for callers that chunk themselves.
+        mutating func enqueue(tag: UInt8, body: Data, now: Double = ScriptChannel.now) -> Bool {
+            guard carries(tag), body.count <= (tag == ScriptChannel.tag ? ReadingWire.maxExtensionBytes : maxRawBytes),
+                  admit(1, bytes: body.count, now: now) else { return false }
+            queue.append(Record(tag: tag, body: Data(body)))
+            return true
+        }
+
+        mutating func next() -> Record? {
+            guard head < queue.count else { return nil }
+            let record = queue[head]
+            head += 1
+            if head == queue.count { queue.removeAll(keepingCapacity: true); head = 0 }
+            else if head > 64 { queue.removeFirst(head); head = 0 }
+            return record
+        }
+    }
+}
+
+extension ProtocolOffer {
+    /// This offer with valid script features appended.
+    func adding(scriptFeatures names: [String]) -> ProtocolOffer {
+        var offer = self
+        offer.features += ScriptChannel.features(names).filter { !features.contains($0) }
+        return offer
     }
 }

@@ -85,6 +85,7 @@ private enum PhoneLoopback {
             try checkContinuous(phone)
             try checkRememberedMac()
             try checkNegotiation()
+            try checkScriptChannel()
             print("Phone stream passed mesh, pairing, early release, long hold, caption and revocation checks.")
         } catch {
             print("Phone loopback failed. \(error)")
@@ -221,7 +222,7 @@ private enum PhoneLoopback {
             try mac.expect(.allowCaptions)
             try wait(for: .restoring(request))
             try mac.write(mac.channel.negotiate())
-            try mac.expect(.negotiate(.current))
+            try mac.expect(.negotiate(plainOffer))
             return mac
         }
 
@@ -259,6 +260,189 @@ private enum PhoneLoopback {
         newer.hangUp()
         try wait(for: .updateRequired(refusal))
         print("Negotiation, settings, unknown messages and the update requirement passed")
+    }
+
+    /// Without a script interface the phone offers what earlier builds did.
+    private static let plainOffer = ProtocolOffer(features: ["continuous", "settings"])
+
+    private final class Observed: Sendable {
+        let sessions = Mutex([(ProtocolAgreement?, Bool)]())
+        let settings = Mutex([PhoneSettings]())
+        let records = Mutex([(UInt8, Data)]())
+        let events = Mutex([PhoneStreamEvent]())
+
+        var hooks: PhoneStreamHooks {
+            PhoneStreamHooks(
+                extraFeatures: ["jsChannel", "js.demo", "continuous", "bogus"],
+                onSession: { agreement, legacy in self.sessions.withLock { $0.append((agreement, legacy)) } },
+                onSettings: { value in self.settings.withLock { $0.append(value) } },
+                onExtension: { tag, body in self.records.withLock { $0.append((tag, body)) } },
+                onEvent: { event in self.events.withLock { $0.append(event) } })
+        }
+        func take() -> [PhoneStreamEvent] { events.withLock { defer { $0 = [] }; return $0 } }
+    }
+
+    private static func checkScriptChannel() throws {
+        let seen = Observed()
+        let phone = PhoneStream { update in
+            state.withLock { $0 = update }
+        } onCaption: { _ in }
+        phone.attach(seen.hooks)
+        let offered = ProtocolOffer.current.adding(scriptFeatures: ["js.demo"])
+        func connect(_ offer: ProtocolOffer?) throws -> Viewer {
+            phone.start()
+            try wait(for: .listening)
+            let mac = try Viewer(offer: offer)
+            try wait(for: .connected)
+            try mac.write(mac.channel.hello())
+            try mac.expect(.hello(studyMode: false))
+            guard case .confirm(_, let request) = state.withLock({ $0 }) else { throw Failure("Missing approval") }
+            try mac.channel.confirmPairing()
+            precondition(!phone.sendExtension(tag: 201, body: Data()))
+            phone.allowReading(request)
+            try mac.expect(.allowCaptions)
+            if offer != nil {
+                try wait(for: .restoring(request))
+                try mac.write(mac.channel.negotiate())
+                try mac.expect(.negotiate(offered))
+                precondition(!phone.sendExtension(tag: 201, body: Data()))
+            }
+            return mac
+        }
+        func stop() throws {
+            phone.stop()
+            try wait(for: .stopped)
+            let last = seen.sessions.withLock { $0.last }
+            precondition(last != nil && last!.0 == nil && !last!.1)
+            precondition(!phone.sendExtension(tag: 201, body: Data()))
+        }
+        func until(_ line: Int = #line, _ condition: () -> Bool) throws {
+            for _ in 0..<600 {
+                if condition() { return }
+                usleep(5_000)
+            }
+            throw Failure("Timed out at test line \(line).")
+        }
+
+        // A Mac from before negotiation.
+        _ = try connect(nil)
+        try wait(for: .reading(sharing: false))
+        precondition(seen.sessions.withLock { $0.count == 1 && $0[0].0 == nil && $0[0].1 })
+        precondition(!phone.sendExtension(tag: 201, body: Data()))
+        try stop()
+
+        // A negotiating Mac without the channel.
+        let older = try connect(plainOffer)
+        try older.send(.ready)
+        try wait(for: .reading(sharing: false))
+        precondition(older.channel.agreement?.features == ["continuous", "settings"])
+        precondition(!phone.sendExtension(tag: 201, body: Data()) && !phone.sendChannel(Data("{}".utf8)))
+        try older.send(.unknown(tag: 200, body: ScriptChannel.chunk(id: 0, index: 0, count: 1, Data("{}".utf8))))
+        try older.send(.unknown(tag: 220, body: Data([1])))
+        try older.send(.begin(5, studyMode: false))
+        try wait(for: .reading(sharing: true))
+        precondition(seen.records.withLock { $0.isEmpty })
+        try stop()
+        precondition(seen.take() == [.began(phoneStarted: false, continuous: true), .ended])
+
+        let mac = try connect(ProtocolOffer.current.adding(scriptFeatures: ["js.demo", "js.other"]))
+        let settings = PhoneSettings(values: ["later": 3])
+        try mac.send(.settings(settings))
+        try mac.send(.ready)
+        try wait(for: .reading(sharing: false))
+        precondition(mac.channel.agreement?.features == ["continuous", "settings", "jsChannel", "js.demo"])
+        precondition(seen.sessions.withLock { $0.last?.0?.features == mac.channel.agreement?.features })
+        precondition(seen.settings.withLock { $0 == [settings] })
+
+        // Invalid requests are refused and leave the session alone.
+        for tag: UInt8 in [0, 3, 17, 128, 129, 199] { precondition(!phone.sendExtension(tag: tag, body: Data())) }
+        precondition(!phone.sendExtension(tag: 201, body: Data(count: ReadingWire.maxExtensionBytes + 1)))
+        precondition(!phone.sendChannel(Data()) && !phone.sendChannel(Data(count: ScriptChannel.maxMessageBytes + 1)))
+
+        // The largest message crosses in both directions.
+        let overhead = ScriptChannel.encode(topic: "big", data: "")!.count
+        let text = String(repeating: "0123456789abcdef", count: ScriptChannel.maxMessageBytes / 16)
+        let value = ChannelJSON.string(String(text.prefix(ScriptChannel.maxMessageBytes - overhead)))
+        let payload = ScriptChannel.encode(topic: "big", data: value)!
+        precondition(payload.count == ScriptChannel.maxMessageBytes)
+        precondition(phone.sendChannel(payload))
+        precondition(!phone.sendChannel(payload), "The burst allowance is spent")
+        var inbox = ScriptChannel.Reassembler()
+        var arrived: Data?
+        while arrived == nil {
+            guard case .unknown(ScriptChannel.tag, let body) = try mac.channel.receive(mac.readControl()) else {
+                throw Failure("Expected a channel record.")
+            }
+            arrived = inbox.receive(body)
+        }
+        precondition(arrived == payload && ScriptChannel.decode(arrived!) == ChannelMessage(topic: "big", data: value))
+
+        try mac.send(.unknown(tag: 150, body: Data([9])))
+        let parts = ScriptChannel.chunks(payload, id: 7)!
+        for part in parts { try mac.send(.unknown(tag: ScriptChannel.tag, body: part)) }
+        try mac.send(.unknown(tag: 255, body: Data([1, 2, 3])))
+        try until { seen.records.withLock { $0.count } >= parts.count + 1 }
+        let records = seen.records.withLock { $0 }
+        precondition(records.count == parts.count + 1 && records.last! == (255, Data([1, 2, 3])))
+        var back: Data?
+        for (tag, body) in records.dropLast() {
+            precondition(tag == ScriptChannel.tag)
+            back = inbox.receive(body)
+        }
+        precondition(back == payload)
+
+        // Samples keep their order and cadence while channel records flow.
+        try mac.send(.begin(31, studyMode: false))
+        try wait(for: .reading(sharing: true))
+        guard let token = phone.visualRequest() else { throw Failure("Missing active hold.") }
+        usleep(300_000)
+        var expected: UInt64 = 0, queued = 0, delivered = 0
+        let start = ScriptChannel.now
+        var worst = 0.0
+        let total = 60
+        for i in 0..<total {
+            let due = start + Double(i) * 0.04
+            while ScriptChannel.now < due { usleep(1_000) }
+            let sent = ScriptChannel.now
+            phone.sendVisual(token, 100 + Double(i) * 0.04, 2, pair)
+            for _ in 0..<4 where phone.sendExtension(tag: 210, body: Data(count: 512)) { queued += 1 }
+            try mac.send(.unknown(tag: 211, body: Data(count: 512)))
+            while expected == UInt64(i) {
+                switch try mac.channel.receive(mac.readControl()) {
+                case .unknown(210, _): delivered += 1
+                case let .sample(31, sequence, time, _, _):
+                    precondition(sequence == expected && time == 100 + Double(i) * 0.04)
+                    expected += 1
+                default: throw Failure("Unexpected record during a loaded reading.")
+                }
+            }
+            worst = max(worst, ScriptChannel.now - sent)
+        }
+        precondition(delivered > 0 && worst < 0.5, "Sample delayed \(worst) s")
+        try mac.send(.stop(31))
+        while true {
+            let next = try mac.channel.receive(mac.readControl())
+            if next == .end(31) { break }
+            guard case .unknown(210, _) = next else { throw Failure("Loaded reading was rejected.") }
+            delivered += 1
+        }
+        try mac.send(.caption(holdID: 31, text: "Done", final: true))
+        try mac.send(.ready)
+        try wait(for: .reading(sharing: false))
+        let events = seen.take()
+        precondition(events.first == .began(phoneStarted: false, continuous: true))
+        precondition(Array(events.suffix(2)) == [.ended, .caption(final: true)])
+        guard case let .stats(fps, samples, dropped, _) = events[events.count - 3] else { throw Failure("No stats") }
+        precondition(samples == total && dropped == 0 && abs(fps - 25) < 0.01)
+
+        // Observers attached late still learn about the session.
+        let late = Observed()
+        phone.attach(late.hooks)
+        try until { late.settings.withLock { $0 == [settings] } }
+        precondition(late.sessions.withLock { $0.count == 1 && $0[0].0 != nil })
+        phone.stop()
+        try wait(for: .stopped)
+        print("Script channel, 256 KiB round trip, refusals and cadence under load passed (\(queued) records)")
     }
 
     private static func checkRememberedMac() throws {
