@@ -9,7 +9,11 @@ import SwiftUI
     static let available = true
     private static var symbol: Symbol? { preview.symbol }
     #else
-    static var available: Bool { symbol != nil }
+    static var available: Bool { legacy != nil }
+    /// The install link for the iPhone app, when this build has one.
+    static let install = InstallLink.configured
+    static let installSymbol: Symbol? = install.flatMap { render($0.url.absoluteString) }
+    private static let symbol: Symbol? = legacy ?? installSymbol
     #endif
     static var points: [CGPoint] { symbol?.centers ?? [] }
 
@@ -31,7 +35,7 @@ import SwiftUI
                         .shadow(color: .black.opacity(dark ? 0 : 0.055), radius: 8, y: 3)
                 }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Scan with your iPhone to open LipSync.")
+                .accessibilityLabel(Self.label)
                 .accessibilityAddTraits(.isImage)
         } else {
             #if LIPSYNC_CLIP_PREVIEW
@@ -43,7 +47,11 @@ import SwiftUI
     }
 
     #if !LIPSYNC_CLIP_PREVIEW
-    private static let symbol: Symbol? = {
+    private static var label: String {
+        if legacy == nil, let install { return "QR code. Scan with your iPhone to get \(PairingChannel.current.appName) from \(install.storeName)." }
+        return "Scan with your iPhone to open LipSync."
+    }
+    private static let legacy: Symbol? = {
         var link = Bundle.main.object(forInfoDictionaryKey: "LipSyncClipURL") as? String
         #if DEBUG
         link = ProcessInfo.processInfo.environment["LIPSYNC_CLIP_URL"] ?? link
@@ -53,6 +61,8 @@ import SwiftUI
               url.user() == nil, url.password() == nil else { return nil }
         return render(link)
     }()
+    #else
+    private static let label = "Scan with your iPhone to open LipSync."
     #endif
 
     static func render(_ link: String) -> Symbol? {

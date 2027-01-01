@@ -12,7 +12,7 @@ build() {
         -module-cache-path "$work/cache" "$@" -o "$work/$out"
     "$work/$out"
 }
-build session Shared/FaceFrame.swift Shared/ReadingWire.swift Shared/PairingStore.swift \
+build session Shared/FaceFrame.swift Shared/ReadingWire.swift Shared/PairingStore.swift Shared/NearbyPairing.swift \
     Mac/ReadingSession.swift Mac/WindowJoiner.swift Mac/SelfImprovement.swift Mac/TypedText.swift Tools/SelfImprovementCheck.swift
 build reader Shared/ReadingWire.swift Mac/ReaderProcess.swift Mac/SelfImprovement.swift \
     Tools/ReaderLearningCheck.swift

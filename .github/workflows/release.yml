@@ -21,6 +21,7 @@ env:
   LIPSYNC_RELEASES_REPO: ${{ vars.LIPSYNC_RELEASES_REPO }}
   LIPSYNC_BUNDLE_ID_PREFIX: ${{ vars.LIPSYNC_BUNDLE_ID_PREFIX }}
   LIPSYNC_XCODE_VERSION: ${{ vars.LIPSYNC_XCODE_VERSION }}
+  LIPSYNC_APP_STORE_URL: ${{ vars.LIPSYNC_APP_STORE_URL }}
   SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
   APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID || secrets.APPLE_TEAM_ID }}
   VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}

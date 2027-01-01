@@ -53,6 +53,17 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(c.bundle_id("lab"), "com.local.lipsync.viewer.lab")
         self.assertFalse(c.bundle_id("release").startswith("com.local"))
 
+    def test_app_store_url(self):
+        store, beta = "https://apps.apple.com/us/app/lipsync/id123", "https://testflight.apple.com/join/AbC123"
+        c = config(LIPSYNC_APP_STORE_URL=store)
+        self.assertEqual(c.app_store_url("release"), store)
+        self.assertEqual(c.app_store_url("lab"), "")
+        self.assertEqual(config(LIPSYNC_LAB_APP_STORE_URL=beta).app_store_url("lab"), beta)
+        for bad in ("http://apps.apple.com/app/id1", "https://example.com/app/id1", "https://apps.apple.com/",
+                    "https://apps.apple.com.evil.io/id1", "https://testflight.apple.com/other"):
+            with self.assertRaises(lb.Failure):
+                config(LIPSYNC_APP_STORE_URL=bad).app_store_url("release")
+
     def test_rejects_bad_values(self):
         for env, call in (({"SPARKLE_PUBLIC_KEY": "nope"}, lambda c: c.public_key("release")),
                           ({"LIPSYNC_RELEASES_REPO": "nope"}, lambda c: c.repo),
@@ -82,6 +93,11 @@ class StampTests(unittest.TestCase):
         self.assertEqual(info["CFBundleVersion"], "9")
         self.assertNotIn("LipSyncClipURL", info)
         self.assertNotIn("LipSyncDevModels", info)
+
+    def test_app_store_url(self):
+        url = "https://apps.apple.com/app/id1"
+        self.assertEqual(lb.stamp({}, "release", "a.b", "1.0.0", "1", app_store=url)["LipSyncAppStoreURL"], url)
+        self.assertNotIn("LipSyncAppStoreURL", lb.stamp({"LipSyncAppStoreURL": url}, "lab", "a.b", "1.0.0", "1"))
 
     def test_release_refuses_clip_preview(self):
         with self.assertRaises(lb.Failure):

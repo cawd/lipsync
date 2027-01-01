@@ -7,6 +7,13 @@ protocol ReadingReceiver: AnyObject {
     func resetConnection()
 }
 
+/// A route that looks for iPhones waiting to pair.
+@MainActor
+protocol PairingReceiver: ReadingReceiver {
+    /// Drops this iPhone and leaves it alone for the rest of the search.
+    func skipPeer()
+}
+
 /// A single authenticated session owns the live draft. Only an
 /// acknowledged, complete hold is typed. An interrupted hold keeps the
 /// text it had already finished.
@@ -108,6 +115,16 @@ final class ReadingSession {
     @ObservationIgnored private var channel: ReadingChannel?
     @ObservationIgnored private var enrollment: (key: Data, deadline: ContinuousClock.Instant)?
     private var pendingResume: ReadingChannel?
+    // Committed pairing with a nearby iPhone. See NearbyPairing.
+    private(set) var seeksPhone = false
+    private(set) var pairingNotice: String?
+    @ObservationIgnored private var skipReason: String?
+    @ObservationIgnored private var exchange: NearbyPairing?
+    @ObservationIgnored var pairingLimiter = PairingLimiter.shared
+    @ObservationIgnored var macIdentity = MacIdentity(name: "Mac")
+    @ObservationIgnored var approvalTime = Duration.seconds(90)
+    /// The search ended without a pairing. The route should close.
+    @ObservationIgnored var onSearchEnded: () -> Void = {}
     var reconnecting: Bool { pendingResume != nil }
     private let pairingStore: (any PairingStore)?
     private(set) var remembersPhone = false
@@ -286,6 +303,161 @@ final class ReadingSession {
     func endPairingSearch() {
         pairingAllowed = false
         enrollment = nil
+        endSeeking()
+    }
+
+    // MARK: Nearby pairing
+
+    static let cancelledOnPhone = "Pairing was cancelled on your iPhone."
+    static let declinedOnPhone = "Your iPhone skipped this Mac. Try again to pair with it."
+
+    func seekPhone() {
+        guard phase == .off else { return }
+        pairingAllowed = false
+        message = nil
+        pairingNotice = nil
+        exchange = nil
+        seeksPhone = true
+    }
+
+    private func endSeeking() {
+        exchange = nil
+        if seeksPhone { seeksPhone = false }
+        if pairingNotice != nil { pairingNotice = nil }
+        skipReason = nil
+    }
+
+    /// Connected to an iPhone that is waiting to pair.
+    func greetPhone() {
+        guard seeksPhone, phase == .off else { return }
+        if let wait = pairingLimiter.wait() { return stopSeeking(nil, PairingLimiter.message(wait: wait)) }
+        let next = NearbyPairing(role: .mac, offer: protocolOffer, mac: macIdentity)
+        guard let greeting = try? next.greet(), receiver?.sendControl(greeting) == true else {
+            return dropPhone()
+        }
+        exchange = next
+        schedule(.seconds(8)) { $0.dropPhone() }
+    }
+
+    /// The user left setup on this Mac.
+    func cancelSeeking() {
+        guard seeksPhone else { return }
+        if let exchange { _ = receiver?.sendControl(exchange.end(.cancelled)) }
+        endSeeking()
+        timer?.cancel()
+        channel = nil
+        phoneRequestedPairing = false
+        disable()
+    }
+
+    /// Moves on to another iPhone nearby.
+    func skipPhone() {
+        guard seeksPhone, case .pairing = phase, let exchange else { return }
+        _ = receiver?.sendControl(exchange.end(.declined))
+        skipReason = "No other iPhone is ready to pair."
+        dropPhone(skip: true, notice: "Looking for another iPhone.")
+    }
+
+    private func dropPhone(skip: Bool = false, notice: String? = nil) {
+        timer?.cancel()
+        exchange = nil
+        channel = nil
+        approvedOnMac = false
+        approvedOnPhone = false
+        phase = .off
+        if let notice { pairingNotice = notice }
+        if skip, let route = receiver as? any PairingReceiver { route.skipPeer() }
+        else { receiver?.resetConnection() }
+    }
+
+    private func stopSeeking(_ reason: NearbyPairing.End?, _ text: String) {
+        if let reason, let exchange { _ = receiver?.sendControl(exchange.end(reason)) }
+        endSeeking()
+        timer?.cancel()
+        // Closing the route lets the last packet through.
+        channel = nil
+        phoneRequestedPairing = false
+        disable(text)
+        onSearchEnded()
+    }
+
+    private func phoneEnded(_ reason: NearbyPairing.End) {
+        switch reason {
+        case .cancelled: stopSeeking(nil, Self.cancelledOnPhone)
+        case .declined:
+            skipReason = Self.declinedOnPhone
+            dropPhone(skip: true, notice: "Looking for another iPhone.")
+        case .busy: dropPhone(notice: "An iPhone nearby is pairing with another Mac.")
+        case .limited:
+            skipReason = "That iPhone has had too many pairing attempts. Try again later."
+            dropPhone(skip: true)
+        case .timedOut: stopSeeking(nil, "Pairing timed out. Try again.")
+        case .cameraDenied:
+            stopSeeking(nil, "Allow camera access for \(PairingChannel.current.appName) in Settings on your iPhone, then try again.")
+        case .failed: stopSeeking(nil, "Your iPhone couldn’t finish pairing. Try again.")
+        }
+    }
+
+    /// Every iPhone in reach was skipped.
+    func noOtherPhone() {
+        guard seeksPhone, phase == .off, exchange == nil else { return }
+        stopSeeking(nil, skipReason ?? "No other iPhone is ready to pair.")
+    }
+
+    /// Returns true when the packet belonged to this search.
+    private func receiveSeeking(_ payload: Data) -> Bool {
+        guard seeksPhone else { return false }
+        if let exchange, NearbyPairing.isEnd(payload) {
+            if let reason = exchange.endReason(payload) { phoneEnded(reason) }
+            else if phase != .preparing { dropPhone(skip: true) }
+            return true
+        }
+        if phase == .preparing { return false }
+        guard let exchange else {
+            dropPhone()
+            return true
+        }
+        do {
+            if NearbyPairing.isCommitment(payload) {
+                let reply = try exchange.reveal(after: payload)
+                // From here the other side can learn the code.
+                guard pairingLimiter.record() else {
+                    _ = receiver?.sendControl(NearbyPairing.end(.limited))
+                    stopSeeking(nil, PairingLimiter.message(wait: pairingLimiter.wait()))
+                    return true
+                }
+                guard receiver?.sendControl(reply) == true else { dropPhone(); return true }
+                schedule(.seconds(8)) {
+                    $0.skipReason = "Your iPhone didn’t respond. Try again."
+                    $0.dropPhone(skip: true)
+                }
+            } else if NearbyPairing.isOpening(payload) {
+                try exchange.accept(opening: payload)
+                guard let code = exchange.code else { throw NearbyPairing.Failure.unexpected }
+                channel = exchange.channel
+                approvedOnMac = false
+                approvedOnPhone = false
+                pairingNotice = nil
+                phase = .pairing(code)
+                schedule(approvalTime) { $0.stopSeeking(.timedOut, "Pairing timed out. Try again.") }
+            } else {
+                try exchange.acceptApproval(payload)
+                approvedOnPhone = true
+                finishSeeking(exchange)
+            }
+        } catch {
+            // Includes any attempt to fall back to the older exchange.
+            skipReason = "Couldn’t verify that iPhone. Try again."
+            dropPhone(skip: true)
+        }
+        return true
+    }
+
+    private func finishSeeking(_ exchange: NearbyPairing) {
+        guard exchange.isComplete else { return }
+        timer?.cancel()
+        phoneRequestedPairing = true
+        prepare(resuming: exchange.channel)
     }
 
     // A freshly launched Clip must prove this specific invitation. Never
@@ -407,6 +579,17 @@ final class ReadingSession {
     // A nearby phone is also an input device. A new relationship requires
     // approval on this Mac as well as on that phone, in either order.
     func approveNearby(code: String) {
+        if seeksPhone {
+            guard phase == .pairing(code), let exchange, !exchange.approvedHere else { return }
+            guard let approval = try? exchange.approve(), receiver?.sendControl(approval) == true else {
+                return stopSeeking(nil, "The connection was interrupted. Try again.")
+            }
+            approvedOnMac = true
+            // The iPhone may still be asking for camera access.
+            schedule(approvalTime + .seconds(30)) { $0.stopSeeking(.timedOut, "Pairing timed out. Try again.") }
+            finishSeeking(exchange)
+            return
+        }
         guard nearby, pairingAllowed, phase == .pairing(code), let channel else { return }
         approvedOnMac = true
         if approvedOnPhone { prepareApprovedPair(channel) }
@@ -431,6 +614,7 @@ final class ReadingSession {
 
     private func becomeReady() {
         phase = .ready
+        if exchange != nil { pairingLimiter.reset() }
         if let savedNotice {
             insertionIssue = savedNotice
             stoppedEarly = true
@@ -458,7 +642,7 @@ final class ReadingSession {
         saveInterrupted()
         let pairedOrPending = channel != nil
         if phoneRequestedPairing {
-            _ = receiver?.sendControl(ReadingWire.pairingUnavailable())
+            _ = receiver?.sendControl(exchange?.end(.failed) ?? ReadingWire.pairingUnavailable())
             phoneRequestedPairing = false
         }
         phase = .off
@@ -487,7 +671,11 @@ final class ReadingSession {
             reader.retire()
         }
         discardFrames()
-        if pairedOrPending { receiver?.resetConnection() }
+        if seeksPhone {
+            endSeeking()
+            if reason == Self.connectionEnded { message = "The connection was interrupted. Try again." }
+            onSearchEnded()
+        } else if pairedOrPending { receiver?.resetConnection() }
     }
 
     private func expireIdleReader() {
@@ -534,6 +722,16 @@ final class ReadingSession {
     static let connectionEnded = "Connection ended."
 
     func disconnected() {
+        if seeksPhone && phase != .preparing {
+            // A drop before both approved. Keep looking.
+            timer?.cancel()
+            exchange = nil
+            channel = nil
+            approvedOnMac = false
+            approvedOnPhone = false
+            phase = .off
+            return
+        }
         if pendingResume != nil { timer?.cancel() }
         pendingResume = nil
         generation = nil
@@ -566,6 +764,7 @@ final class ReadingSession {
     }
 
     func receive(_ payload: Data, arrival: ContinuousClock.Instant = .now) {
+        if receiveSeeking(payload) { return }
         if phase == .off, ReadingWire.isResumeOffer(payload) {
             let candidate = ReadingChannel(role: .mac, offer: protocolOffer)
             pendingResume = nil

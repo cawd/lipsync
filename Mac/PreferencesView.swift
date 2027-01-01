@@ -268,7 +268,7 @@ struct PreferencesView: View {
         switch viewer.link {
         case .disconnected: "Connect your iPhone to use the preview."
         case .waitingForApp: "Open LipSync on your iPhone."
-        case .waitingForConnect: "Tap Connect to Mac on your iPhone."
+        case .waitingForConnect: viewer.findsNearby && viewer.nearby ? "Open LipSync on your iPhone." : "Tap Connect to Mac on your iPhone."
         case .connected: "Face your iPhone"
         case .error(let message): message
         }

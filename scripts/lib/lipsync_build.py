@@ -172,6 +172,16 @@ class Config(dict):
             return f"https://github.com/{self.repo}/releases/download/{self.lab_tag}/appcast.xml"
         return f"https://github.com/{self.repo}/releases/latest/download/appcast.xml"
 
+    def app_store_url(self, channel):
+        # Channels can't pair with each other, so lab never falls back.
+        name = "LIPSYNC_LAB_APP_STORE_URL" if channel == "lab" else "LIPSYNC_APP_STORE_URL"
+        url = self.get(name)
+        if url and (len(url.encode()) > 512 or not re.fullmatch(
+                r"https://(apps\.apple\.com/[\w./%-]*id\d+(\?[\w=&%.-]*)?|testflight\.apple\.com/join/[A-Za-z0-9]+)",
+                url, re.ASCII)):
+            raise Failure(f"{name} must be an App Store or TestFlight link, got {url!r}")
+        return url
+
     def public_key(self, channel):
         key = (self.get("SPARKLE_LAB_PUBLIC_KEY") if channel == "lab" else "") or self.get("SPARKLE_PUBLIC_KEY")
         if key:
@@ -218,17 +228,19 @@ def default_build():
 
 # ---------------------------------------------------------------- Info.plist
 
-def stamp(info, channel, bundle_id, version, build, feed="", key="", commit="", dev_models=""):
+def stamp(info, channel, bundle_id, version, build, feed="", key="", commit="", dev_models="", app_store=""):
     info = dict(info)
     name = CHANNELS[channel]
     info.update(CFBundleIdentifier=bundle_id, CFBundleName=name, CFBundleDisplayName=name,
                 CFBundleShortVersionString=version, CFBundleVersion=build, LipSyncChannel=channel)
-    for stale in ("SUFeedURL", "SUPublicEDKey", "LipSyncDevModels", "LipSyncCommit"):
+    for stale in ("SUFeedURL", "SUPublicEDKey", "LipSyncDevModels", "LipSyncCommit", "LipSyncAppStoreURL"):
         info.pop(stale, None)
     if feed and key:
         info.update(SUFeedURL=feed, SUPublicEDKey=key)
     if commit:
         info["LipSyncCommit"] = commit
+    if app_store:
+        info["LipSyncAppStoreURL"] = app_store
     if channel == "release":
         # A static clip link switches first-time setup to the legacy USB path.
         info.pop("LipSyncClipURL", None)
@@ -808,6 +820,7 @@ def git_commit():
 def assemble(config, args, channel, version, build, updates, dev_models=""):
     flags = args.flag or []
     check_flags(channel, flags)
+    app_store = config.app_store_url(channel)
     BUILD.mkdir(parents=True, exist_ok=True)
     built = xcode_build(getattr(args, "configuration", "Release"), flags)
     folder = BUILD / channel
@@ -818,7 +831,7 @@ def assemble(config, args, channel, version, build, updates, dev_models=""):
     plist = app / "Contents/Info.plist"
     key = config.public_key(channel) if updates else ""
     write_plist(plist, stamp(read_plist(plist), channel, config.bundle_id(channel), version, build,
-                             config.feed_url(channel) if key else "", key, git_commit(), dev_models))
+                             config.feed_url(channel) if key else "", key, git_commit(), dev_models, app_store))
     if not getattr(args, "no_engine", False):
         embed_engine(config, app)
     return app
@@ -957,6 +970,7 @@ def cmd_doctor(args):
     for channel in CHANNELS:
         print(f"{CHANNELS[channel]}: {config.bundle_id(channel)}")
         print(f"  feed: {config.feed_url(channel)}")
+        print(f"  iPhone app: {config.app_store_url(channel) or 'no link set'}")
         print(f"  updates: {'configured' if config.public_key(channel) else 'off (no Sparkle public key)'}")
     profile = config.get("LIPSYNC_NOTARY_PROFILE")
     if profile:

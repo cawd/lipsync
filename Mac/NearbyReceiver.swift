@@ -23,18 +23,28 @@ final class NearbyReceiver: Sendable {
         var permissionPending = false
         var pendingSelection = false
         var lastState: USBState?
+        var seeking = false
+        var skipped = Set<String>()
+        var lingering = false
     }
 
     private let queue = DispatchQueue(label: "LipSync.Nearby", qos: .userInitiated)
     private let session = Mutex(Session())
     private let direct: (host: String, port: UInt16)?
     private let autoResume: Bool
+    private let seeks: Bool
+    private let onExhausted: @Sendable () -> Void
     private let onState: @Sendable (USBState) -> Void
     private let onReading: @Sendable (Data) -> Void
 
-    init(direct: (host: String, port: UInt16)? = nil, autoResume: Bool = false,
+    /// With `seeks`, connect only to iPhones waiting to pair until
+    /// `finishedSeeking()`. Otherwise leave those iPhones alone.
+    init(direct: (host: String, port: UInt16)? = nil, autoResume: Bool = false, seeks: Bool = false,
+         onExhausted: @escaping @Sendable () -> Void = {},
          onState: @escaping @Sendable (USBState) -> Void,
          onReading: @escaping @Sendable (Data) -> Void) {
+        self.seeks = seeks
+        self.onExhausted = onExhausted
         self.direct = direct
         self.autoResume = autoResume
         self.onState = onState
@@ -62,6 +72,7 @@ final class NearbyReceiver: Sendable {
         } else {
             session.withLock { state in
                 guard state.browser == nil, state.peer == nil else { return }
+                state.seeking = seeks
                 browse(&state, after: 0)
             }
         }
@@ -100,11 +111,52 @@ final class NearbyReceiver: Sendable {
             (bytes[0] == 192 && bytes[1] == 168)
     }
 
+    private static func name(_ endpoint: NWEndpoint) -> String {
+        if case .service(let name, _, _, _) = endpoint { return name }
+        return "\(endpoint)"
+    }
+
+    static func accepts(_ endpoint: NWEndpoint, seeking: Bool, skipped: Set<String> = []) -> Bool {
+        let name = name(endpoint)
+        guard seeking else { return !NearbyPairing.isPairingService(name) }
+        #if LIPSYNC_LOOPBACK_TEST
+        return !skipped.contains(name)
+        #else
+        return NearbyPairing.isPairingService(name) && !skipped.contains(name)
+        #endif
+    }
+
+    func finishedSeeking() {
+        session.withLock {
+            $0.seeking = false
+            $0.skipped = []
+        }
+    }
+
+    func skipPeer() {
+        guard let peer = session.withLock({ state -> NWConnection? in
+            guard let peer = state.peer else { return nil }
+            state.skipped.insert(Self.name(peer.endpoint))
+            return peer
+        }) else { return }
+        queue.async { [weak self] in self?.disconnected(peer) }
+    }
+
+    /// Gives a final packet time to arrive. The iPhone hangs up after it.
+    private func close(_ peer: NWConnection, lingering: Bool) {
+        guard lingering else { return peer.forceCancel() }
+        peer.stateUpdateHandler = nil
+        peer.receive(minimumIncompleteLength: 1, maximumLength: 4096) { _, _, _, _ in
+            self.queue.asyncAfter(deadline: .now() + 1) { peer.forceCancel() }
+        }
+        queue.asyncAfter(deadline: .now() + 2) { peer.forceCancel() }
+    }
+
     func stop() {
         session.withLock { state in
             state.browser?.cancel()
             state.pathMonitor?.cancel()
-            state.peer?.forceCancel()
+            if let peer = state.peer { close(peer, lingering: state.lingering) }
             state = Session()
         }
     }
@@ -122,6 +174,8 @@ final class NearbyReceiver: Sendable {
         // An unrecognized resume offer can still fall back to manual pairing.
         let declined = packet == ReadingWire.pairingUnavailable() &&
             session.withLock { $0.lastState == .connected }
+        let ending = NearbyPairing.isEnd(packet.dropFirst(ReadingWire.headerSize))
+        if ending { session.withLock { $0.lingering = true } }
         peer.send(content: packet, completion: .contentProcessed { [weak self, weak peer] error in
             if error != nil || declined, let peer { self?.disconnected(peer) }
         })
@@ -140,7 +194,7 @@ final class NearbyReceiver: Sendable {
     private func browse(_ state: inout Session, after delay: Int) {
         let parameters = NWParameters.tcp
         parameters.includePeerToPeer = true
-        let browser = NWBrowser(for: .bonjour(type: "_lipsync._tcp", domain: "local."), using: parameters)
+        let browser = NWBrowser(for: .bonjour(type: PairingChannel.current.serviceType, domain: "local."), using: parameters)
         state.browser = browser
         state.pendingSelection = false
         browser.stateUpdateHandler = { [weak self, weak browser] status in
@@ -166,13 +220,26 @@ final class NearbyReceiver: Sendable {
         }
         browser.browseResultsChangedHandler = { [weak self, weak browser] results, _ in
             guard let self, let browser, !results.isEmpty, session.withLock({ state in
-                guard state.browser === browser, !state.pendingSelection else { return false }
+                guard state.browser === browser, !state.pendingSelection,
+                      results.contains(where: { Self.accepts($0.endpoint, seeking: state.seeking, skipped: state.skipped) })
+                else { return false }
                 state.pendingSelection = true
                 return true
             }) else { return }
             // Collect the first group of results before choosing a phone.
             queue.asyncAfter(deadline: .now() + .milliseconds(200)) { [weak self, weak browser] in
-                if let browser { self?.connect(using: browser, endpoints: browser.browseResults.map(\.endpoint)) }
+                guard let self, let browser else { return }
+                let (seeking, skipped) = session.withLock { ($0.seeking, $0.skipped) }
+                connect(using: browser, endpoints: browser.browseResults.map(\.endpoint).filter {
+                    Self.accepts($0, seeking: seeking, skipped: skipped)
+                })
+            }
+        }
+        if state.seeking && !state.skipped.isEmpty {
+            queue.asyncAfter(deadline: .now() + .seconds(delay + 3)) { [weak self, weak browser] in
+                guard let self, let browser, session.withLock({ $0.browser === browser && !$0.pendingSelection })
+                else { return }
+                onExhausted()
             }
         }
         queue.asyncAfter(deadline: .now() + .seconds(delay)) { [weak self, weak browser] in
@@ -180,8 +247,9 @@ final class NearbyReceiver: Sendable {
             #if LIPSYNC_LOOPBACK_TEST
             // Exercise the production stream against the isolated test phone
             // without advertising to or discovering any actual devices.
-            connect(using: browser, endpoints: [.hostPort(host: .ipv4(.loopback),
-                                                          port: .init(rawValue: FaceWire.port)!)])
+            let (seeking, skipped) = session.withLock { ($0.seeking, $0.skipped) }
+            let test = NWEndpoint.hostPort(host: .ipv4(.loopback), port: .init(rawValue: FaceWire.port)!)
+            connect(using: browser, endpoints: Self.accepts(test, seeking: seeking, skipped: skipped) ? [test] : [])
             #else
             browser.start(queue: queue)
             #endif
@@ -218,6 +286,7 @@ final class NearbyReceiver: Sendable {
         let peer = NWConnection(to: endpoint, using: parameters)
         state.peer = peer
         state.setupPackets = 0
+        state.lingering = false
         if direct != nil && state.directDeadline == nil { state.directDeadline = .now() + 25 }
         let attempt = DispatchTime.now() + .seconds(delay + 6)
         state.deadline = state.quiet ? attempt : min(state.directDeadline ?? .distantFuture, attempt)
@@ -232,7 +301,7 @@ final class NearbyReceiver: Sendable {
                     // First launch may show a camera permission dialog before
                     // even sending the first request. Trusted phones send a
                     // resume offer immediately, before camera setup.
-                    let prompt = self.direct == nil ? promptSeconds : ($0.autoResume ? 5 : 150)
+                    let prompt = $0.seeking ? 12 : self.direct == nil ? promptSeconds : ($0.autoResume ? 5 : 150)
                     $0.deadline = .now() + .seconds(prompt)
                 }
                 report(.waitingForConnect)
@@ -291,9 +360,21 @@ final class NearbyReceiver: Sendable {
                 guard let length = try? ReadingWire.payloadSize(data) else { return disconnected(peer) }
                 return receive(peer, size: length)
             }
-            let pairing = data == ReadingWire.pairingRequestPayload || ReadingWire.isResumeApproval(data)
+            var pairing = data == ReadingWire.pairingRequestPayload || ReadingWire.isResumeApproval(data)
             guard session.withLock({ state in
                 guard state.peer === peer else { return false }
+                if state.seeking {
+                    if NearbyPairing.isEnd(data) { return true }
+                    if state.lastState != .connected {
+                        if NearbyPairing.isApproval(data) {
+                            pairing = true
+                            state.deadline = .now() + 300
+                        } else if NearbyPairing.isOpening(data) {
+                            state.deadline = .now() + 220
+                        }
+                        return true
+                    }
+                }
                 // A first pairing has two more records before tracking.
                 // After hello, allow time to approve on iPhone. After the
                 // approval, allow 90 s each to confirm on Mac and warm up.
@@ -348,8 +429,10 @@ final class NearbyReceiver: Sendable {
                               : "Couldn’t reach your iPhone. Scan the code again.")
             return
         }
+        var lingering = false
         let reset = session.withLock { state in
             guard state.peer === peer else { return false }
+            lingering = state.lingering
             state.peer = nil
             state.writable = false
             if direct != nil {
@@ -359,12 +442,12 @@ final class NearbyReceiver: Sendable {
                 connect(&state, to: peer.endpoint, delay: quiet ? 4 : 1)
             } else {
                 browse(&state, after: state.backoff)
-                state.backoff = min(8, state.backoff * 2)
+                state.backoff = min(state.seeking ? 3 : 8, state.backoff * 2)
             }
             return true
         }
         guard reset else { return }
-        peer.forceCancel()
+        close(peer, lingering: lingering)
         if direct != nil { reportDirectSearch() } else { report(.waitingForApp) }
     }
 }

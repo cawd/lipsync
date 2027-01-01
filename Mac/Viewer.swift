@@ -1,4 +1,5 @@
 import Foundation
+import SystemConfiguration
 import Observation
 import Synchronization
 
@@ -9,15 +10,25 @@ private protocol CaptureReceiver: ReadingReceiver {
 
 extension USBReceiver: CaptureReceiver {}
 extension NearbyReceiver: CaptureReceiver {}
+extension NearbyReceiver: PairingReceiver {}
 
 @MainActor @Observable
 final class Viewer {
     let reading: ReadingSession
     private let defaults: UserDefaults
     private let socketPath: String
+    /// New pairings use the committed six-digit exchange. The development
+    /// Clip preview and older tests keep the original one.
+    let findsNearby: Bool
+    #if LIPSYNC_LOOPBACK_TEST || LIPSYNC_CLIP_PREVIEW || LIPSYNC_MESH_PHONE
+    static let defaultFindsNearby = false
+    #else
+    static let defaultFindsNearby = true
+    #endif
 
     init(reading: ReadingSession? = nil, defaults: UserDefaults = .standard,
-         socketPath: String = "/var/run/usbmuxd") {
+         socketPath: String = "/var/run/usbmuxd", findsNearby: Bool = Viewer.defaultFindsNearby) {
+        self.findsNearby = findsNearby
         self.defaults = defaults
         self.socketPath = socketPath
         #if LIPSYNC_MESH_PHONE
@@ -25,6 +36,9 @@ final class Viewer {
         #else
         self.reading = reading ?? ReadingSession(historyURL: ReadingSession.localHistory, pairingStore: PairingKeychain())
         #endif
+        if findsNearby {
+            self.reading.macIdentity = MacIdentity(name: SCDynamicStoreCopyComputerName(nil, nil) as String? ?? "Mac")
+        }
     }
 
     private(set) var link = USBState.disconnected
@@ -56,6 +70,7 @@ final class Viewer {
         case frame(FaceFrame, ContinuousClock.Instant)
         case reading(Data, ContinuousClock.Instant)
         case overrun
+        case exhausted
     }
 
     /// Coalesce only adjacent mesh updates on the same track. A reading record,
@@ -174,9 +189,25 @@ final class Viewer {
         #endif
         stop()
         searching = true
+        if findsNearby && setupNearby {
+            reading.seekPhone()
+            start(nearby: true, seeks: true)
+            return
+        }
         reading.startPairingSearch()
         start(nearby: setupNearby)
     }
+
+    var usesNearbySetup: Bool {
+        #if LIPSYNC_CLIP_PREVIEW
+        if offerClip { return false }
+        #endif
+        return findsNearby && setupNearby && showingSetup
+    }
+
+    /// Opening setup starts looking at once, unless that would cut off a
+    /// connected iPhone.
+    var wantsSearch: Bool { usesNearbySetup && !searching && reading.phase == .off }
 
     #if LIPSYNC_CLIP_PREVIEW
     private static let previewPreference = "LipSync.previewDestination"
@@ -227,6 +258,7 @@ final class Viewer {
 
     func cancelSetup(dismiss: Bool) {
         if searching {
+            reading.cancelSeeking()
             stop()
             searching = false
         }
@@ -259,7 +291,7 @@ final class Viewer {
     }
 
     /// Pairing belongs to the app, independent of any visible window or panel.
-    private func start(nearby: Bool = false, direct: (host: String, port: UInt16)? = nil) {
+    private func start(nearby: Bool = false, direct: (host: String, port: UInt16)? = nil, seeks: Bool = false) {
         guard receiver == nil else { return }
         self.nearby = nearby
         let inbox = Inbox()
@@ -267,7 +299,8 @@ final class Viewer {
         let onReading: @Sendable (Data) -> Void = { inbox.push(.reading($0, .now)) }
         let receiver: any CaptureReceiver
         if nearby {
-            receiver = NearbyReceiver(direct: direct, autoResume: direct != nil && !searching,
+            receiver = NearbyReceiver(direct: direct, autoResume: direct != nil && !searching, seeks: seeks,
+                                      onExhausted: { inbox.push(.exhausted) },
                                       onState: onState, onReading: onReading)
         } else {
             receiver = USBReceiver(socketPath: socketPath,
@@ -279,8 +312,10 @@ final class Viewer {
         reading.onNearbyUpdate = { [weak self] message, arrival in
             try self?.apply(message, arrival: arrival)
         }
+        reading.onSearchEnded = { [weak self] in self?.closeRoute() }
         reading.onReady = { [weak self] in
             guard let self else { return }
+            (self.receiver as? NearbyReceiver)?.finishedSeeking()
             if self.phonePaused { self.phonePaused = false }
             #if LIPSYNC_CLIP_PREVIEW
             self.setupExpiry?.cancel()
@@ -304,6 +339,16 @@ final class Viewer {
             }
         }
         receiver.start()
+    }
+
+    /// Ends the route and leaves the reason on screen.
+    private func closeRoute() {
+        listener?.cancel()
+        listener = nil
+        receiver?.stop()
+        receiver = nil
+        reading.receiver = nil
+        link = .disconnected
     }
 
     func stop() {
@@ -349,13 +394,21 @@ final class Viewer {
             receiver?.resetConnection()
             link = .error("The stream fell behind. Reconnecting")
             clearFace()
+        case .exhausted:
+            reading.noOtherPhone()
         case .reading(let payload, let arrival):
             reading.receive(payload, arrival: arrival)
         case .state(let state):
             link = state
             if state != .connected {
                 topology.removeAll()
+                let sought = reading.seeksPhone
                 reading.disconnected()
+                if sought {
+                    if state == .waitingForConnect { reading.greetPhone() }
+                    clearFace()
+                    return
+                }
                 // A drop during reader warm-up invalidates both approvals.
                 // A fresh handshake is still welcome while setup is open.
                 if searching && nearby && reading.message == ReadingSession.connectionEnded {

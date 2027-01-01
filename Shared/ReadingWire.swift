@@ -150,6 +150,7 @@ enum ReadingWire {
         private var binding: Data?
         private var reconnecting = false
         private var enrolling = false
+        private var transcript: Data?
         private var expectedSample: [UInt64: UInt64] = [:]
         private var outgoingSample: [UInt64: UInt64] = [:]
         private var outgoingHold: UInt64?
@@ -240,6 +241,10 @@ enum ReadingWire {
         // direction. The shared Keychain credential cannot act as a session key.
         private func challenge(_ sender: ReadingRole) throws -> Data {
             guard reconnecting, mode == .live, let binding else { throw WireError.badPairing }
+            if let transcript {
+                return Data(("LipSync nearby pairing v1" + (sender == .mac ? " Mac" : " iPhone")).utf8)
+                    + transcript + binding
+            }
             let context = enrolling ? "LipSync setup v1" : "LipSync reconnect v1"
             let label = context + (sender == .mac ? " Mac" : " iPhone")
             return Data(label.utf8) + binding
@@ -286,6 +291,43 @@ enum ReadingWire {
             try verify(body.prefix(32), using: credential)
             try confirmPairing()
             guard case .allowCaptions = try receive(body.dropFirst(32)) else { throw WireError.badPairing }
+        }
+
+        // Steps of the committed exchange in NearbyPairing. Each runs once.
+        func pairingHello() throws -> Data {
+            guard !sentHello, mode == nil, localOffer != nil else { throw WireError.badPairing }
+            return Data(hello().dropFirst(headerSize))
+        }
+
+        func agreeForPairing(_ peerHello: Data) throws {
+            guard sentHello, mode == .live, remotePublicKey == nil, !reconnecting,
+                  case .hello(false) = try receive(peerHello), !dual, negotiates
+            else { throw WireError.badPairing }
+            reconnecting = true
+            enrolling = true
+        }
+
+        /// Fixes the exchange and returns the six digits both screens show.
+        func bindPairing(_ digest: Data) throws -> String {
+            guard enrolling, transcript == nil, !isConfirmed, digest.count == 32, let binding
+            else { throw WireError.badPairing }
+            transcript = digest
+            let value = SHA256.hash(data: Data("LipSync nearby code v1".utf8) + digest + binding)
+                .prefix(8).reduce(UInt64(0)) { ($0 << 8) | UInt64($1) } % 1_000_000
+            return String(format: "%06llu", value)
+        }
+
+        private var pairingKey: Data {
+            get throws {
+                guard transcript != nil, let binding else { throw WireError.badPairing }
+                return binding
+            }
+        }
+        func pairingProof() throws -> Data { try proof(using: pairingKey) }
+        func verifyPairingProof(_ tag: Data) throws { try verify(tag, using: pairingKey) }
+        func peerPairingProof() throws -> Data {
+            Data(HMAC<SHA256>.authenticationCode(for: try challenge(role == .mac ? .phone : .mac),
+                                                 using: SymmetricKey(data: try pairingKey)))
         }
 
         func hello(studyMode: Bool = false, dual: Bool = false) -> Data {
@@ -794,10 +836,11 @@ struct UpdateRequirement: Equatable, Sendable {
         device == .phone ? "Update LipSync on your iPhone." : "Update LipSync on your Mac."
     }
 
-    /// Only App Store links are ever opened.
+    /// Only App Store and TestFlight links are ever opened.
     static func appStoreLink(_ text: String?) -> URL? {
         guard let text, text.utf8.count <= 512, let url = URL(string: text),
-              url.scheme == "https", url.host() == "apps.apple.com" else { return nil }
+              url.scheme == "https", url.host() == "apps.apple.com" || url.host() == "testflight.apple.com"
+        else { return nil }
         return url
     }
 }

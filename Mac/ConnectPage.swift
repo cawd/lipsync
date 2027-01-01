@@ -18,6 +18,10 @@ struct ConnectPage: View {
     var confirmed = false
     var access: TypingAccess? = nil
     var updater: AppUpdater? = nil
+    /// Automatic nearby setup with a six-digit code.
+    var findsNearby = false
+    var notice: String? = nil
+    var skipPhone: (() -> Void)? = nil
     private var needsAccess: Bool { access?.allowed == false }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -113,6 +117,7 @@ struct ConnectPage: View {
 
     private var hasActions: Bool {
         if needsAccess || !showsClip { return true }
+        if findsNearby { return true }
         #if LIPSYNC_CLIP_PREVIEW
         return previewStarted && ClipCode.preview.failed
         #else
@@ -131,9 +136,9 @@ struct ConnectPage: View {
     private var hero: some View {
         ZStack {
             if case let .pairing(code) = stage {
-                Text(verbatim: "\(code.prefix(4))  \(code.suffix(4))")
-                    .font(.system(size: 34, weight: .medium, design: .rounded))
-                    .monospacedDigit().tracking(1)
+                Text(verbatim: "\(code.prefix(code.count / 2))  \(code.suffix(code.count / 2))")
+                    .font(.system(size: findsNearby ? 44 : 34, weight: .medium, design: .rounded))
+                    .monospacedDigit().tracking(findsNearby ? 2 : 1)
                     .accessibilityLabel("Pairing code \(code.map(String.init).joined(separator: " "))")
                     .transition(replace)
             } else {
@@ -160,12 +165,18 @@ struct ConnectPage: View {
     }
 
     static var hasClip: Bool { ClipCode.available }
+    #if LIPSYNC_CLIP_PREVIEW
+    static let installStore: String? = nil
+    #else
+    static let installStore: String? = ClipCode.installSymbol == nil ? nil : ClipCode.install?.storeName
+    #endif
+    private var appName: String { PairingChannel.current.appName }
 
     private var awaitingCode: Bool {
         #if LIPSYNC_CLIP_PREVIEW
         showsClip && !needsAccess && (!previewStarted || !ClipCode.preview.failed)
         #else
-        showsClip
+        showsClip && !(findsNearby && (needsAccess || Self.installStore == nil))
         #endif
     }
 
@@ -178,7 +189,7 @@ struct ConnectPage: View {
     }
 
     private var showsClip: Bool {
-        !nearby && (stage == .welcome || stage == .searching) && Self.hasClip
+        (findsNearby || (!nearby && Self.hasClip)) && (stage == .welcome || stage == .searching)
     }
 
     private var canSkip: Bool { !needsAccess && (stage == .welcome || failed) }
@@ -188,6 +199,7 @@ struct ConnectPage: View {
         switch stage {
         case .typing: "Type at cursor"
         case .welcome where showsClip: needsAccess ? "Type at cursor" : "Connect your iPhone"
+        case .welcome where nearby && Self.automatic: "Pair another iPhone"
         case .welcome: "LipSync"
         case .searching: nearby ? "Looking for your iPhone" : "Connect your iPhone"
         #if LIPSYNC_CLIP_PREVIEW
@@ -196,8 +208,10 @@ struct ConnectPage: View {
         case .found: "iPhone found"
         #endif
         case .pairing where nearby && confirmed: "Finish on your iPhone"
+        case .pairing where findsNearby: "Check the code"
         case .pairing: "Pair your iPhone"
         case .preparing: "Preparing lip reading"
+        case .error(ReadingSession.cancelledOnPhone): "Pairing cancelled"
         case .error: "Unable to connect"
         }
     }
@@ -211,8 +225,18 @@ struct ConnectPage: View {
             Text(needsAccess ? "Allow LipSync to type in other apps." :
                     awaitingCode && !displayingCode ? "" : ClipCode.preview.instruction)
             #else
-            Text("Scan the code and tap **Open**.")
+            if !findsNearby {
+                Text("Scan the code and tap **Open**.")
+            } else if needsAccess {
+                Text("Allow LipSync to type in other apps.")
+            } else if let store = Self.installStore {
+                Text("Scan to get **\(appName)** from \(store == "App Store" ? "the App Store" : store),\nthen open it. Your iPhone connects automatically.")
+            } else {
+                Text("Install **\(appName)** on your iPhone and open it.\nYour devices find each other automatically.")
+            }
             #endif
+        case .welcome where nearby && Self.automatic:
+            Text("This disconnects your iPhone. It stays paired\nuntil you pair the new one.")
         case .welcome:
             Text("Turn silent speech into text on your Mac.\nOpen **LipSync** on your iPhone to begin.")
         case .searching where nearby:
@@ -231,6 +255,10 @@ struct ConnectPage: View {
             #else
             Text("Open LipSync on your iPhone\nand tap **Connect to Mac**.")
             #endif
+        case .pairing where findsNearby && !confirmed:
+            Text("If this code matches your iPhone, click **Pair**\nand tap **Allow Lip Reading** on your iPhone.")
+        case .pairing where findsNearby:
+            Text("Tap **Allow Lip Reading** on your iPhone\nand allow camera access.")
         case .pairing where nearby && confirm != nil && !confirmed:
             Text("If the codes match, click **Pair** on this Mac and\ntap **Allow Lip Reading** on your iPhone.")
         case .pairing where nearby && confirmed:
@@ -239,13 +267,28 @@ struct ConnectPage: View {
             Text("If the codes match, tap\n**Allow Lip Reading** on your iPhone.")
         case .preparing:
             Text("Keep LipSync open on your iPhone\nwhile your Mac gets ready.")
+        case .error(ReadingSession.cancelledOnPhone):
+            Text("Setup was stopped on your iPhone.")
         case let .error(message):
             Text(verbatim: message)
         }
     }
 
+    static let automatic = Viewer.defaultFindsNearby
+
     @ViewBuilder private var actions: some View {
-        if showsClip {
+        if showsClip && findsNearby {
+            if !needsAccess {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(verbatim: notice ?? "Looking for your iPhone…")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(minHeight: 28)
+                .accessibilityElement(children: .combine)
+            }
+        } else if showsClip {
             #if LIPSYNC_CLIP_PREVIEW
             if !needsAccess && ClipCode.preview.networkDenied {
                 primary("Open Settings", ClipCode.preview.openSettings)
@@ -258,9 +301,30 @@ struct ConnectPage: View {
             primary("Open App Store") { NSWorkspace.shared.open(link) }
             Button("Try Again", action: start)
                 .buttonStyle(.plain).modifier(DesktopActionAppearance())
+        } else if findsNearby && stage == .error(NearbyReceiver.localNetworkDenied) {
+            primary("Open Settings") {
+                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")!)
+            }
+            Button("Try Again", action: start)
+                .buttonStyle(.plain).modifier(DesktopActionAppearance())
         } else if stage == .welcome || failed {
-            primary(failed ? "Try Again" : "Connect iPhone", start)
+            primary(failed ? "Try Again" : nearby && Self.automatic ? "Continue" : "Connect iPhone", start)
                 .keyboardShortcut(.defaultAction)
+        } else if case .pairing = stage, findsNearby, let confirm, !confirmed {
+            VStack(spacing: 5) {
+                primary("Pair", confirm)
+                HStack(spacing: 12) {
+                    if let skipPhone {
+                        Button(action: skipPhone) {
+                            Text("Not This iPhone").padding(6).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .modifier(DesktopActionAppearance())
+                        .help("Look for another iPhone nearby")
+                    }
+                    cancelButton
+                }
+            }
         } else if case .pairing = stage, nearby, let confirm, !confirmed {
             VStack(spacing: 5) {
                 primary("Pair", confirm)

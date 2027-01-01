@@ -10,7 +10,7 @@ The Mac app ships in two channels that install side by side.
 | History and corrections | `~/Library/Application Support/LipSync Lab` | `~/Library/Application Support/LipSync` |
 | Update feed | `releases/download/lab/appcast.xml` | `releases/latest/download/appcast.xml` |
 
-Both channels share model weights in `~/Library/Application Support/LipSync/Models`. An iPhone remembers one Mac app at a time, so switch pairing when you switch channels.
+Both channels share model weights in `~/Library/Application Support/LipSync/Models`. Each channel pairs only with its own iPhone app. See [Pairing](pairing.md#lab-and-release-channels) to build LipSync Lab for iPhone.
 
 ## Build locally
 
@@ -108,6 +108,10 @@ gh secret set SPARKLE_PRIVATE_KEY < sparkle.key
 Back up `sparkle.key` in a password manager, then delete the file. Installed apps only accept updates signed with this key. You can also commit the public key to `Config/release.env`.
 
 To sign lab builds with a separate key, repeat this with another account and set `SPARKLE_LAB_PUBLIC_KEY` and `SPARKLE_LAB_PRIVATE_KEY`.
+
+### 6. Link the iPhone app
+
+Set `LIPSYNC_APP_STORE_URL` in `Config/release.env`, or as a repository variable, to the App Store link (`https://apps.apple.com/app/id<number>`) or, during beta, a public TestFlight link (`https://testflight.apple.com/join/<code>`). Packaged builds carry it as `LipSyncAppStoreURL` and show it as a QR code during setup. Until it is set, setup shows written instructions. `LIPSYNC_LAB_APP_STORE_URL` does the same for lab builds.
 
 ## Publish a release
 

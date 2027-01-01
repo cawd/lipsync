@@ -26,7 +26,7 @@ def missing(channel, env):
         need.append("APPLE_API_KEY_P8 + APPLE_API_KEY_ID + APPLE_API_ISSUER_ID "
                     "(or APPLE_ID + APPLE_APP_PASSWORD)")
     try:
-        config.repo, config.bundle_id(channel), config.feed_url(channel)
+        config.repo, config.bundle_id(channel), config.feed_url(channel), config.app_store_url(channel)
         if not config.public_key(channel):
             need.append("SPARKLE_PUBLIC_KEY")
     except Failure as exc:

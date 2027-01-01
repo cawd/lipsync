@@ -97,7 +97,7 @@ struct IndicatorPill: View {
         switch viewer.link {
         case .disconnected: return "Connect your iPhone"
         case .waitingForApp: return "Open LipSync on your iPhone"
-        case .waitingForConnect: return "Tap Connect to Mac on your iPhone"
+        case .waitingForConnect: return viewer.findsNearby && viewer.nearby ? "Open LipSync on your iPhone" : "Tap Connect to Mac on your iPhone"
         case .error(let message): return message
         case .connected: break
         }

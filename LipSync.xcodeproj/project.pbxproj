@@ -48,6 +48,8 @@
 		A1000000000000000000000A /* Config/Clip-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Config/Clip-Info.plist"; sourceTree = "<group>"; };
 		A1000000000000000000000B /* Config/Phone-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Config/Phone-Info.plist"; sourceTree = "<group>"; };
 		A1000000000000000000000C /* Config/Mac-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Config/Mac-Info.plist"; sourceTree = "<group>"; };
+		A1000000000000000000000D /* LipSync Lab Capture.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "LipSync Lab Capture.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		A1000000000000000000000E /* Config/PhoneLab.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config/PhoneLab.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -88,6 +90,7 @@
 				A20000000000000000000002 /* Phone */,
 				A20000000000000000000003 /* Shared */,
 				A10000000000000000000003 /* Config/Phone.xcconfig */,
+				A1000000000000000000000E /* Config/PhoneLab.xcconfig */,
 				A10000000000000000000005 /* Config/Mac.xcconfig */,
 				A10000000000000000000008 /* Config/Clip.xcconfig */,
 				A10000000000000000000009 /* Config/Clip.entitlements */,
@@ -105,6 +108,7 @@
 				A10000000000000000000002 /* LipSync Capture.app */,
 				A10000000000000000000006 /* LipSync Clip.app */,
 				A10000000000000000000007 /* LipSync Capture with Clip.app */,
+				A1000000000000000000000D /* LipSync Lab Capture.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -154,6 +158,26 @@
 			name = "LipSync Phone";
 			productName = "LipSync Capture";
 			productReference = A10000000000000000000002 /* LipSync Capture.app */;
+			productType = "com.apple.product-type.application";
+		};
+		A40000000000000000000005 /* LipSync Phone Lab */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A70000000000000000000006 /* Build configuration list for PBXNativeTarget "LipSync Phone Lab" */;
+			buildPhases = (
+				A5000000000000000000000A /* Sources */,
+				A5000000000000000000000B /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				A20000000000000000000002 /* Phone */,
+				A20000000000000000000003 /* Shared */,
+			);
+			name = "LipSync Phone Lab";
+			productName = "LipSync Lab Capture";
+			productReference = A1000000000000000000000D /* LipSync Lab Capture.app */;
 			productType = "com.apple.product-type.application";
 		};
 		A40000000000000000000003 /* LipSync Clip */ = {
@@ -228,6 +252,7 @@
 				A40000000000000000000002 /* LipSync Phone */,
 				A40000000000000000000003 /* LipSync Clip */,
 				A40000000000000000000004 /* LipSync Phone + Clip */,
+				A40000000000000000000005 /* LipSync Phone Lab */,
 			);
 		};
 /* End PBXProject section */
@@ -241,6 +266,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		A50000000000000000000004 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A5000000000000000000000B /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -272,6 +304,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		A50000000000000000000002 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A5000000000000000000000A /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -382,11 +421,27 @@
 			};
 			name = Debug;
 		};
+		A8000000000000000000000B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = A1000000000000000000000E /* Config/PhoneLab.xcconfig */;
+			buildSettings = {
+				PRODUCT_NAME = "LipSync Lab Capture";
+			};
+			name = Debug;
+		};
 		A80000000000000000000006 /* Release */ = {
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = A10000000000000000000003 /* Config/Phone.xcconfig */;
 			buildSettings = {
 				PRODUCT_NAME = "LipSync Capture";
+			};
+			name = Release;
+		};
+		A8000000000000000000000C /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = A1000000000000000000000E /* Config/PhoneLab.xcconfig */;
+			buildSettings = {
+				PRODUCT_NAME = "LipSync Lab Capture";
 			};
 			name = Release;
 		};
@@ -446,6 +501,15 @@
 			buildConfigurations = (
 				A80000000000000000000005 /* Debug */,
 				A80000000000000000000006 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A70000000000000000000006 /* Build configuration list for PBXNativeTarget "LipSync Phone Lab" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A8000000000000000000000B /* Debug */,
+				A8000000000000000000000C /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

@@ -5,3 +5,4 @@ cd "$(dirname "$0")/../.."
 swift test --scratch-path .build/swiftpm
 sh Tools/test-self-improvement.sh
 sh Tools/test-model-setup.sh
+sh Tools/test-pairing.sh

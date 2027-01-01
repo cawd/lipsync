@@ -3,10 +3,35 @@ import SwiftUI
 
 struct ModelSetupView: View {
     let setup: ModelSetup
+    /// Lets a new user install the iPhone app during the download.
+    var offersPhone = false
 
     var body: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 40)
+            if offersPhone && Viewer.defaultFindsNearby {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 48) {
+                        models.frame(width: 340)
+                        InstallPhonePanel()
+                    }
+                    VStack(spacing: 12) {
+                        models
+                        InstallPhonePanel(compact: true)
+                    }
+                }
+            } else {
+                models
+            }
+            Spacer(minLength: 0)
+            footer
+        }
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var models: some View {
+        VStack(spacing: 0) {
             Text(title)
                 .font(.system(size: 26, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
@@ -35,20 +60,20 @@ struct ModelSetupView: View {
             }
             .frame(minHeight: 110, alignment: .top)
             .padding(.top, 20)
-            Spacer(minLength: 0)
-            HStack(spacing: 12) {
-                Label("Lip reading runs entirely on your Mac", systemImage: "lock.fill")
-                if let licenses = setup.licenses {
-                    Button("Model Licenses") { NSWorkspace.shared.open(licenses) }
-                        .buttonStyle(.link)
-                }
-            }
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            .frame(height: 42)
         }
-        .padding(.horizontal, 24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var footer: some View {
+        HStack(spacing: 12) {
+            Label("Lip reading runs entirely on your Mac", systemImage: "lock.fill")
+            if let licenses = setup.licenses {
+                Button("Model Licenses") { NSWorkspace.shared.open(licenses) }
+                    .buttonStyle(.link)
+            }
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .frame(height: 42)
     }
 
     private var title: String {

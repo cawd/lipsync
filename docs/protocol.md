@@ -25,7 +25,7 @@ A peer without the bit speaks version 1. `version` and `minimumVersion` in the o
 | Different crop size, framing or frame rate | Add a `CaptureFormat` with a new ID. Keep producing and reading the old ones. |
 | Unavoidable break | Raise `version` and `minimumVersion`. Release the iPhone update before the Mac build that needs it. |
 
-The handshake, framing and key derivation are fixed.
+The handshake, framing and key derivation are fixed. First pairings use the committed exchange in [Pairing](pairing.md), which carries the same hello.
 
 ## Settings from the Mac
 
@@ -33,7 +33,7 @@ Set `ReadingSession.phoneSettings` to send tunable values and notice text to the
 
 ## App Store link
 
-Set `LipSyncAppStoreURL` in the Mac app's Info.plist to an `https://apps.apple.com/...` link. The Mac sends it during negotiation, so iPhone builds already installed pick it up.
+Set `LIPSYNC_APP_STORE_URL` in `Config/release.env` to an `https://apps.apple.com/...` or `https://testflight.apple.com/join/...` link. The build stamps it into the Mac app's Info.plist as `LipSyncAppStoreURL`. The Mac sends it during negotiation, so iPhone builds already installed pick it up.
 
 ## Frozen tests
 
