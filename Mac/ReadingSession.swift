@@ -333,6 +333,10 @@ final class ReadingSession {
 
     static let cancelledOnPhone = "Pairing was cancelled on your iPhone."
     static let declinedOnPhone = "Your iPhone skipped this Mac. Try again to pair with it."
+    static let pairingTimedOut = "Pairing timed out. Try again."
+    static let noOtherPhoneMessage = "No other iPhone is ready to pair."
+    static let limitedOnPhone = "That iPhone has had too many pairing attempts. Try again later."
+    static let cameraDeniedOnPhone = "Allow camera access for \(PairingChannel.current.appName) in Settings on your iPhone, then try again."
 
     func seekPhone() {
         guard phase == .off else { return }
@@ -382,7 +386,7 @@ final class ReadingSession {
     func skipPhone() {
         guard seeksPhone, case .pairing = phase, let exchange else { return }
         _ = receiver?.sendControl(exchange.end(.declined))
-        skipReason = "No other iPhone is ready to pair."
+        skipReason = Self.noOtherPhoneMessage
         dropPhone(skip: true, notice: "Looking for another iPhone.")
     }
 
@@ -417,11 +421,11 @@ final class ReadingSession {
             dropPhone(skip: true, notice: "Looking for another iPhone.")
         case .busy: dropPhone(notice: "An iPhone nearby is pairing with another Mac.")
         case .limited:
-            skipReason = "That iPhone has had too many pairing attempts. Try again later."
+            skipReason = Self.limitedOnPhone
             dropPhone(skip: true)
-        case .timedOut: stopSeeking(nil, "Pairing timed out. Try again.")
+        case .timedOut: stopSeeking(nil, Self.pairingTimedOut)
         case .cameraDenied:
-            stopSeeking(nil, "Allow camera access for \(PairingChannel.current.appName) in Settings on your iPhone, then try again.")
+            stopSeeking(nil, Self.cameraDeniedOnPhone)
         case .failed: stopSeeking(nil, "Your iPhone couldn’t finish pairing. Try again.")
         }
     }
@@ -429,7 +433,7 @@ final class ReadingSession {
     /// Every iPhone in reach was skipped.
     func noOtherPhone() {
         guard seeksPhone, phase == .off, exchange == nil else { return }
-        stopSeeking(nil, skipReason ?? "No other iPhone is ready to pair.")
+        stopSeeking(nil, skipReason ?? Self.noOtherPhoneMessage)
     }
 
     /// Returns true when the packet belonged to this search.
@@ -467,7 +471,7 @@ final class ReadingSession {
                 approvedOnPhone = false
                 pairingNotice = nil
                 phase = .pairing(code)
-                schedule(approvalTime) { $0.stopSeeking(.timedOut, "Pairing timed out. Try again.") }
+                schedule(approvalTime) { $0.stopSeeking(.timedOut, Self.pairingTimedOut) }
             } else {
                 try exchange.acceptApproval(payload)
                 approvedOnPhone = true
@@ -967,7 +971,7 @@ final class ReadingSession {
                 try channel.confirmPairing()
                 phase = .pairing(code)
                 onPairing()
-                schedule(.seconds(90)) { session in session.disable("Pairing timed out. Try again.") }
+                schedule(.seconds(90)) { session in session.disable(Self.pairingTimedOut) }
             case .allow, .allowCaptions:
                 guard case .pairing = phase else { return failConnection() }
                 guard !nearby || channel.captions else { return failConnection() }

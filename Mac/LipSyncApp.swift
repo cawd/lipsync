@@ -31,10 +31,25 @@ private struct ViewerScreen: View {
     @State private var previousNewest: UUID?
     @Namespace private var connectionMotion
     @State private var previewStarted = false
+    /// A nearby pairing is under way, so finishing it earns a moment of success.
+    @State private var awaitsPairing = false
+    @State private var revealsWorkspace = false
 
     private var viewer: Viewer { desktop.viewer }
     private var session: ReadingSession { viewer.reading }
     private var inSetup: Bool { viewer.showingSetup || !desktop.access.allowed || !ModelSetup.shared.isReady }
+
+    /// Presentation only. Pairing has already finished underneath.
+    private var celebrates: Bool { awaitsPairing && !inSetup && session.phase == .ready }
+    private var showsSetup: Bool { inSetup || celebrates }
+    private var usesNearbyPage: Bool {
+        #if LIPSYNC_CLIP_PREVIEW
+        false
+        #else
+        if !ModelSetup.shared.isReady { return viewer.findsNearby && !ConnectPage.hasClip }
+        return celebrates || viewer.usesNearbySetup || (!viewer.showingSetup && viewer.findsNearby && !ConnectPage.hasClip)
+        #endif
+    }
 
     // Removing a row, switching sections and loading saved history should not
     // move the reading strip. A completion pushes the old newest row back.
@@ -47,8 +62,19 @@ private struct ViewerScreen: View {
 
     var body: some View {
         ZStack {
-            if !ModelSetup.shared.isReady {
-                ModelSetupView(setup: ModelSetup.shared, offersPhone: !session.remembersPhone)
+            if showsSetup && usesNearbyPage {
+                NearbySetupView(step: nearbyStep, access: desktop.access,
+                                updater: desktop.updater, offersPhone: !session.remembersPhone,
+                                notice: session.pairingNotice, macName: session.macIdentity.name,
+                                shortcut: desktop.preferences.shortcutEnabled && desktop.preferences.shortcutError == nil
+                                    ? desktop.preferences.shortcut.label : nil,
+                                start: viewer.connect, cancel: { viewer.cancelSetup(dismiss: true) },
+                                dismiss: { viewer.cancelSetup(dismiss: true) }, skipPhone: session.skipPhone)
+                    .transition(.asymmetric(insertion: .opacity,
+                                            removal: revealsWorkspace ? .opacity.animation(.easeOut(duration: 0.18)) : .opacity))
+                    .zIndex(1)
+            } else if !ModelSetup.shared.isReady {
+                ModelSetupView(setup: ModelSetup.shared)
                     .transition(.opacity)
             } else if inSetup {
                 ConnectPage(stage: setupStage, nearby: viewer.setupNearby,
@@ -61,11 +87,30 @@ private struct ViewerScreen: View {
                     .transition(.opacity)
             } else {
                 workspace
-                    .transition(.opacity)
+                    .transition(revealsWorkspace && !reduceMotion
+                        ? .asymmetric(insertion: AnyTransition.modifier(active: FocusReveal(amount: 1),
+                                                                        identity: FocusReveal(amount: 0))
+                                        .animation(.easeOut(duration: 0.7).delay(0.14)),
+                                      removal: .opacity)
+                        : .opacity)
             }
         }
-        .animation(reduceMotion ? nil : .timingCurve(0.37, 0, 0.27, 1, duration: inSetup ? 0.48 : 0.38),
-                   value: inSetup)
+        .animation(reduceMotion ? nil : .timingCurve(0.37, 0, 0.27, 1, duration: showsSetup ? 0.48 : 0.38),
+                   value: showsSetup)
+        .onChange(of: pairingUnderWay, initial: true) { _, underWay in
+            if underWay { awaitsPairing = true }
+            else if !celebrates { awaitsPairing = false }
+        }
+        .onChange(of: session.phase) { _, phase in
+            if !inSetup && phase != .ready { awaitsPairing = false }
+        }
+        .task(id: celebrates) {
+            guard celebrates else { return }
+            revealsWorkspace = true
+            do { try await Task.sleep(for: .seconds(2.2)) } catch { return }
+            awaitsPairing = false
+        }
+        .onChange(of: inSetup) { _, now in if now { revealsWorkspace = false } }
         #if LIPSYNC_CLIP_PREVIEW
         // The window owns the invitation. A fading page must never stop a
         // newly opened helper if Skip is followed immediately by Connect.
@@ -129,7 +174,7 @@ private struct ViewerScreen: View {
                 viewer.cancelSetup(dismiss: true)
             }
         }
-        .focusedSceneValue(\.newTextShortcut, inSetup || desktop.preferences.recordingShortcut ? nil : $newShortcut)
+        .focusedSceneValue(\.newTextShortcut, showsSetup || desktop.preferences.recordingShortcut ? nil : $newShortcut)
         .alert("iPhone pairing", isPresented: Binding(get: { session.pairingIssue != nil },
                                                      set: { if !$0 { session.pairingIssue = nil } })) {
             Button("OK", role: .cancel) {}
@@ -145,6 +190,29 @@ private struct ViewerScreen: View {
             (setupStage == .welcome || setupStage == .searching)
     }
     #endif
+
+    private var pairingUnderWay: Bool {
+        guard viewer.usesNearbySetup, viewer.searching else { return false }
+        switch session.phase {
+        case .pairing, .preparing, .connecting: return true
+        default: return false
+        }
+    }
+
+    private var nearbyStep: NearbySetupView.Step {
+        if !ModelSetup.shared.isReady { return .models }
+        if celebrates { return .connected }
+        if !desktop.access.allowed { return .access }
+        if viewer.wantsSearch { return .searching }
+        switch setupStage {
+        case .typing: return .access
+        case .welcome: return findsNearby ? .searching : .another
+        case .searching: return .searching
+        case .found, .preparing: return .preparing
+        case .pairing(let code): return .code(code)
+        case .error(let message): return .failed(message)
+        }
+    }
 
     /// While another iPhone is connected, setup asks before replacing it.
     private var findsNearby: Bool {
