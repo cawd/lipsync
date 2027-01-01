@@ -18,3 +18,4 @@ Engine/runs/
 __pycache__/
 .pytest_cache/
 *.npz
+Config/release.local.env

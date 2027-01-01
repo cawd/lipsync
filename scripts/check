@@ -1,0 +1,37 @@
+#!/bin/bash
+# Fast checks that run on Linux or macOS. CI runs this on every push.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export PYTHONDONTWRITEBYTECODE=1
+step() { printf '\n==> %s\n' "$1"; }
+locked() { awk -v n="\"$1\"" '$1 == "name" && $3 == n { getline; gsub(/"/, "", $3); print $3; exit }' Engine/uv.lock; }
+
+step "Syntax and configuration"
+uv run --no-project --python 3.12 python scripts/ci/check_files.py
+uvx ruff@0.17.8 check --isolated --no-cache --select E9,F63,F7 Engine Tools scripts
+
+step "Shell and workflows"
+uvx --from shellcheck-py==0.12.0.1 shellcheck -S warning \
+    scripts/check scripts/lab scripts/release scripts/doctor scripts/ci/*.sh Config/*.sh Tools/*.sh
+uvx --from actionlint-py==1.7.12.25 --with shellcheck-py==0.12.0.1 actionlint
+
+step "Website"
+if command -v node >/dev/null; then
+    for file in site/*.js; do node --check "$file"; done
+else
+    echo "node is not installed; skipped"
+fi
+
+step "Build scripts"
+uv run --no-project --python 3.12 python -m unittest discover -s scripts/tests
+
+if [ -f Tools/test-clip-preview.py ]; then
+    step "Clip preview"
+    uv run --no-project --python 3.12 python Tools/test-clip-preview.py
+fi
+
+step "Engine tests that need no GPU"
+PYTHONPATH="$PWD/scripts/ci" uv run --no-project --python 3.12 \
+    --with "pytest==$(locked pytest)" --with "numpy==$(locked numpy)" \
+    --with "safetensors==$(locked safetensors)" --with "tokenizers==$(locked tokenizers)" \
+    python -m pytest -q -p no:cacheprovider -p portable_tests Engine
