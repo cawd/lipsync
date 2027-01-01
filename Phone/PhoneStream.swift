@@ -13,6 +13,7 @@ enum StreamState: Equatable, Sendable {
     case pairing, reconnecting, restoring(UUID), starting, finishing
     case confirm(code: String, request: UUID)
     case reading(sharing: Bool)
+    case updateRequired(UpdateRequirement)
 
     var hasPeer: Bool {
         switch self {
@@ -131,7 +132,7 @@ final class PhoneStream: Sendable {
                 if isPrivate(bytes) { logProbe(bytes.map(String.init).joined(separator: ".")) }
             }
         case .connected, .reconnecting: logProbe("connected")
-        case .failed: logProbe("failed")
+        case .failed, .updateRequired: logProbe("failed")
         case .reading(sharing: false): logProbe("ready")
         case .reading(sharing: true): logProbe("begin")
         default: break
@@ -168,21 +169,31 @@ final class PhoneStream: Sendable {
         var locked = false
         // Recent timestamps of the current uninterrupted run.
         var recent = [Double]()
+        var format = CaptureFormat.v1
+        var settings = PhoneSettings()
+        var acceptsPerHold = true
 
         var usableCadence: Bool {
+            let slowest = settings[.minimumFramesPerSecond]
             if continuous {
                 guard sequence > 0 else { return false }
                 guard let first = recent.first, let last = recent.last else { return true }
-                return last - first <= Double(recent.count - 1) / 23 + 0.04
+                return last - first <= Double(recent.count - 1) / slowest + 0.04
             }
             guard sequence > 0, let firstTimestamp, let timestamp else { return false }
             // Allow one dropped 25 Hz slot plus small jitter, but never pass
             // a sustained slow capture to the reader as normal-speed motion.
-            return timestamp - firstTimestamp <= Double(sequence - 1) / 23 + 0.04
+            return timestamp - firstTimestamp <= Double(sequence - 1) / slowest + 0.04
         }
 
         // Two seconds of samples ride out a brief Wi-Fi stall.
-        var inFlightLimit: Int { continuous ? 50 : 4 }
+        var inFlightLimit: Int { continuous ? Int(settings[.queuedSamples]) : 4 }
+
+        mutating func extendLease() {
+            let seconds = settings[.leaseSeconds]
+            deadline = .now() + .milliseconds(Int(seconds * 1000))
+            sampleLimit = sequence + UInt64(seconds * Double(format.framesPerSecond))
+        }
     }
 
     private struct Session {
@@ -207,6 +218,8 @@ final class PhoneStream: Sendable {
         var lostWhileStarting = false
         var continuousHold = false
         var hold: Hold?
+        var settings = PhoneSettings()
+        var refusal: UpdateRequirement?
         var phase = StreamState.stopped
         var deadline: DispatchTime?
         #if APPCLIP
@@ -220,11 +233,16 @@ final class PhoneStream: Sendable {
     private let onCaption: @Sendable (String) -> Void
     private let pairingStore: (any PairingStore)?
     private let onStorageError: @Sendable () -> Void
+    private let onNotice: @Sendable (String?) -> Void
+    private let offer: ProtocolOffer
 
     init(pairingStore: (any PairingStore)? = nil, onStorageError: @escaping @Sendable () -> Void = {},
+         offer: ProtocolOffer = .current, onNotice: @escaping @Sendable (String?) -> Void = { _ in },
          onState: @escaping @Sendable (StreamState) -> Void,
          onCaption: @escaping @Sendable (String) -> Void) {
         self.pairingStore = pairingStore
+        self.offer = offer
+        self.onNotice = onNotice
         self.onStorageError = onStorageError
         self.onState = onState
         self.onCaption = onCaption
@@ -439,12 +457,28 @@ final class PhoneStream: Sendable {
 
     private func disconnect(_ peer: NWConnection) {
         guard session.withLock({ $0.peer === peer }) else { return }
+        if let refusal = session.withLock({ $0.refusal }) { return refuse(refusal) }
         session.withLock {
             $0 = Session(listener: $0.listener, nearby: $0.nearby,
                          autoConnect: $0.autoConnect, allowPairing: $0.allowPairing)
         }
         peer.forceCancel()
         publish(.listening)
+    }
+
+    // Retrying cannot help until one of the apps is updated.
+    private func refuse(_ refusal: UpdateRequirement) {
+        close()
+        publish(.updateRequired(refusal))
+    }
+
+    /// False when a Mac from before negotiation is too old for this build.
+    private func acceptsLegacyMac() -> Bool {
+        guard session.withLock({ $0.channel?.negotiates == false }),
+              case .updateRequired(let refusal) = ProtocolOutcome.negotiate(mac: .legacy, phone: offer)
+        else { return true }
+        refuse(refusal)
+        return false
     }
 
     // An unverified peer mustn't keep the nearby listener occupied indefinitely.
@@ -478,6 +512,7 @@ final class PhoneStream: Sendable {
 
     private func handle(_ payload: Data, from peer: NWConnection) throws {
         let phase = session.withLock { $0.phase }
+        if session.withLock({ $0.refusal != nil }) { return }
         #if APPCLIP
         if session.withLock({ $0.enrolling }) {
             guard let key = Self.setup.withLock({ $0 }), Self.hasSetupKey,
@@ -522,7 +557,7 @@ final class PhoneStream: Sendable {
             }
             let request = UUID()
             guard let (reply, confirmation) = try session.withLock({ state -> (Data, StreamState)? in
-                let channel = ReadingChannel(role: .phone)
+                let channel = ReadingChannel(role: .phone, offer: offer)
                 guard case .hello(false) = try channel.receive(payload), !channel.dual,
                       let code = channel.fingerprint else { return nil }
                 state.channel = channel
@@ -535,7 +570,29 @@ final class PhoneStream: Sendable {
         }
         guard session.withLock({ $0.request == nil }) else { disconnect(peer); return }
         switch try session.withLock({ try $0.channel?.receive(payload) }) {
+        case .negotiate:
+            guard let (reply, outcome) = try session.withLock({ state -> (Data, ProtocolOutcome?)? in
+                guard let channel = state.channel else { return nil }
+                return (try channel.negotiate(), channel.outcome)
+            }) else { return disconnect(peer) }
+            if case .updateRequired(let refusal) = outcome {
+                // Let the Mac read this reply and hang up, so both screens agree.
+                session.withLock {
+                    $0.refusal = refusal
+                    $0.ready = false
+                }
+                queue.asyncAfter(deadline: .now() + 3) { [weak self, weak peer] in
+                    if let peer { self?.disconnect(peer) }
+                }
+            }
+            sendBytes(reply, to: peer)
+        case .settings(let settings):
+            session.withLock { $0.settings = settings }
+            onNotice(settings.shownNotice)
+        case .unknown:
+            break
         case .ready:
+            guard acceptsLegacyMac() else { return }
             guard session.withLock({ state in
                 if case .restoring = state.phase, state.resumeApproval == nil {
                     state.ready = true
@@ -577,7 +634,15 @@ final class PhoneStream: Sendable {
                 if state.startToken != nil && state.released { return nil }
                 var hold = Hold(id: id, token: state.startToken ?? UInt64.random(in: 1 ... .max),
                                 phoneStarted: state.startToken != nil)
-                hold.continuous = state.channel?.captions == true && ReadingWire.offersContinuous(id)
+                if let channel = state.channel, channel.agreement != nil {
+                    hold.continuous = channel.isContinuous(id)
+                    hold.acceptsPerHold = false
+                    hold.format = channel.captureFormat
+                    hold.settings = state.settings
+                    hold.extendLease()
+                } else {
+                    hold.continuous = state.channel?.captions == true && ReadingWire.offersContinuous(id)
+                }
                 hold.locked = hold.continuous && hold.phoneStarted && state.lockPending
                 state.released = false
                 state.hold = hold
@@ -588,7 +653,7 @@ final class PhoneStream: Sendable {
                 sendMessage(.end(id), to: peer)
                 return
             }
-            if hold.continuous { sendMessage(.acceptContinuous(id), to: peer) }
+            if hold.continuous && hold.acceptsPerHold { sendMessage(.acceptContinuous(id), to: peer) }
             if hold.locked { sendMessage(.lock(id), to: peer) }
             if hold.phoneStarted && !hold.continuous && session.withLock({ $0.lostWhileStarting }) {
                 finish(hold.token, reject: true)
@@ -604,15 +669,14 @@ final class PhoneStream: Sendable {
                       DispatchTime.now() < hold.deadline,
                       hold.continuous || (hold.phoneStarted && DispatchTime.now() < hold.nextPairBy)
                 else { return }
-                hold.deadline = DispatchTime.now() + .seconds(8)
-                hold.sampleLimit = hold.sequence + 200
+                hold.extendLease()
                 state.hold = hold
             }
         case .caption(_, let text, let final):
             // Progress while a long backlog decodes keeps this wait alive.
             if !final, let deadline = session.withLock({ state -> DispatchTime? in
                 guard state.phase == .finishing, state.continuousHold else { return nil }
-                state.deadline = .now() + .seconds(275)
+                state.deadline = .now() + .seconds(Int(state.settings[.finishTimeoutSeconds]))
                 return state.deadline
             }) {
                 expire(at: deadline)
@@ -646,7 +710,7 @@ final class PhoneStream: Sendable {
     private func beginResume(_ peer: NWConnection, enrolling: Bool = false) -> Bool {
         guard enrolling || (try? pairingStore?.load()) != nil else { return false }
         guard let offer = try? session.withLock({ state -> Data in
-            let channel = ReadingChannel(role: .phone)
+            let channel = ReadingChannel(role: .phone, offer: self.offer)
             let offer = try channel.resumeOffer(enrolling: enrolling)
             state.enrolling = enrolling
             state.channel = channel
@@ -739,13 +803,18 @@ final class PhoneStream: Sendable {
                 }
                 guard let data = try session.withLock({ try $0.channel?.packet(.allowCaptions) })
                 else { return disconnect(peer) }
-                if !session.withLock({ $0.nearby }) { saveApprovedPair() }
+                if !session.withLock({ $0.nearby }) {
+                    guard acceptsLegacyMac() else { return }
+                    saveApprovedPair()
+                }
                 sendBytes(data, to: peer)
                 if session.withLock({ $0.peer === peer }) {
-                    if session.withLock({ $0.nearby }) {
+                    // A negotiating Mac answers with its offer and then Ready.
+                    if session.withLock({ $0.nearby || $0.channel?.negotiates == true }) {
                         // Allow a separate window for confirmation and reader warmup.
                         publish(.restoring(request), timeout: 185)
                     } else {
+                        guard acceptsLegacyMac() else { return }
                         session.withLock { $0.ready = true }
                         publish(.reading(sharing: false))
                     }
@@ -862,25 +931,26 @@ final class PhoneStream: Sendable {
             }) else { return }
             guard pending <= hold.inFlightLimit, hold.continuous || arrival <= hold.nextPairBy,
                   DispatchTime.now() < hold.deadline,
-                  hold.sequence < hold.sampleLimit, pair.count == ReadingWire.cropBytes,
+                  hold.sequence < hold.sampleLimit, pair.count == hold.format.sampleBytes,
                   timestamp.isFinite, timestamp >= 0,
                   hold.continuous || hold.fit == nil || hold.fit == fit,
                   hold.timestamp.map({
-                      timestamp > $0 && (hold.continuous || timestamp - $0 <= ReadingWire.maxSampleGap)
+                      timestamp > $0 && (hold.continuous || timestamp - $0 <= hold.format.maxGap)
                   }) ?? true else {
                 finish(token, reject: true)
                 return
             }
             if hold.continuous {
                 var next = hold
-                if hold.fit != fit || hold.timestamp.map({ timestamp - $0 > ReadingWire.maxSampleGap }) == true {
+                if hold.fit != fit || hold.timestamp.map({ timestamp - $0 > hold.format.maxGap }) == true {
                     next.recent.removeAll()
                 }
                 next.recent.append(timestamp)
                 next.sequence += 1
                 // Judge cadence over the latest four seconds of this run.
-                if next.recent.count > 100 {
-                    next.recent.removeFirst(next.recent.count - 100)
+                let window = 4 * hold.format.framesPerSecond
+                if next.recent.count > window {
+                    next.recent.removeFirst(next.recent.count - window)
                     guard next.usableCadence else { return finish(token, reject: true) }
                 }
                 session.withLock { $0.hold?.recent = next.recent }
@@ -906,7 +976,7 @@ final class PhoneStream: Sendable {
         }) else { return }
         // Allow one in-flight read, a possible queued window and the final
         // tail, each with the reader's 90s timeout.
-        publish(.finishing, timeout: hold.phoneStarted || hold.continuous ? 275 : 185)
+        publish(.finishing, timeout: hold.phoneStarted || hold.continuous ? Int(hold.settings[.finishTimeoutSeconds]) : 185)
         let now = DispatchTime.now()
         let invalid = reject || !hold.usableCadence || now >= hold.deadline ||
             (!hold.continuous && now > hold.nextPairBy)

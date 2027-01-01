@@ -98,6 +98,7 @@ import Synchronization
         try await wait { state.withLock { $0 == .reading(sharing: false) } }
         precondition(macStore.load() != nil && macStore.load() == phoneStore.load())
         precondition(!viewer.showingSetup && viewer.nearby && !session.canStart)
+        precondition(session.agreement?.supports(.continuous) == true)
         phone.send(face(1))
         try await wait { session.canStart }
         precondition(viewer.frame.vertices.isEmpty && viewer.compactMotion == .init())
@@ -183,6 +184,18 @@ import Synchronization
         try await wait { session.phase == .off && !viewer.tracked }
         precondition(session.history.count == 1 && session.transcript.isEmpty)
         print("Automatic paused reconnect, reader reuse, Mac start and interrupted phrase discard passed")
+
+        session.protocolOffer = ProtocolOffer(version: 99, minimumVersion: 99)
+        session.protocolOffer.updateURL = "https://apps.apple.com/app/id1"
+        phone.start(nearby: true)
+        try await wait { state.withLock { if case .restoring = $0 { true } else { false } } }
+        guard case .restoring(let refused) = state.withLock({ $0 }) else { fatalError() }
+        phone.resume(refused)
+        let refusal = UpdateRequirement(device: .phone, appStore: URL(string: "https://apps.apple.com/app/id1"))
+        try await wait { state.withLock { $0 == .updateRequired(refusal) } }
+        precondition(session.phase == .off && session.updateRequired == refusal)
+        precondition(session.message == "Update LipSync on your iPhone.")
+        print("Both sides reported that the iPhone needs an update")
     }
 }
 #endif

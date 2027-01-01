@@ -5,7 +5,9 @@ import Vision
 
 /// Queue-confined. Only sampled patches leave the AR camera callback.
 struct VisualCropper {
-    private static let side = ReadingWire.cropWidth
+    // Changing any of these constants needs a new capture format.
+    private static let format = CaptureFormat.v1
+    private static let side = format.side
     private var registration = SensorRegistration()
     private var previous: Alignment?
     private var rgbPrevious: Alignment?
@@ -28,7 +30,7 @@ struct VisualCropper {
             origin = time
         }
         let lead = min(0.020, 0.5 / Double(cameraFPS))
-        let slot = floor((time - origin + lead + 0.000001) * 25)
+        let slot = floor((time - origin + lead + 0.000001) * Double(Self.format.framesPerSecond))
         guard slot > lastSlot else { return false }
         lastSlot = slot
         return true
@@ -65,7 +67,7 @@ struct VisualCropper {
         guard let y = CVPixelBufferGetBaseAddressOfPlane(image, 0)?.assumingMemoryBound(to: UInt8.self) else {
             return nil
         }
-        var bytes = Data(count: ReadingWire.cropBytes)
+        var bytes = Data(count: Self.format.sampleBytes)
         bytes.withUnsafeMutableBytes { raw in
             let out = raw.bindMemory(to: UInt8.self)
             face.sample(y, width: width, height: height, stride: stride, into: out, face: true)
@@ -144,10 +146,10 @@ struct VisualCropper {
         }
         let alignment = Alignment(time: time, generation: generation, eyeAxis: axis, relativeBox: box)
         let center = eyes + (x * box.x + y * box.y) * span
-        let scale = 1.6 * box.z * span / 96
+        let scale = Self.format.faceScale * box.z * span / Self.format.faceFrame
         // The reference mouth crop uses an inter-eye distance of 54.3 px.
         // A closed mouth is a valid articulation, so never gate on lip gap.
-        return (Patch(center: center, step: x * scale), Patch(center: mouth, step: lipAxis / 54.3), alignment)
+        return (Patch(center: center, step: x * scale), Patch(center: mouth, step: lipAxis / Self.format.lipEyeDistance), alignment)
     }
 
     /// Independent comparison for consented studies. Only the detector changes.
