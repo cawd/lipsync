@@ -1,6 +1,6 @@
 {
   "runtime": 1,
-  "fingerprint": "646b235920da9990401a61cb843a3afa2fea931cd6699abca463d8cf8b47a038",
+  "fingerprint": "f9460175636280956d5d4a773c99625ff87e014ddf7af08e2114136c0eed509c",
   "keys": {
     "release": "07e1a2cbb83e6b33",
     "lab": "19dcebb1aa6319a9"
@@ -21,7 +21,7 @@
     "Mobile/modules/lipsync/ios/Core/Haptics.swift": "ca7b3ab970",
     "Mobile/modules/lipsync/ios/Core/LSEgressHooks.h": "9d9e4e6fab",
     "Mobile/modules/lipsync/ios/Core/LSEgressHooks.m": "bab884957b",
-    "Mobile/modules/lipsync/ios/Core/LipSyncAppDelegate.swift": "5f2b4e94cb",
+    "Mobile/modules/lipsync/ios/Core/LipSyncAppDelegate.swift": "474f1b7f61",
     "Mobile/modules/lipsync/ios/Core/LipSyncCore.swift": "88e2ca4266",
     "Mobile/modules/lipsync/ios/Core/LipSyncModule.swift": "bcf43429df",
     "Mobile/modules/lipsync/ios/Core/TouchObserver.swift": "96a69130fd",
@@ -48,7 +48,7 @@
     "Phone/FaceCapture.swift": "92fe720093",
     "Phone/PhoneStream.swift": "c0bf449ca9",
     "Phone/ReadingTouch.swift": "74f59c417d",
-    "Phone/SignalSwarm.swift": "f4d4a3f4c6",
+    "Phone/SignalSwarm.swift": "a83f279cb6",
     "Shared/DepthFit.swift": "532f6b5483",
     "Shared/EyeMesh.swift": "62b6677981",
     "Shared/FaceFrame.swift": "ef25fe0b6e",
