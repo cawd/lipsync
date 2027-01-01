@@ -74,6 +74,12 @@ In **Shortcuts**, click **+** or press ⌘N to add a row. Click the phrase on th
 
 **History** keeps the last 50 completed phrases, identifiers and timestamps in `~/Library/Application Support/LipSync/History.json`. Hover over a phrase or right-click it to copy or remove it. Very long entries start collapsed. Click **Show more** to read all of one. Copying always takes the full text. To remove all saved phrases, open **Settings → Clear History** and confirm.
 
+### Updates
+
+Release builds check for updates at launch and every six hours (hourly for LipSync Lab). When one is available, a circled down arrow appears left of the green dot. Click it to download, install and relaunch. If a reading is in progress, LipSync waits until it has been typed or reviewed before relaunching. **Settings → Updates** shows the current version and has **Check for Updates** and a switch for automatic checks.
+
+Updates use [Sparkle 2](https://sparkle-project.org) with EdDSA signatures. The updater reads `SUFeedURL`, `SUPublicEDKey` and `LipSyncChannel` from the built app’s Info.plist. Builds without a feed and key, including local Xcode builds, never start it. Run `sh Tools/test-updater.sh` to install a real update of a disposable test app from a local feed.
+
 ### Self improvement
 
 Turn on **Settings → Self improvement** to teach LipSync from your corrections. It is off by default, and while it is off reading works exactly as before.
@@ -147,6 +153,7 @@ Add `--include-mesh` after `--measurements` or use `FaceMeasurements(frame, incl
 - The iPhone selects a front TrueDepth format, preferring 60 fps, and tracks one face with [ARKit face tracking](https://developer.apple.com/documentation/arkit/arfacetrackingconfiguration). ARKit fits a [triangular face mesh](https://developer.apple.com/documentation/arkit/arfacegeometry) to the current expression. This is a fitted surface, distinct from a raw per-pixel depth map.
 - Full camera frames and depth maps stay on the phone. Vision and Core ML may each hold one read-only color buffer while working. The fit keeps reference brightness patches and numeric state in memory for the current track. Neither app uses the microphone or uploads face data. The live reader processes crops in memory. Historical evaluation files remain separate from both apps.
 - The detailed mesh stream contains a monotonic timestamp, tracking state, unmirrored head pose, expression coefficients, eye poses, diagnostics, tongue estimates and face-local vertices in meters. Triangle indices travel once per connection. Queues retain the latest frame under load. Optional `tipU` and `tipV` are normalized image coordinates from the upper left. If present, the three `tipCamera` fields decode to camera-space meters as `(2*X-1, 2*Y-1, -Z)`. Missing keys mean no measurement. The display-only `tongueReach` value is separate.
+- Update checks fetch the public release feed and send no system profile or reading data. Turn off automatic checks in **Settings → Updates**.
 - The wireless companion advertises a random service name over Bonjour (`_lipsync._tcp`) during discovery. First use requires explicit setup. A remembered pair may reconnect while the phone app is active. The phone sends no wireless face data before approval. Authenticated tracking updates carry face presence and generation. Motion accompanies a reading. Opening **Face preview** or enabling measurement output requests the encrypted mesh. Closing preview ends that request unless measurements are active.
 - The legacy wired transport is available for explicit developer tests only. The Clip listens on `127.0.0.1:53741` and the Mac uses the undocumented [usbmuxd service](https://github.com/libimobiledevice/libusbmuxd) outside App Sandbox. Mesh packets on that transport are unencrypted. Use trusted devices only.
 - The reading channel uses fresh session keys on every connection. After explicit approval, a separately derived credential in each Keychain authenticates the next live session with proofs bound to both fresh session keys and the sender’s role. No session keys or comparison codes are persisted.

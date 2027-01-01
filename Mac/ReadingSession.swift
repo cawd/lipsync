@@ -434,6 +434,15 @@ final class ReadingSession {
         }
     }
 
+    /// True while quitting would cut off a reading, its typing or its review.
+    var hasUnfinishedReading: Bool {
+        switch phase {
+        case .recording, .finishing, .decoding, .pairing: return true
+        case .off, .preparing, .connecting, .ready:
+            return typing != nil || salvage != nil || review != nil || revision != nil
+        }
+    }
+
     /// Quitting saves the text already decoded and stops the reader.
     func shutDown() {
         quitting = true
