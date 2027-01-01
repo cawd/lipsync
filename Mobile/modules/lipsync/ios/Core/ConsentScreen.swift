@@ -88,14 +88,12 @@ private struct ConsentScreen: View {
                     .lineLimit(1).minimumScaleFactor(0.35)
                     .accessibilityLabel("Code \(prompt.code.map(String.init).joined(separator: " "))")
             }
-            Text("Same code on your Mac?")
-                .foregroundStyle(.white.opacity(0.85))
             Text("Shares face shape and motion, plus face images while reading."
                  + (replaces ? " Replaces your old Mac." : ""))
                 .font(.footnote)
             VStack(spacing: 4) {
                 Button { if armed { allow() } } label: {
-                    Text("Allow").font(.body.weight(.semibold))
+                    Text("Allow Lip Reading").font(.body.weight(.semibold))
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(minWidth: 142, minHeight: 34)
                         .padding(.horizontal, 5)
