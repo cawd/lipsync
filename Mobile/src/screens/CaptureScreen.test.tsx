@@ -1,6 +1,6 @@
 import { animations } from '../testing/nativeMocks';
 import { byId, change, disposeEngines, landscape, maybeId, show, styleOf, touch, wait } from '../testing/render';
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen, within } from '@testing-library/react-native';
 import { fixtures } from 'lipsync/mock';
 import type { SwarmViewProps } from 'lipsync/contract';
 import { useEffect } from 'react';
@@ -133,9 +133,23 @@ describe('controls', () => {
     expect(commands()).toEqual(['discover']);
   });
 
+  it('fixes the header title at the width measured outside the menu', async () => {
+    await show('waiting');
+    const title = () => within(byId('status')).getByText('Waiting for Mac', { includeHiddenElements: true });
+    const measure = (...widths: number[]) => fireEvent(byId('status-measure'), 'textLayout', {
+      nativeEvent: { lines: widths.map((width) => ({ width })) },
+    });
+    await measure(100.2);
+    expect(StyleSheet.flatten(title().props.style).width).toBe(103);
+    expect(title().props.numberOfLines).toBe(1);
+    await measure(180, 90);
+    expect(StyleSheet.flatten(title().props.style).width).toBe(182);
+    expect(title().props.numberOfLines).toBeUndefined();
+  });
+
   it('resumes the saved Mac', async () => {
     const { commands } = await show('paused');
-    await fireEvent.press(screen.getByText('Connect', { includeHiddenElements: true }));
+    await fireEvent.press(within(byId('status')).getByText('Connect', { includeHiddenElements: true }));
     expect(commands()).toEqual(['resume']);
   });
 
