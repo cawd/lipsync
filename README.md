@@ -100,7 +100,7 @@ Each correction is split into the individual words or short spans that were wron
 
 The prompt shows your words before any text replacement. Saved corrections apply to every part of a reading, however long. Readings with more than eight spoken parts, about a minute of speech, skip the prompt. So do readings that stop early and are only saved to History. Run `sh Tools/test-self-improvement.sh` to check this flow with test data.
 
-The [local engine guide](Engine/README.md) explains how previews and finals work. This development build looks for Engine next to the Mac source folder. Rebuild after moving the checkout, or set `LIPSYNC_ENGINE` to its absolute path.
+The [local engine guide](Engine/README.md) explains how previews and finals work. This development build looks for Engine next to the Mac source folder. Rebuild after moving the checkout, or set `LIPSYNC_ENGINE` to its absolute path. Packaged builds [download the models on first run](Engine/README.md#first-run-setup-in-packaged-builds).
 
 For the older green-mesh iPhone app that shows “Image sharing paused”, build **LipSync Mac** with `SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) LIPSYNC_MESH_PHONE'`. That phone finishes on Stop and disconnects if it receives Ready. Both versions send the same live pairing handshake. Use the default Mac build with the newer iPhone app, or initiate pairing from the newer phone when using the compatibility build.
 
