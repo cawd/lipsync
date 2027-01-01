@@ -54,11 +54,8 @@ function committedSetting(name, env = process.env, fallback = '') {
   return readEnvFile(path.join(layout(env).root, 'Config/release.env'))[name] || fallback;
 }
 
-function releasesRepo(env = process.env) {
-  const repo = setting('LIPSYNC_RELEASES_REPO', env, 'cawd/lipsync-releases');
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) fail(`LIPSYNC_RELEASES_REPO must look like owner/name, got "${repo}"`);
-  return repo;
-}
+// Feeds live in this repository. Installed apps depend on the name.
+const releasesRepo = () => 'cawd/lipsync';
 
 function parseRuntime(value) {
   const n = Number(value);

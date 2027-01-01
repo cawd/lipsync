@@ -9,7 +9,7 @@ const { keypair, temp, write } = require('./helpers.cjs');
 function root({ certs = [], runtime = { runtime: 3, fingerprint: '' } } = {}) {
   const dir = temp();
   write(path.join(dir, 'Mobile/runtime.json'), JSON.stringify(runtime));
-  write(path.join(dir, 'Config/release.env'), '# c\nLIPSYNC_RELEASES_REPO="o/r"\n');
+  write(path.join(dir, 'Config/release.env'), '# c\nLIPSYNC_BUNDLE_ID_PREFIX="o/r"\n');
   for (const ch of certs) write(path.join(dir, `Mobile/certs/${ch}.crt`), keypair(ch).certPem);
   return { LIPSYNC_OTA_ROOT: dir };
 }
@@ -22,7 +22,7 @@ test('a certificate turns on signed updates', () => {
   const { runtimeVersion, updates } = S.updatesConfig('release', {}, root({ certs: ['release'] }));
   assert.equal(runtimeVersion, 'release-3');
   assert.equal(updates.enabled, true);
-  assert.equal(updates.url, 'https://github.com/o/r/releases/download/ota-release/manifest-release-3.multipart');
+  assert.equal(updates.url, 'https://github.com/cawd/lipsync/releases/download/ota-release/manifest-release-3.multipart');
   assert.equal(updates.codeSigningCertificate, 'certs/release.crt');
   assert.deepEqual(updates.codeSigningMetadata, { keyid: 'main', alg: 'rsa-v1_5-sha256' });
   assert.equal(updates.checkAutomatically, 'ON_LOAD');
@@ -62,11 +62,11 @@ test('test mode uses the local server and its own certificates', () => {
 
 test('settings and runtime are validated', () => {
   const env = root();
-  write(path.join(env.LIPSYNC_OTA_ROOT, 'Config/release.local.env'), 'LIPSYNC_RELEASES_REPO=l/l\n');
-  assert.equal(S.releasesRepo(env), 'l/l');
-  assert.equal(S.committedSetting('LIPSYNC_RELEASES_REPO', env), 'o/r');
-  assert.equal(S.releasesRepo({ ...env, LIPSYNC_RELEASES_REPO: 'e/e' }), 'e/e');
-  assert.throws(() => S.releasesRepo({ ...env, LIPSYNC_RELEASES_REPO: 'nope' }), /owner\/name/);
+  const K = 'LIPSYNC_BUNDLE_ID_PREFIX';
+  write(path.join(env.LIPSYNC_OTA_ROOT, 'Config/release.local.env'), `${K}=l/l\n`);
+  assert.equal(S.setting(K, env), 'l/l');
+  assert.equal(S.committedSetting(K, env), 'o/r');
+  assert.equal(S.setting(K, { ...env, [K]: 'e/e' }), 'e/e');
   for (const bad of ['0', '-1', '1.5', 'x', '']) assert.throws(() => S.parseRuntime(bad), /Runtime/);
   assert.throws(() => S.readRuntime(root({ runtime: { runtime: '1', fingerprint: '' } })), /whole number/);
   assert.throws(() => S.readRuntime(root({ runtime: null })), /whole number/);

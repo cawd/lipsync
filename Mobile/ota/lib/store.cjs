@@ -52,7 +52,6 @@ function run(cmd, args, { input, env, allowFail = false } = {}) {
 
 function ghEnv(env = process.env) {
   const copy = { ...env, GH_PROMPT_DISABLED: '1' };
-  if (env.RELEASES_TOKEN) copy.GH_TOKEN = env.RELEASES_TOKEN;
   delete copy.OTA_PRIVATE_KEY;
   delete copy.OTA_LAB_PRIVATE_KEY;
   return copy;
@@ -71,12 +70,16 @@ class GitHubStore {
   base(ch) { return githubBase(this.repo, ch); }
 
   check() {
-    const result = this.gh(['repo', 'view', this.repo, '--json', 'visibility,viewerPermission,isEmpty'], { allowFail: true });
-    if (!result.ok) throw new Unreachable(`Cannot reach ${this.repo}. Check that it exists and that RELEASES_TOKEN or gh can write to it.`);
+    const actions = process.env.GITHUB_ACTIONS === 'true';
+    if (actions && (process.env.GITHUB_REPOSITORY || this.repo).toLowerCase() !== this.repo.toLowerCase()) {
+      fail(`Updates can only be published from ${this.repo}`);
+    }
+    const result = this.gh(['repo', 'view', this.repo, '--json', 'visibility,viewerPermission'], { allowFail: true });
+    if (!result.ok) throw new Unreachable(`Cannot reach ${this.repo}. Check that gh can write to it.`);
     const info = JSON.parse(result.text);
     if (info.visibility !== 'PUBLIC') fail(`${this.repo} must be public so iPhones can download updates`);
-    if (!['WRITE', 'MAINTAIN', 'ADMIN'].includes(info.viewerPermission)) fail(`No write access to ${this.repo}`);
-    if (info.isEmpty) fail(`${this.repo} has no commits. Add a README so releases can be tagged.`);
+    // GITHUB_TOKEN reports no viewer permission. The workflow grants contents: write.
+    if (!actions && !['WRITE', 'MAINTAIN', 'ADMIN'].includes(info.viewerPermission)) fail(`No write access to ${this.repo}`);
   }
 
   release(ch) {

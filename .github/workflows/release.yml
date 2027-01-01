@@ -18,7 +18,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  LIPSYNC_RELEASES_REPO: ${{ vars.LIPSYNC_RELEASES_REPO }}
   LIPSYNC_BUNDLE_ID_PREFIX: ${{ vars.LIPSYNC_BUNDLE_ID_PREFIX }}
   LIPSYNC_XCODE_VERSION: ${{ vars.LIPSYNC_XCODE_VERSION }}
   LIPSYNC_APP_STORE_URL: ${{ vars.LIPSYNC_APP_STORE_URL }}
@@ -56,12 +55,11 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
-          RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
         run: python3 scripts/lib/preflight.py release
-      - name: Check the releases repository
+      - name: Check existing releases
         if: github.event_name == 'push'
         env:
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: python3 scripts/lib/publish.py check release "$VERSION"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -73,6 +71,8 @@ jobs:
     needs: preflight
     runs-on: ${{ vars.LIPSYNC_MAC_RUNNER || 'xcode-27' }}
     timeout-minutes: 120
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -105,7 +105,7 @@ jobs:
       - name: Publish
         if: github.event_name == 'push'
         env:
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: /usr/bin/python3 scripts/lib/publish.py upload .build/lipsync/release
       - name: Keep debug symbols
         if: github.event_name == 'push'

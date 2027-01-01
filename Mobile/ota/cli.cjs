@@ -522,7 +522,7 @@ async function publishCommand(args, opts) {
     if (opts.auto && e instanceof S.Failure && /--force/.test(e.message)) { warn(`Skipped: ${e.message}`); return; }
     throw e;
   }
-  // Feeds are public, so commit subjects stay private unless this is a rehearsal.
+  // Only rehearsals copy the commit subject.
   const message = (opts.message || (trial ? git('log', '-1', '--format=%s').text : '')).slice(0, 200);
   const info = { ...extra, message, commit };
   if (fingerprint) info.fingerprint = fingerprint;
@@ -647,8 +647,8 @@ function inspect(ch, action, lenient) {
   attempt(() => S.assertDistinct());
   if (!process.env[S.SECRETS[ch]]) need.push(`secret ${S.SECRETS[ch]}`);
   else if (fs.existsSync(S.certPath(ch))) attempt(() => loadSigner(ch));
-  if (!process.env.RELEASES_TOKEN) absent.push('secret RELEASES_TOKEN');
-  else attempt(() => new GitHubStore(S.releasesRepo()).check());
+  if (process.env.GH_TOKEN || process.env.GITHUB_TOKEN) attempt(() => new GitHubStore(S.releasesRepo()).check());
+  else absent.push('GH_TOKEN');
   attempt(() => requireSameKeys(S.readRuntime()));
   if (action === 'publish' && !S.readRuntime().fingerprint) absent.push('a recorded fingerprint (scripts/ota fingerprint --record)');
   return { need, wrong: [...new Set(wrong)] };
@@ -679,8 +679,6 @@ const exportDir = () => path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'lipsy
 function ciPlanned() {
   const env = process.env;
   const event = env.GITHUB_EVENT_PATH ? JSON.parse(fs.readFileSync(env.GITHUB_EVENT_PATH, 'utf8')) : {};
-  const repo = S.committedSetting('LIPSYNC_RELEASES_REPO');
-  if (repo && S.releasesRepo() !== repo) S.fail(`Set LIPSYNC_RELEASES_REPO=${S.releasesRepo()} in Config/release.env, so app builds use it too.`);
   return ci.plan({ name: env.GITHUB_EVENT_NAME, ref: env.GITHUB_REF || '', refName: env.GITHUB_REF_NAME || '', inputs: event.inputs }, {
     runtime: S.readRuntime().runtime,
     onMain: () => within('HEAD', MAIN),
@@ -739,7 +737,6 @@ async function doctor() {
 function lint() {
   const l = S.layout();
   S.readRuntime();
-  S.releasesRepo();
   for (const ch of S.CHANNELS) {
     const found = S.readCertificate(ch);
     if (found && Date.parse(found.cert.validTo) - Date.now() < 365 * 864e5) warn(`${ch} certificate expires within a year`);

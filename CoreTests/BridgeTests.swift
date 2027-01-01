@@ -49,7 +49,7 @@ struct BridgeGateTests {
 }
 
 struct BridgeEgressTests {
-    let egress = BridgeEgress(updateFeed: URL(string: "https://github.com/cawd/lipsync-releases/releases/download/ota-release/manifest-1.multipart"))
+    let egress = BridgeEgress(updateFeed: URL(string: "https://github.com/cawd/lipsync/releases/download/ota-release/manifest-1.multipart"))
     func ok(_ s: String, _ m: String = "GET") -> Bool { egress.allows(URL(string: s), method: m) }
 
     @Test func allowlist() {
@@ -73,7 +73,7 @@ struct BridgeEgressTests {
     }
 
     @Test func updatesOnly() {
-        let base = "https://github.com/cawd/lipsync-releases/releases/download/ota-release/"
+        let base = "https://github.com/cawd/lipsync/releases/download/ota-release/"
         #expect(ok(base + "a.hbc"))
         #expect(!ok(base + "a.hbc", "POST"))
         #expect(!ok(base + "a.hbc?leak=1"))

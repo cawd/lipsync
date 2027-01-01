@@ -16,7 +16,8 @@ function setup() {
 }
 const verbs = (p) => p.gh.calls().map((c) => c.args.join(' '));
 
-test('check requires a public, writable, non-empty repository', () => {
+test('check requires a public, writable repository', () => {
+  delete process.env.GITHUB_ACTIONS;
   const { p, store } = setup();
   store().check();
   const repo = p.gh.state().repo;
@@ -24,8 +25,13 @@ test('check requires a public, writable, non-empty repository', () => {
   assert.throws(() => store().check(), /must be public/);
   p.gh.set({ repo: { ...repo, viewerPermission: 'READ' } });
   assert.throws(() => store().check(), /write access/);
-  p.gh.set({ repo: { ...repo, isEmpty: true } });
-  assert.throws(() => store().check(), /no commits/);
+  process.env.GITHUB_ACTIONS = 'true';
+  process.env.GITHUB_REPOSITORY = 'o/r';
+  store().check();
+  process.env.GITHUB_REPOSITORY = 'fork/r';
+  assert.throws(() => store().check(), /only be published from o\/r/);
+  delete process.env.GITHUB_ACTIONS;
+  delete process.env.GITHUB_REPOSITORY;
   p.gh.set({ repo: null });
   assert.throws(() => store().check(), Unreachable);
 });
@@ -100,8 +106,8 @@ test('a full publish, promote and rollback works through gh', () => {
   assert.deepEqual(p.gh.state().releases.map((r) => r.tag), ['ota-lab', 'ota-release']);
 });
 
-test('gh gets the releases token and no signing keys', () => {
-  const env = ghEnv({ RELEASES_TOKEN: 't', OTA_PRIVATE_KEY: 'k', OTA_LAB_PRIVATE_KEY: 'k' });
+test('gh keeps its token and gets no signing keys', () => {
+  const env = ghEnv({ GH_TOKEN: 't', OTA_PRIVATE_KEY: 'k', OTA_LAB_PRIVATE_KEY: 'k' });
   assert.equal(env.GH_TOKEN, 't');
   assert.ok(!env.OTA_PRIVATE_KEY && !env.OTA_LAB_PRIVATE_KEY);
 });
