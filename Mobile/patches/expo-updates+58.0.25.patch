@@ -238,10 +238,10 @@ index c554369..3844e1b 100644
  
 diff --git a/node_modules/expo-updates/ios/EXUpdates/LipSyncOTA.swift b/node_modules/expo-updates/ios/EXUpdates/LipSyncOTA.swift
 new file mode 100644
-index 0000000..1aee8cb
+index 0000000..9734f1a
 --- /dev/null
 +++ b/node_modules/expo-updates/ios/EXUpdates/LipSyncOTA.swift
-@@ -0,0 +1,429 @@
+@@ -0,0 +1,433 @@
 +// LipSync additions to expo-updates. See docs/ota.md in the LipSync repository.
 +
 +import Foundation
@@ -379,6 +379,10 @@ index 0000000..1aee8cb
 +      return true
 +    }
 +    let stamp = time.timeIntervalSince1970
++    // Later feeds repeat the last return to the embedded bundle, in ms.
++    if floor == nil, let carried = (details["floor"] as? NSNumber)?.doubleValue, carried > 0 {
++      floor = min(carried / 1000, stamp)
++    }
 +    var origins = ((details["revoked"] as? [Any]) ?? []).compactMap { ($0 as? String)?.lowercased() }
 +    if let from = details["rolledBackOrigin"] as? String { origins.append(from.lowercased()) }
 +    if let update { origins.removeAll { $0 == origin(update) } }
@@ -672,16 +676,19 @@ index 0000000..1aee8cb
 +  }
 +}
 diff --git a/node_modules/expo-updates/ios/EXUpdates/Procedures/RelaunchProcedure.swift b/node_modules/expo-updates/ios/EXUpdates/Procedures/RelaunchProcedure.swift
-index edc2151..292d1f0 100644
+index edc2151..ac8753e 100644
 --- a/node_modules/expo-updates/ios/EXUpdates/Procedures/RelaunchProcedure.swift
 +++ b/node_modules/expo-updates/ios/EXUpdates/Procedures/RelaunchProcedure.swift
-@@ -66,6 +66,11 @@ final class RelaunchProcedure: StateMachineProcedure {
+@@ -66,6 +66,14 @@ final class RelaunchProcedure: StateMachineProcedure {
    }
  
    func run(procedureContext: ProcedureContext) {
 +    guard LipSyncOTA.relaunchStarting() else {
-+      errorBlock(UpdatesReloadException())
-+      procedureContext.onComplete()
++      // onComplete re-enters the queue that is running this.
++      DispatchQueue.main.async {
++        self.errorBlock(UpdatesReloadException())
++        procedureContext.onComplete()
++      }
 +      return
 +    }
      procedureContext.processStateEvent(.restart)

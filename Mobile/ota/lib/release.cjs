@@ -23,6 +23,9 @@ const RESERVE = 20; // Room held back so a rollback always fits.
 const contentOf = (e) => (e.embedded ? 'embedded' : e.info.content || e.json.launchAsset.hash);
 const buildContent = (b) => b.content || feed.assetHash(b.bundle);
 
+/** An asset that is gone or damaged. Other failures may be temporary. */
+class BadAsset extends Failure {}
+
 class Channel {
   /** ctx: { store, signer(channel), cert(channel), now(), log() } */
   constructor(ctx, channel, runtime) {
@@ -126,14 +129,14 @@ class Channel {
   assetsOf(entry) {
     if (this.store.preview) {
       const lost = entry.assets.find((a) => !this.store.has(this.channel, a.name));
-      if (lost) fail(`Asset ${lost.name} is missing from ${this.channel}`);
+      if (lost) throw new BadAsset(`Asset ${lost.name} is missing from ${this.channel}`);
       return new Map();
     }
     const files = this.store.getMany(this.channel, [...new Set(entry.assets.map((a) => a.name))]);
     for (const { name, hash } of entry.assets) {
       const data = files.get(name);
-      if (!data) fail(`Asset ${name} is missing from ${this.channel}`);
-      if (feed.assetHash(data) !== hash || !name.startsWith(feed.sha256(data))) fail(`Asset ${name} is corrupt`);
+      if (!data) throw new BadAsset(`Asset ${name} is missing from ${this.channel}`);
+      if (feed.assetHash(data) !== hash || !name.startsWith(feed.sha256(data))) throw new BadAsset(`Asset ${name} is corrupt`);
     }
     return files;
   }
@@ -199,9 +202,19 @@ class Channel {
     this.store.remove(this.channel, [...doomed].filter((n) => names.includes(n)));
   }
 
+  /** Time of the last return to the embedded bundle, in ms. */
+  floor() {
+    for (const e of this.history) {
+      if (e.embedded) return e.time;
+      if (Number.isFinite(e.info.floor)) return e.info.floor;
+    }
+    return 0;
+  }
+
   ledger(origin, extra = []) {
     const revoked = [...new Set([...extra, ...this.revoked()])].filter((o) => o && o !== origin).slice(0, REVOKED_KEPT);
-    return revoked.length ? { revoked } : {};
+    const floor = this.floor();
+    return { ...(revoked.length ? { revoked } : {}), ...(floor ? { floor } : {}) };
   }
 
   /** build: { bundle: Buffer, assets: [{ data, ext, key }], expoClient, promotion, content } */
@@ -265,7 +278,7 @@ class Channel {
     } else if (!embedded) {
       for (const e of this.candidates()) {
         try { files = e.embedded ? undefined : this.assetsOf(e); } catch (err) {
-          if (!(err instanceof Failure)) throw err;
+          if (!(err instanceof BadAsset)) throw err;
           this.ctx.log(`warning: skipping ${e.id.slice(0, 8)}: ${err.message}`);
           continue;
         }
@@ -289,7 +302,7 @@ class Channel {
 }
 
 const RESERVED = ['kind', 'origin', 'message', 'commit', 'fingerprint', 'dirty', 'version', 'content', 'promotedFrom',
-  'rolledBackFrom', 'rolledBackOrigin', 'revoked'];
+  'rolledBackFrom', 'rolledBackOrigin', 'revoked', 'floor'];
 const CARRIED = ['commit', 'fingerprint', 'dirty', 'version', 'content', 'promotedFrom'];
 function carried(info) {
   const out = {};

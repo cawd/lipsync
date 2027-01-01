@@ -148,9 +148,9 @@ When upgrading `expo-updates`, recreate `Mobile/patches/expo-updates+<version>.p
 
 ## Rollback
 
-**By hand.** `scripts/ota rollback` signs the previous good update again with a new id and time, so phones take it as a normal update. Running it again steps further back and skips every update that was rolled back. Updates whose files are missing or damaged are skipped. With nothing earlier left, phones return to the embedded bundle. The ten newest distinct updates per runtime are kept. If a rollback was interrupted, running it again finishes that one.
+**By hand.** `scripts/ota rollback` signs the previous good update again with a new id and time, so phones take it as a normal update. Running it again steps further back and skips every update that was rolled back. Updates whose files are missing or damaged are skipped. If they can't be downloaded, the rollback stops and changes nothing. With nothing earlier left, phones return to the embedded bundle. The ten newest distinct updates per runtime are kept. If a rollback was interrupted, running it again finishes that one.
 
-Every feed lists the updates withdrawn so far. Phones remember the newest list and never fall back to a withdrawn update. After a return to the embedded bundle, they never fall back to anything published before it.
+Every feed lists the updates withdrawn so far. Phones remember the newest list and never fall back to a withdrawn update. After a return to the embedded bundle, they never fall back to anything published before it, even if they missed that change.
 
 **On the phone.** Each launch of a downloaded update is on trial. The trial passes when the app has called `useMarkHealthy()` and then stayed alive for 5 seconds, or gone to the background cleanly. A failure is a fatal error, no `useMarkHealthy()` within 20 seconds of foreground time, or the app dying in the foreground during a trial.
 
@@ -222,7 +222,7 @@ expo-signature: sig="<base64 RSA PKCS#1 v1.5 SHA-256>", keyid="main"
 --lipsync-ota--
 ```
 
-Returning to the embedded bundle uses a `directive` part of type `rollBackToEmbedded`, with `id`, `channel`, `runtimeVersion` and `lipsync` in its `extra`. Lab manifests also carry `extra.promotion`, the release config used by `promote`. `extra.lipsync` records the commit, the fingerprint, a hash of the bundle's source (`content`) and the updates withdrawn so far (`revoked`).
+Returning to the embedded bundle uses a `directive` part of type `rollBackToEmbedded`, with `id`, `channel`, `runtimeVersion` and `lipsync` in its `extra`. Lab manifests also carry `extra.promotion`, the release config used by `promote`. `extra.lipsync` records the commit, the fingerprint, a hash of the bundle's source (`content`) the updates withdrawn so far (`revoked`) and the time in milliseconds of the last return to the embedded bundle (`floor`).
 
 GitHub serves these files as `application/octet-stream`. The patch in `Mobile/patches/` makes `expo-updates` read them as multipart, treat a 404 as no update, and drop the `EAS-Client-ID`, `Expo-Fatal-Error` and update id headers. It rejects a feed for another channel or runtime and any asset without a SHA-256 hash or outside the feed's folder. Expo verifies signatures and hashes. A build step fails if updates are on without a certificate.
 

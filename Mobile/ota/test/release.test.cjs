@@ -109,6 +109,35 @@ test('rollback refuses or skips missing and corrupt assets', () => {
   assert.match(ctx.logs.join(), /skipping/);
 });
 
+test('rollback stops when assets cannot be fetched', () => {
+  const ctx = context();
+  const c = open(ctx);
+  c.publish(update('a'), {});
+  const b = c.publish(update('b'), {});
+  const again = open(ctx);
+  const { getMany } = ctx.store;
+  const { fail } = require('../lib/settings.cjs');
+  ctx.store.getMany = function (ch, names) {
+    if (names.some((n) => n.endsWith('.hbc'))) fail('gh api failed: HTTP 502');
+    return getMany.call(this, ch, names);
+  };
+  assert.throws(() => again.rollback(), /502/);
+  assert.equal(live(ctx).id, b.id);
+});
+
+test('the time of a return to the embedded bundle is carried forward', () => {
+  const ctx = context();
+  const c = open(ctx);
+  const a = c.publish(update('a'), {});
+  assert.equal(a.info.floor, undefined);
+  const back = c.rollback({ embedded: true }).entry;
+  assert.equal(c.rollback({ to: a.id }).entry.info.floor, back.time);
+  for (let i = 0; i < KEEP + 1; i++) c.publish(update(`n${i}`), {});
+  assert.ok(!open(ctx).history.some((e) => e.embedded));
+  assert.equal(c.publish(update('z'), {}).info.floor, back.time);
+  assert.equal(c.rollback().entry.info.floor, back.time);
+});
+
 test('only the newest updates are kept, with shared and other runtimes\' assets', () => {
   const ctx = context();
   const other = open(ctx, 'lab', 2).publish(update('other', ['shared']), {});

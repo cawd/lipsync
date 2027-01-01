@@ -1,5 +1,6 @@
 'use strict';
 // Where update files live: a GitHub prerelease per channel, or a folder for tests.
+const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -140,7 +141,12 @@ class GitHubStore {
         for (const a of batch) {
           const file = path.join(temp, a.name);
           // Only content-addressed or write-once files are safe to cache this way.
-          if (fs.existsSync(file) && !a.name.startsWith('manifest-')) this.cache.set(a.id, fs.readFileSync(file));
+          if (!fs.existsSync(file) || a.name.startsWith('manifest-')) continue;
+          const data = fs.readFileSync(file);
+          // A failed batch can leave part of a file. Fetching it alone settles which.
+          const hash = /^([0-9a-f]{64})\./.exec(a.name)?.[1];
+          if (hash && crypto.createHash('sha256').update(data).digest('hex') !== hash) continue;
+          this.cache.set(a.id, data);
         }
       }
     } finally { fs.rmSync(temp, { recursive: true, force: true }); }
