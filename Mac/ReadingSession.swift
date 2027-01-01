@@ -367,7 +367,7 @@ final class ReadingSession {
     }
 
     private func cancelSeekingAndClose() -> Bool {
-        stopSeeking(.cancelled, "Open setup on this Mac to pair.")
+        stopSeeking(.cancelled, "Setup wasn’t on screen. Try again.")
         return true
     }
 

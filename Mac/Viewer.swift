@@ -207,6 +207,9 @@ final class Viewer {
 
     /// Opening setup starts looking at once, unless that would cut off a
     /// connected iPhone.
+    /// Whether the window holding the setup page can be seen.
+    @ObservationIgnored var setupOnScreen: () -> Bool = { true }
+
     var wantsSearch: Bool { usesNearbySetup && !searching && reading.phase == .off }
 
     #if LIPSYNC_CLIP_PREVIEW
@@ -313,7 +316,9 @@ final class Viewer {
             try self?.apply(message, arrival: arrival)
         }
         reading.onSearchEnded = { [weak self] in self?.closeRoute() }
-        reading.showsPairingCode = { [weak self] in self.map { $0.showingSetup && $0.searching } ?? false }
+        reading.showsPairingCode = { [weak self] in
+            self.map { $0.showingSetup && $0.searching && $0.setupOnScreen() } ?? false
+        }
         reading.onReady = { [weak self] in
             guard let self else { return }
             (self.receiver as? NearbyReceiver)?.finishedSeeking()

@@ -92,7 +92,7 @@ private struct ViewerScreen: View {
         .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 480, minHeight: 410)
         .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
-        .background { ViewerWindowLevel().frame(width: 0, height: 0) }
+        .background { ViewerWindowLevel(desktop: desktop).frame(width: 0, height: 0) }
         .onAppear {
             desktop.attach { openWindow(id: "viewer") }
             desktop.access.refresh()
@@ -422,6 +422,20 @@ private struct ReadingPanel: View {
             if let message = session.message, message != ReadingSession.connectionEnded {
                 Text(message).foregroundStyle(.secondary)
             }
+        } else if viewer.findsNearby && viewer.nearby && session.remembersPhone && !session.reconnecting {
+            // The saved iPhone may be gone or may have forgotten this Mac.
+            HStack(spacing: 14) {
+                connectionHint
+                Spacer(minLength: 0)
+                Button("Pair Again", action: viewer.presentSetup)
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.tint)
+                    .font(DesktopStyle.fieldLabel)
+                    .fixedSize()
+                    .help("Pair this iPhone again or pair another one")
+            }
+            .contextMenu { Button("Forget iPhone") { confirmingForget = true } }
+            .forgetConfirmation(viewer, presented: $confirmingForget)
         } else {
             connectionHint
         }

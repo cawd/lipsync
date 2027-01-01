@@ -265,12 +265,11 @@ final class RawMac: Sendable {
 
         // Without the setup page on screen the Mac accepts nothing.
         prompt = try await meet()
-        let visible = session.showsPairingCode
-        session.showsPairingCode = { false }
+        viewer.setupOnScreen = { false }
         allow(prompt)
         try await wait { session.phase == .off && !session.seeksPhone && camera.prompt == nil }
         precondition(macStore.load() == nil && phoneStore.load() == nil)
-        session.showsPairingCode = visible
+        viewer.setupOnScreen = { true }
         camera.stop()
         print("The Mac refused approval while setup was hidden")
 
@@ -304,6 +303,18 @@ final class RawMac: Sendable {
         precondition(!camera.discovering)
         try await wait { camera.paired && session.phase == .ready }
         print("The saved pairing reconnected by itself")
+
+        // The iPhone forgot this Mac, which is left waiting for it.
+        let earlier = macStore.load()
+        camera.forgetMac()
+        try await wait { session.phase == .off }
+        viewer.presentSetup()
+        precondition(viewer.wantsSearch)
+        prompt = try await meet()
+        allow(prompt)
+        try await wait { camera.paired && session.phase == .ready }
+        precondition(macStore.load() != earlier && macStore.load() == phoneStore.load())
+        print("Paired again after the iPhone forgot this Mac")
 
         // A pairing made by an earlier build.
         camera.stop()
