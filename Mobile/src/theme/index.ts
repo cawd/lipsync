@@ -1,0 +1,195 @@
+import type { ConsentViewProps, LipSyncModule, SwarmViewProps } from 'lipsync/contract';
+import type { SymbolViewProps, SymbolWeight } from 'expo-symbols';
+import type { FontSpec, TypeSize } from './typography';
+
+export * from './typography';
+
+type Haptic = Parameters<LipSyncModule['haptic']>[0];
+type SymbolName = Extract<SymbolViewProps['name'], string>;
+
+export interface SymbolSpec {
+  name: SymbolName;
+  weight: SymbolWeight;
+  /** The glyph's natural box, as multiples of the font size. */
+  width: number;
+  height: number;
+  /** Fixed point size. Omit to follow the surrounding text. */
+  size?: number;
+}
+
+/** [red, green, blue, alpha] in 0..1, and a location in 0..1. */
+export type GradientStop = readonly [location: number, r: number, g: number, b: number, a: number];
+
+const white = '#FFFFFF';
+const secondary = 'rgba(235, 235, 245, 0.6)';
+
+export const theme = {
+  colors: {
+    background: '#000000',
+    primary: white,
+    secondary,
+    spinner: '#EBEBF5',
+    guideIdle: 'rgba(255, 255, 255, 0.78)',
+    guideActive: 'rgba(255, 255, 255, 0.96)',
+    caption: white,
+    buttonText: white,
+    /** Fallback fill before iOS 26, and whenever `button.style` is "filled". */
+    buttonFill: 'rgba(255, 255, 255, 0.18)',
+    buttonGlassTint: undefined as string | undefined,
+  },
+
+  fonts: {
+    status: { style: 'subheadline', weight: 'medium' },
+    body: { style: 'subheadline', weight: 'regular' },
+    button: { style: 'body', weight: 'semibold' },
+    privacy: { style: 'caption', weight: 'regular' },
+    guide: { style: 'subheadline', weight: 'medium' },
+    guideIcon: { style: 'body', weight: 'semibold' },
+    notice: { style: 'footnote', weight: 'regular' },
+    caption: { style: 'title2', weight: 'medium', lineSpacing: 3 },
+  } satisfies Record<string, FontSpec>,
+
+  /** Largest Dynamic Type size used outside the scrolling layout. */
+  maxFixedTypeSize: 'accessibility2' as TypeSize,
+
+  symbols: {
+    mac: { name: 'laptopcomputer', weight: 'medium', width: 1.6, height: 1.0 },
+    menu: { name: 'chevron.down', weight: 'semibold', width: 1.1, height: 0.7, size: 12 },
+    privacy: { name: 'lock.fill', weight: 'regular', width: 0.9, height: 1.15 },
+    slideUp: { name: 'chevron.up', weight: 'semibold', width: 1.1, height: 0.7 },
+    locked: { name: 'lock.fill', weight: 'semibold', width: 0.95, height: 1.15 },
+  } satisfies Record<string, SymbolSpec>,
+
+  layout: {
+    headerTop: 12,
+    headerTopWide: 4,
+    sidePaddingWide: 16,
+    columnGapWide: 12,
+    controlsBottom: { max: 80, ratio: 0.09 },
+    guideBottom: { max: 86, ratio: 0.105 },
+    privacyBottom: 18,
+    privacyBottomWide: 4,
+    wideGuideBottom: 14,
+    wideGuideGap: 12,
+    wideControlsPadding: 8,
+    scrollGap: 28,
+    scrollPadding: 16,
+    scrollArtwork: { max: 210, ratio: 0.28 },
+  },
+
+  status: {
+    minHeight: 44,
+    outerPadding: 16,
+    innerPadding: 24,
+    iconGap: 6,
+    connectIconGap: 8,
+    chevronInset: 4,
+  },
+
+  controls: {
+    gap: 18,
+    maxWidth: 320,
+    padding: 20,
+    minTouch: 44,
+    spinnerSize: 20,
+    consentGap: 4,
+    consentActionGap: 28,
+    consentMinWidth: 240,
+    consentInitialHeight: 290,
+  },
+
+  button: {
+    style: 'glass' as 'glass' | 'filled',
+    minWidth: 142,
+    minHeight: 34,
+    innerPadding: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    radius: 999,
+    pressedOpacity: 0.7,
+    plainPressedOpacity: 0.4,
+  },
+
+  privacy: { padding: 20, iconGap: 8 },
+
+  artwork: {
+    center: 0.34,
+    centerLarge: 0.2,
+    widthRatio: 0.38,
+    heightRatio: 0.65,
+    maxSide: 174,
+    bottomClearance: 0.65,
+    captionGap: { max: 86, ratio: 0.19 },
+    /** Passed to the native swarm. Leave empty for the default look. */
+    swarm: {} as Omit<SwarmViewProps, 'style' | 'expanded' | 'live' | 'reduceMotion'>,
+  },
+
+  /** Passed to the native consent view. Leave undefined for the default look. */
+  consent: undefined as ConsentViewProps['theme'],
+
+  caption: {
+    paddingHorizontal: 28,
+    paddingVertical: 12,
+    fade: 12,
+    minBytes: 1000,
+    maxBytes: 1600,
+  },
+
+  guide: {
+    gap: 11,
+    iconHeight: 20,
+    minHeight: 56,
+    paddingHorizontal: 24,
+    paddingVertical: 8,
+    iconLift: 12,
+    noticeLines: 4,
+    /** A thumb landing this close to the bottom raises the hint. */
+    raiseZone: 178,
+    raise: { max: 108, ratio: 0.14 },
+  },
+
+  motion: {
+    status: 200,
+    artwork: 420,
+    caption: 160,
+    guide: 200,
+  },
+
+  haptics: {
+    start: 'start' as Haptic | null,
+    stop: 'stop' as Haptic | null,
+    lock: 'medium' as Haptic | null,
+  },
+
+  light: {
+    rest: { x: 0.5, y: 1 },
+    settled: { x: 0.7, y: 0.79 },
+    /** Where the light sits when a held reading has no known touch. */
+    fallbackTouch: { x: 0.5, y: 0.62 },
+    contact: 0.16,
+    liftGain: 0.62,
+    radius: 1.24,
+    glintRadius: 0.53,
+    glintDrop: 0.2,
+    glintFade: 0.44,
+    field: [
+      [0, 0.21, 0.15, 0.46, 1],
+      [0.22, 0.13, 0.09, 0.3, 1],
+      [0.45, 0.04, 0.06, 0.17, 1],
+      [0.68, 0.02, 0.03, 0.09, 1],
+      [1, 0, 0, 0, 1],
+    ] as GradientStop[],
+    glint: [
+      [0, 0.26, 0.44, 0.79, 1],
+      [0.23, 0.1, 0.36, 0.64, 0.89],
+      [0.57, 0.05, 0.3, 0.61, 0.35],
+      [1, 0.05, 0.3, 0.61, 0],
+    ] as GradientStop[],
+    timing: { contact: 140, release: 240, settle: 440, fall: 540, crossfade: 140 },
+  },
+};
+
+/** `min(max, size * ratio)` */
+export function capped(value: { max: number; ratio: number }, size: number): number {
+  return Math.min(value.max, size * value.ratio);
+}
