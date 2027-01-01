@@ -51,6 +51,11 @@ private final class Viewer {
         try write(channel.packet(message))
     }
 
+    func readable() -> Bool {
+        var entry = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        return poll(&entry, 1, 0) > 0
+    }
+
     func readControl() throws -> Data {
         let size = try ReadingWire.payloadSize(read(ReadingWire.headerSize))
         return try read(size)
@@ -369,10 +374,32 @@ private enum PhoneLoopback {
         precondition(!phone.sendChannel(payload), "The burst allowance is spent")
         var inbox = ScriptChannel.Reassembler()
         var arrived: Data?
+        var read: UInt16 = 0
+        func confirm() throws {
+            read += 1
+            if Int(read) % ScriptChannel.receiptInterval == 0 {
+                try mac.send(.unknown(tag: ScriptChannel.tag, body: ScriptChannel.receipt(read)))
+            }
+        }
+        // Without receipts the phone stops at the window.
+        for _ in 0..<ScriptChannel.window {
+            guard case .unknown(ScriptChannel.tag, let body) = try mac.channel.receive(mac.readControl()) else {
+                throw Failure("Expected a channel record.")
+            }
+            arrived = inbox.receive(body)
+            read += 1
+        }
+        usleep(200_000)
+        precondition(!mac.readable(), "The phone exceeded its window")
+        try mac.send(.unknown(tag: ScriptChannel.tag, body: ScriptChannel.receipt(read + 50)))
+        usleep(100_000)
+        precondition(!mac.readable(), "A forged receipt opened the window")
+        try mac.send(.unknown(tag: ScriptChannel.tag, body: ScriptChannel.receipt(read)))
         while arrived == nil {
             guard case .unknown(ScriptChannel.tag, let body) = try mac.channel.receive(mac.readControl()) else {
                 throw Failure("Expected a channel record.")
             }
+            try confirm()
             arrived = inbox.receive(body)
         }
         precondition(arrived == payload && ScriptChannel.decode(arrived!) == ChannelMessage(topic: "big", data: value))
@@ -409,7 +436,7 @@ private enum PhoneLoopback {
             try mac.send(.unknown(tag: 211, body: Data(count: 512)))
             while expected == UInt64(i) {
                 switch try mac.channel.receive(mac.readControl()) {
-                case .unknown(210, _): delivered += 1
+                case .unknown(210, _): delivered += 1; try confirm()
                 case let .sample(31, sequence, time, _, _):
                     precondition(sequence == expected && time == 100 + Double(i) * 0.04)
                     expected += 1
@@ -425,6 +452,7 @@ private enum PhoneLoopback {
             if next == .end(31) { break }
             guard case .unknown(210, _) = next else { throw Failure("Loaded reading was rejected.") }
             delivered += 1
+            try confirm()
         }
         try mac.send(.caption(holdID: 31, text: "Done", final: true))
         try mac.send(.ready)

@@ -183,9 +183,11 @@ final class ReadingSession {
     // Script channel with the iPhone interface. See ScriptChannel.
     /// `js.` features offered from the next negotiation on.
     @ObservationIgnored var jsFeatures = [String]()
-    @ObservationIgnored var onPhoneMessage: (_ topic: String, _ data: ChannelJSON) -> Void = { _, _ in }
-    @ObservationIgnored var onPhoneRaw: (_ tag: UInt8, _ body: Data) -> Void = { _, _ in }
-    @ObservationIgnored private var inbox = ScriptChannel.Reassembler()
+    /// Messages are decoded only while a handler is set.
+    @ObservationIgnored var onPhoneMessage: ((_ topic: String, _ data: ChannelJSON) -> Void)?
+    @ObservationIgnored var onPhoneRaw: ((_ tag: UInt8, _ body: Data) -> Void)?
+    @ObservationIgnored private var inbox: ScriptChannel.Receiver<ScriptChannel.Incoming>?
+    @ObservationIgnored private var scriptRecords: UInt16 = 0
     @ObservationIgnored private var outbox: ScriptChannel.Outbox?
     @ObservationIgnored private var pump: Task<Void, Never>?
     private var offered: ProtocolOffer { protocolOffer.adding(scriptFeatures: jsFeatures) }
@@ -571,6 +573,16 @@ final class ReadingSession {
         if connection.agreement?.supports(.jsChannel) == true {
             // The USB socket holds 8 KiB and drops the link on a short write.
             outbox = nearby ? ScriptChannel.Outbox() : ScriptChannel.Outbox(chunkSize: 2048, maxRawBytes: 2048)
+            inbox = ScriptChannel.Receiver(prepare: { $0 }) { [weak self] incoming, ticket in
+                DispatchQueue.main.async {
+                    defer { ticket.finish() }
+                    guard ticket.isCurrent, let self else { return }
+                    switch incoming {
+                    case .message(let message): self.onPhoneMessage?(message.topic, message.data)
+                    case let .raw(tag, body): self.onPhoneRaw?(tag, body)
+                    }
+                }
+            }
         }
         becomeReady()
     }
@@ -579,7 +591,7 @@ final class ReadingSession {
     /// closed, the message is invalid or too large, or the rate limit is hit.
     @discardableResult
     func sendToPhone(topic: String, data: ChannelJSON) -> Bool {
-        guard outbox != nil, let payload = ScriptChannel.encode(topic: topic, data: data),
+        guard outbox?.admits(0) == true, let payload = ScriptChannel.encode(topic: topic, data: data),
               outbox?.enqueue(message: payload) == true else { return false }
         pumpScriptChannel()
         return true
@@ -619,16 +631,23 @@ final class ReadingSession {
 
     private func receiveScriptRecord(_ tag: UInt8, _ body: Data) {
         guard outbox != nil, ScriptChannel.carries(tag) else { return }
-        if tag != ScriptChannel.tag { return onPhoneRaw(tag, body) }
-        guard let payload = inbox.receive(body), let message = ScriptChannel.decode(payload) else { return }
-        onPhoneMessage(message.topic, message.data)
+        scriptRecords &+= 1
+        if Int(scriptRecords) % ScriptChannel.receiptInterval == 0,
+           let data = try? channel?.packet(.unknown(tag: ScriptChannel.tag, body: ScriptChannel.receipt(scriptRecords))),
+           receiver?.sendControl(data) != true {
+            return failConnection()
+        }
+        guard (tag == ScriptChannel.tag ? onPhoneMessage != nil : onPhoneRaw != nil) else { return }
+        inbox?.receive(tag: tag, body: body)
     }
 
     private func closeScriptChannel() {
         pump?.cancel()
         pump = nil
         outbox = nil
-        inbox = ScriptChannel.Reassembler()
+        inbox?.close()
+        inbox = nil
+        scriptRecords = 0
     }
 
     private func sendSettings() -> Bool {

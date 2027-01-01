@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Synchronization
 
 enum ReadingRole: Sendable { case mac, phone }
 
@@ -959,6 +960,8 @@ enum ChannelJSON: Equatable, Sendable {
     case object([String: ChannelJSON])
 
     static let maxDepth = 64
+    /// Values in one message, counting arrays and objects. Bounds decoding time.
+    static let maxValues = 32_768
 
     subscript(_ key: String) -> ChannelJSON? {
         if case .object(let fields) = self { return fields[key] }
@@ -1013,7 +1016,13 @@ enum ChannelJSON: Equatable, Sendable {
     }
 
     fileprivate func write(to out: inout [UInt8], depth: Int) -> Bool {
-        guard depth <= Self.maxDepth, out.count <= ScriptChannel.maxMessageBytes else { return false }
+        var budget = Self.maxValues
+        return write(to: &out, depth: depth, budget: &budget)
+    }
+
+    private func write(to out: inout [UInt8], depth: Int, budget: inout Int) -> Bool {
+        budget -= 1
+        guard budget >= 0, depth <= Self.maxDepth, out.count <= ScriptChannel.maxMessageBytes else { return false }
         switch self {
         case .null: out.append(contentsOf: "null".utf8)
         case .bool(let value): out.append(contentsOf: (value ? "true" : "false").utf8)
@@ -1029,7 +1038,7 @@ enum ChannelJSON: Equatable, Sendable {
             out.append(0x5B)
             for (index, item) in items.enumerated() {
                 if index > 0 { out.append(0x2C) }
-                guard item.write(to: &out, depth: depth + 1) else { return false }
+                guard item.write(to: &out, depth: depth + 1, budget: &budget) else { return false }
             }
             out.append(0x5D)
         case .object(let fields):
@@ -1038,7 +1047,7 @@ enum ChannelJSON: Equatable, Sendable {
                 if index > 0 { out.append(0x2C) }
                 Self.write(key, to: &out)
                 out.append(0x3A)
-                guard fields[key]!.write(to: &out, depth: depth + 1) else { return false }
+                guard fields[key]!.write(to: &out, depth: depth + 1, budget: &budget) else { return false }
             }
             out.append(0x7D)
         }
@@ -1130,8 +1139,54 @@ enum ScriptChannel {
         return out.count <= maxMessageBytes ? Data(out) : nil
     }
 
+    /// Checks depth and size before the parser builds anything. `envelope`
+    /// allows for the wrapper object and its topic.
+    static func isBounded(_ json: Data, envelope: Bool) -> Bool {
+        guard !json.isEmpty, json.count <= maxMessageBytes else { return false }
+        return json.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> Bool in
+            // A container may itself sit at the deepest level.
+            let limit = ChannelJSON.maxDepth + 1 + (envelope ? 1 : 0)
+            var budget = ChannelJSON.maxValues + (envelope ? 2 : 0)
+            var depth = 0, inString = false, escaped = false, inScalar = false
+            var stringStart = false
+            for byte in bytes {
+                if inString {
+                    if escaped { escaped = false }
+                    else if byte == 0x5C { escaped = true }
+                    else if byte == 0x22 { inString = false; stringStart = true }
+                    continue
+                }
+                switch byte {
+                case 0x20, 0x09, 0x0A, 0x0D: inScalar = false
+                case 0x3A:
+                    // The string before a colon was a key.
+                    if stringStart { budget += 1 }
+                    stringStart = false
+                    inScalar = false
+                case 0x2C: stringStart = false; inScalar = false
+                case 0x5D, 0x7D: depth -= 1; stringStart = false; inScalar = false
+                case 0x5B, 0x7B:
+                    depth += 1
+                    budget -= 1
+                    stringStart = false
+                    inScalar = false
+                case 0x22:
+                    budget -= 1
+                    inString = true
+                    stringStart = false
+                    inScalar = false
+                default:
+                    if !inScalar { budget -= 1; inScalar = true }
+                    stringStart = false
+                }
+                if depth > limit || budget < -1 { return false }
+            }
+            return budget >= 0
+        }
+    }
+
     static func decode(_ payload: Data) -> ChannelMessage? {
-        guard !payload.isEmpty, payload.count <= maxMessageBytes,
+        guard isBounded(payload, envelope: true),
               String(validating: payload, as: UTF8.self) != nil,
               let parsed = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
               let topic = parsed["topic"] as? String, (1...maxTopicBytes).contains(topic.utf8.count),
@@ -1142,8 +1197,10 @@ enum ScriptChannel {
 
     /// Encodes a message whose data is already JSON text.
     static func encode(topic: String, json: String) -> Data? {
-        guard json.utf8.count <= maxMessageBytes,
-              let parsed = try? JSONSerialization.jsonObject(with: Data(json.utf8), options: .fragmentsAllowed),
+        guard (1...maxTopicBytes).contains(topic.utf8.count), json.utf8.count <= maxMessageBytes else { return nil }
+        let bytes = Data(json.utf8)
+        guard isBounded(bytes, envelope: false),
+              let parsed = try? JSONSerialization.jsonObject(with: bytes, options: .fragmentsAllowed),
               let data = ChannelJSON(foundation: parsed) else { return nil }
         return encode(topic: topic, data: data)
     }
@@ -1154,16 +1211,46 @@ enum ScriptChannel {
         return value.write(to: &out, depth: 0) ? String(decoding: out, as: UTF8.self) : nil
     }
 
-    static func chunk(id: UInt16, index: UInt16, count: UInt16, _ bytes: Data) -> Data {
+    enum Kind: UInt8, Sendable {
+        case chunk = 0
+        /// Several whole messages: `count` entries of a UInt16 length and bytes.
+        case batch = 1
+        /// From the Mac. `id` is the low 16 bits of the records it has read.
+        case receipt = 2
+    }
+
+    /// Records the iPhone may have sent beyond the Mac's latest receipt.
+    /// This caps how much of the Mac's 128-record inbox the channel can use.
+    static let window = 16
+    static let receiptInterval = 8
+    static let maxBatch = 64
+
+    static func chunk(id: UInt16, index: UInt16, count: UInt16, _ bytes: Data, kind: Kind = .chunk) -> Data {
         var record = Data(capacity: headerSize + bytes.count)
         record.append(version)
-        record.append(0)
-        for field in [id, index, count] {
-            record.append(UInt8(truncatingIfNeeded: field))
-            record.append(UInt8(truncatingIfNeeded: field >> 8))
-        }
+        record.append(kind.rawValue)
+        for field in [id, index, count] { appendField(field, to: &record) }
         record.append(bytes)
         return record
+    }
+
+    fileprivate static func appendField(_ field: UInt16, to record: inout Data) {
+        record.append(UInt8(truncatingIfNeeded: field))
+        record.append(UInt8(truncatingIfNeeded: field >> 8))
+    }
+
+    fileprivate static func field(_ record: Data, _ at: Int) -> UInt16 {
+        let start = record.startIndex + at
+        return UInt16(record[start]) | UInt16(record[start + 1]) << 8
+    }
+
+    static func receipt(_ total: UInt16) -> Data { chunk(id: total, index: 0, count: 0, Data(), kind: .receipt) }
+
+    static func receiptTotal(_ record: Data) -> UInt16? {
+        guard record.count == headerSize, record[record.startIndex] == version,
+              record[record.startIndex + 1] == Kind.receipt.rawValue,
+              field(record, 4) == 0, field(record, 6) == 0 else { return nil }
+        return field(record, 2)
     }
 
     /// Splits one encoded message into records for tag 200.
@@ -1191,15 +1278,37 @@ enum ScriptChannel {
 
         init() {}
 
+        /// Every payload this record completes.
+        mutating func receiveAll(_ record: Data, now: Double = ScriptChannel.now) -> [Data] {
+            guard record.count > headerSize, record[record.startIndex + 1] == Kind.batch.rawValue else {
+                return receive(record, now: now).map { [$0] } ?? []
+            }
+            let count = Int(field(record, 6))
+            guard record.count <= ReadingWire.maxExtensionBytes, record[record.startIndex] == version,
+                  field(record, 4) == 0, (1...maxBatch).contains(count) else { return [] }
+            var result = [Data]()
+            var offset = headerSize
+            for _ in 0..<count {
+                guard offset + 2 <= record.count else { return [] }
+                let length = Int(field(record, offset))
+                offset += 2
+                guard length > 0, offset + length <= record.count else { return [] }
+                let start = record.startIndex + offset
+                result.append(Data(record[start..<start + length]))
+                offset += length
+            }
+            return offset == record.count ? result : []
+        }
+
         /// Returns the payload once its last chunk arrives.
         mutating func receive(_ record: Data, now: Double = ScriptChannel.now) -> Data? {
             partials.removeAll { now - $0.updated > timeout }
             guard record.count > headerSize, record.count <= ReadingWire.maxExtensionBytes else { return nil }
             let head = [UInt8](record.prefix(headerSize))
-            func field(_ at: Int) -> UInt16 { UInt16(head[at]) | UInt16(head[at + 1]) << 8 }
-            let id = field(2), index = field(4), count = field(6)
+            let id = field(record, 2), index = field(record, 4), count = field(record, 6)
             let slot = partials.firstIndex { $0.id == id }
-            guard head[0] == version, head[1] == 0, count >= 1, Int(count) <= maxChunks, index < count else {
+            guard head[0] == version, head[1] == Kind.chunk.rawValue, count >= 1, Int(count) <= maxChunks,
+                  index < count else {
                 if let slot { partials.remove(at: slot) }
                 return nil
             }
@@ -1226,21 +1335,59 @@ enum ScriptChannel {
         }
     }
 
+    struct Allowance: Sendable {
+        /// Keeps a flood of tiny messages from crowding out samples.
+        static let minimumCost = 256
+        let rate: Double
+        let burst: Double
+        private var left: Double
+        private var refilled: Double?
+
+        init(rate: Double = bytesPerSecond, burst: Double = burstBytes) {
+            self.rate = rate
+            self.burst = burst
+            left = burst
+        }
+
+        /// Receivers allow twice what a sender may use, so traffic bunched
+        /// up by a stall still passes.
+        static var receiving: Allowance { Allowance(rate: 2 * bytesPerSecond, burst: 2 * burstBytes) }
+
+        func covers(_ bytes: Int, now: Double = ScriptChannel.now) -> Bool {
+            Double(max(bytes, Self.minimumCost)) <= available(now)
+        }
+
+        private func available(_ now: Double) -> Double {
+            guard let refilled else { return left }
+            return min(burst, left + max(0, now - refilled) * rate)
+        }
+
+        mutating func take(_ bytes: Int, now: Double = ScriptChannel.now) -> Bool {
+            left = available(now)
+            refilled = now
+            let cost = Double(max(bytes, Self.minimumCost))
+            guard cost <= left else { return false }
+            left -= cost
+            return true
+        }
+    }
+
     /// Outgoing records of one session, admitted whole and released one at a time.
     struct Outbox: Sendable {
         struct Record: Equatable, Sendable {
             let tag: UInt8
             let body: Data
+            /// One whole message that may share a record with its neighbors.
+            var whole = false
         }
-        /// Keeps a flood of tiny messages from crowding out samples.
         static let maxQueued = 256
-        static let minimumCost = 256
 
         private var queue = [Record]()
         private var head = 0
-        private var allowance = burstBytes
-        private var refilled: Double?
+        private var allowance = Allowance()
         private var nextID: UInt16 = 0
+        private var sent: UInt16 = 0
+        private var confirmed: UInt16 = 0
         var chunkSize = maxChunkBytes
         var maxRawBytes = ReadingWire.maxExtensionBytes
 
@@ -1251,39 +1398,148 @@ enum ScriptChannel {
 
         var count: Int { queue.count - head }
         var isEmpty: Bool { count == 0 }
+        var unconfirmed: Int { Int(sent &- confirmed) }
+        var windowOpen: Bool { unconfirmed < window }
+
+        /// Whether a message of about this size would be admitted now.
+        func admits(_ bytes: Int, now: Double = ScriptChannel.now) -> Bool {
+            count < Self.maxQueued && allowance.covers(bytes, now: now)
+        }
 
         private mutating func admit(_ records: Int, bytes: Int, now: Double) -> Bool {
-            if let refilled { allowance = min(burstBytes, allowance + max(0, now - refilled) * bytesPerSecond) }
-            refilled = now
-            let cost = Double(max(bytes, Self.minimumCost))
-            guard count + records <= Self.maxQueued, cost <= allowance else { return false }
-            allowance -= cost
-            return true
+            count + records <= Self.maxQueued && allowance.take(bytes, now: now)
         }
 
         mutating func enqueue(message payload: Data, now: Double = ScriptChannel.now) -> Bool {
             guard let parts = chunks(payload, id: nextID, size: chunkSize),
                   admit(parts.count, bytes: payload.count, now: now) else { return false }
             nextID &+= 1
-            queue.append(contentsOf: parts.map { Record(tag: tag, body: $0) })
+            queue.append(contentsOf: parts.map { Record(tag: tag, body: $0, whole: parts.count == 1) })
             return true
         }
 
         /// One record as given. Tag 200 is accepted for callers that chunk themselves.
         mutating func enqueue(tag: UInt8, body: Data, now: Double = ScriptChannel.now) -> Bool {
             guard carries(tag), body.count <= (tag == ScriptChannel.tag ? ReadingWire.maxExtensionBytes : maxRawBytes),
+                  tag != ScriptChannel.tag || receiptTotal(body) == nil,
                   admit(1, bytes: body.count, now: now) else { return false }
             queue.append(Record(tag: tag, body: Data(body)))
             return true
         }
 
-        mutating func next() -> Record? {
-            guard head < queue.count else { return nil }
+        private mutating func pop() -> Record {
             let record = queue[head]
             head += 1
             if head == queue.count { queue.removeAll(keepingCapacity: true); head = 0 }
             else if head > 64 { queue.removeFirst(head); head = 0 }
             return record
+        }
+
+        /// The next record. Waiting small messages leave together.
+        mutating func next() -> Record? {
+            guard head < queue.count else { return nil }
+            sent &+= 1
+            let first = pop()
+            guard first.whole, head < queue.count, queue[head].whole else { return first }
+            var size = first.body.count - headerSize + 2
+            var taken = 1
+            while head + taken - 1 < queue.count, taken < maxBatch {
+                let candidate = queue[head + taken - 1]
+                let more = candidate.body.count - headerSize + 2
+                guard candidate.whole, size + more <= chunkSize else { break }
+                size += more
+                taken += 1
+            }
+            guard taken > 1 else { return first }
+            var body = Data(capacity: size)
+            func add(_ record: Record) {
+                appendField(UInt16(record.body.count - headerSize), to: &body)
+                body.append(record.body.dropFirst(headerSize))
+            }
+            add(first)
+            for _ in 1..<taken { add(pop()) }
+            return Record(tag: tag, body: chunk(id: field(first.body, 2), index: 0, count: UInt16(taken), body,
+                                                kind: .batch))
+        }
+
+        /// False for a receipt that confirms nothing new.
+        mutating func confirm(_ total: UInt16) -> Bool {
+            let advance = Int(total &- confirmed)
+            guard advance > 0, advance <= unconfirmed else { return false }
+            confirmed = total
+            return true
+        }
+    }
+
+    enum Incoming: Equatable, Sendable {
+        case message(ChannelMessage)
+        case raw(tag: UInt8, body: Data)
+    }
+
+    /// The receiving half of one session. Reassembles where records arrive,
+    /// decodes on its own queue and bounds everything not yet delivered.
+    final class Receiver<Output: Sendable>: Sendable {
+        static var maxBacklog: Int { 256 }
+        static var maxBacklogBytes: Int { 2 * 1024 * 1024 }
+
+        /// Held until the consumer has taken the message.
+        final class Ticket: Sendable {
+            private let owner: Receiver
+            private let bytes: Int
+            private let open = Mutex(true)
+            fileprivate init(_ owner: Receiver, _ bytes: Int) { self.owner = owner; self.bytes = bytes }
+            var isCurrent: Bool { owner.state.withLock { !$0.closed } }
+            func finish() {
+                guard open.withLock({ defer { $0 = false }; return $0 }) else { return }
+                owner.state.withLock { $0.waiting -= 1; $0.waitingBytes -= bytes }
+            }
+            deinit { finish() }
+        }
+
+        private struct State {
+            var inbox = Reassembler()
+            var allowance = Allowance.receiving
+            var waiting = 0
+            var waitingBytes = 0
+            var closed = false
+        }
+        private let state = Mutex(State())
+        private let queue = DispatchQueue(label: "LipSync.ScriptChannel", qos: .utility)
+        private let prepare: @Sendable (Incoming) -> Output?
+        private let deliver: @Sendable (Output, Ticket) -> Void
+
+        init(prepare: @escaping @Sendable (Incoming) -> Output?,
+             deliver: @escaping @Sendable (Output, Ticket) -> Void) {
+            self.prepare = prepare
+            self.deliver = deliver
+        }
+
+        var backlog: Int { state.withLock { $0.waiting } }
+
+        func close() { state.withLock { $0.closed = true; $0.inbox = Reassembler() } }
+
+        func receive(tag: UInt8, body: Data, now: Double = ScriptChannel.now) {
+            guard carries(tag) else { return }
+            let raw = tag != ScriptChannel.tag
+            // Queue under the lock so concurrent callers keep their order.
+            state.withLock { state in
+                guard !state.closed else { return }
+                for payload in raw ? [body] : state.inbox.receiveAll(body, now: now) {
+                    guard state.waiting < Self.maxBacklog,
+                          state.waitingBytes + payload.count <= Self.maxBacklogBytes,
+                          state.allowance.take(payload.count, now: now) else { continue }
+                    state.waiting += 1
+                    state.waitingBytes += payload.count
+                    let ticket = Ticket(self, payload.count)
+                    queue.async { [self] in
+                        guard ticket.isCurrent else { return ticket.finish() }
+                        let incoming: Incoming? = raw ? .raw(tag: tag, body: payload)
+                            : decode(payload).map(Incoming.message)
+                        guard let incoming, let output = prepare(incoming) else { return ticket.finish() }
+                        deliver(output, ticket)
+                    }
+                }
+            }
         }
     }
 }

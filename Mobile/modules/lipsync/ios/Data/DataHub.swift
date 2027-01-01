@@ -22,19 +22,22 @@ final class DataLink: Sendable {
         var emit: Emit?
         var inbox = ChannelInbox<Message>()
         var hearsRaw = false
+        var hearsMotion = false
+        var motion = ChannelLatest<DataValue.Content>()
+        var gate = ChannelSendGate()
         var generation = 0
         var session: Int?
-        var open = false
+        var receiver: ScriptChannel.Receiver<DataValue.Content>?
         var stats = Stats()
         var frame: FaceFrame?
         var seen = Set<String>()
         var capturing = false
         var stream: PhoneStream?
         var features = ChannelFeatures().load()
+
+        var channel: PhoneStream? { receiver == nil ? nil : stream }
     }
     private let state = Mutex(State())
-    /// Decoding stays off the stream queue so samples never wait for it.
-    private let decoder = DispatchQueue(label: "LipSync.DataLink", qos: .utility)
 
     // MARK: Module lifetime
 
@@ -42,8 +45,7 @@ final class DataLink: Sendable {
         state.withLock {
             $0.owner = owner
             $0.emit = emit
-            $0.inbox.listening = false
-            $0.hearsRaw = false
+            Self.silence(&$0)
         }
     }
 
@@ -52,22 +54,41 @@ final class DataLink: Sendable {
             guard $0.owner == owner else { return false }
             $0.owner = nil
             $0.emit = nil
-            $0.inbox.listening = false
-            $0.hearsRaw = false
+            Self.silence(&$0)
             return true
         }
+    }
+
+    private static func silence(_ state: inout State) {
+        state.inbox.listening = false
+        state.hearsRaw = false
+        state.hearsMotion = false
+        state.motion.reset()
     }
 
     func listen(_ owner: UUID, to event: String, _ on: Bool) {
         state.withLock {
             guard $0.owner == owner else { return }
-            if event == "onMessage" { $0.inbox.listening = on }
-            if event == "onRaw" { $0.hearsRaw = on }
+            switch event {
+            case "onMessage": $0.inbox.listening = on
+            case "onRaw": $0.hearsRaw = on
+            case "onMotion": $0.hearsMotion = on
+            default: break
+            }
         }
     }
 
-    func emit(_ event: String, _ content: DataValue.Content) {
-        state.withLock { $0.emit }?(event, DataValue(content))
+    var hearsMotion: Bool { state.withLock { $0.hearsMotion && $0.emit != nil } }
+
+    /// At most one motion event waits for JS, carrying the newest frame.
+    func emitMotion(_ content: DataValue.Content) {
+        let (emit, owner) = state.withLock { state -> (Emit?, UUID?) in
+            guard state.hearsMotion, let emit = state.emit, state.motion.put(content) else { return (nil, nil) }
+            return (emit, state.owner)
+        }
+        emit?("onMotion", DataValue(.deferred {
+            self.state.withLock { $0.owner == owner ? $0.motion.take() : nil }
+        }))
     }
 
     // MARK: Channel
@@ -80,26 +101,42 @@ final class DataLink: Sendable {
         }
     }
 
-    private let sender = DispatchQueue(label: "LipSync.DataLink.send", qos: .userInitiated)
+    private let sender = DispatchQueue(label: "LipSync.DataLink.send", qos: .utility)
 
     /// Call on the main actor. Messages leave in call order.
     func send(topic: String, json: String?, done: @escaping @Sendable (Bool) -> Void) {
-        sender.async {
-            guard let json, let stream = self.channel,
-                  let payload = ScriptChannel.encode(topic: topic, json: json) else { return done(false) }
-            done(stream.sendChannel(payload))
+        guard let json, (1...ChannelSendGate.maxTopicBytes).contains(topic.utf8.count) else { return done(false) }
+        enqueue(json.utf8.count + topic.utf8.count, done) { stream in
+            guard let payload = ScriptChannel.encode(topic: topic, json: json) else { return false }
+            return stream.sendChannel(payload)
         }
     }
 
     func sendRaw(tag: Double, base64: String, done: @escaping @Sendable (Bool) -> Void) {
-        sender.async {
-            guard let raw = ChannelRaw.decode(tag: tag, base64: base64), let stream = self.channel
-            else { return done(false) }
-            done(stream.sendExtension(tag: raw.tag, body: raw.body))
+        guard ChannelRaw.plausible(tag: tag, base64: base64) else { return done(false) }
+        enqueue(base64.utf8.count / 4 * 3, done) { stream in
+            guard let raw = ChannelRaw.decode(tag: tag, base64: base64) else { return false }
+            return stream.sendExtension(tag: raw.tag, body: raw.body)
         }
     }
 
-    private var channel: PhoneStream? { state.withLock { $0.open ? $0.stream : nil } }
+    /// Refuses at once whatever can't be sent, before any encoding.
+    private func enqueue(_ size: Int, _ done: @escaping @Sendable (Bool) -> Void,
+                         _ work: @escaping @Sendable (PhoneStream) -> Bool) {
+        let admitted = state.withLock { state -> (PhoneStream, ScriptChannel.Receiver<DataValue.Content>)? in
+            guard let stream = state.channel, let receiver = state.receiver,
+                  stream.admitsChannel(min(size, ScriptChannel.maxMessageBytes)), state.gate.enter(size)
+            else { return nil }
+            return (stream, receiver)
+        }
+        guard let (stream, receiver) = admitted else { return done(false) }
+        sender.async {
+            let current = self.state.withLock { $0.receiver === receiver }
+            let sent = current && stream.admitsChannel(min(size, ScriptChannel.maxMessageBytes)) && work(stream)
+            self.state.withLock { $0.gate.leave(size) }
+            done(sent)
+        }
+    }
 
     func pending() -> [Message] { state.withLock { $0.inbox.drain() } }
 
@@ -111,21 +148,17 @@ final class DataLink: Sendable {
         hooks.extraFeatures.append(ProtocolFeature.jsChannel.rawValue)
         let earlier = hooks.currentFeatures
         hooks.currentFeatures = { earlier() + self.state.withLock { $0.features } }
-        let inbox = Mutex(ScriptChannel.Reassembler())
         let (session, record, event) = (hooks.onSession, hooks.onExtension, hooks.onEvent)
         hooks.onSession = { agreement, legacy in
             session(agreement, legacy)
-            inbox.withLock { $0 = ScriptChannel.Reassembler() }
             self.sessionChanged(generation, agreement: agreement, legacy: legacy)
         }
         hooks.onExtension = { tag, body in
             record(tag, body)
-            if tag == ScriptChannel.tag {
-                guard let payload = inbox.withLock({ $0.receive(body) }) else { return }
-                self.decoder.async { self.deliver(payload, from: generation) }
-            } else {
-                self.decoder.async { self.deliver(tag, body, from: generation) }
+            let receiver = self.state.withLock { state in
+                state.session == generation && (tag == ScriptChannel.tag || state.hearsRaw) ? state.receiver : nil
             }
+            receiver?.receive(tag: tag, body: body)
         }
         hooks.onEvent = { next in
             event(next)
@@ -133,37 +166,48 @@ final class DataLink: Sendable {
         }
     }
 
+    private func makeReceiver() -> ScriptChannel.Receiver<DataValue.Content> {
+        ScriptChannel.Receiver(prepare: { incoming in
+            switch incoming {
+            case .message(let message):
+                return ScriptChannel.text(message.data).map { Message(topic: message.topic, json: $0).content }
+            case let .raw(tag, body):
+                return .object([("tag", .number(Double(tag))), ("base64", .string(body.base64EncodedString()))])
+            }
+        }) { content, ticket in
+            let event: String
+            let emit = self.state.withLock { state -> Emit? in
+                guard ticket.isCurrent else { return nil }
+                if case let .message(topic, json) = content {
+                    let message = Message(topic: topic, json: json)
+                    return state.inbox.receive(message, bytes: json.utf8.count) == nil ? nil : state.emit
+                }
+                return state.hearsRaw ? state.emit : nil
+            }
+            if case .message = content { event = "onMessage" } else { event = "onRaw" }
+            guard let emit else { return ticket.finish() }
+            // The ticket counts against the backlog until JS takes the event.
+            emit(event, DataValue(.deferred {
+                defer { ticket.finish() }
+                return ticket.isCurrent ? content : nil
+            }))
+        }
+    }
+
     private func sessionChanged(_ generation: Int, agreement: ProtocolAgreement?, legacy: Bool) {
         let opened = agreement != nil || legacy
-        state.withLock { state in
-            if opened {
-                if state.session != generation { state.inbox.clear(); state.stats = Stats() }
-                state.session = generation
-                state.open = agreement?.supports(.jsChannel) == true
-            } else if state.session == generation {
-                state.session = nil
-                state.open = false
-                state.inbox.clear()
-                state.stats = Stats()
-            }
+        let receiver = agreement?.supports(.jsChannel) == true ? makeReceiver() : nil
+        let old = state.withLock { state -> ScriptChannel.Receiver<DataValue.Content>? in
+            guard opened || state.session == generation else { return nil }
+            let old = state.receiver
+            state.inbox.clear()
+            state.stats = Stats()
+            state.session = opened ? generation : nil
+            state.receiver = receiver
+            return old
         }
+        old?.close()
         if opened { DispatchQueue.main.async { MainActor.assumeIsolated { DataHub.shared.follow() } } }
-    }
-
-    private func deliver(_ payload: Data, from generation: Int) {
-        guard let decoded = ScriptChannel.decode(payload), let json = ScriptChannel.text(decoded.data) else { return }
-        let message = Message(topic: decoded.topic, json: json)
-        let emit = state.withLock { state -> Emit? in
-            guard state.session == generation, state.inbox.receive(message, bytes: payload.count) != nil else { return nil }
-            return state.emit
-        }
-        emit?("onMessage", DataValue(message.content))
-    }
-
-    private func deliver(_ tag: UInt8, _ body: Data, from generation: Int) {
-        let emit = state.withLock { $0.session == generation && $0.hearsRaw ? $0.emit : nil }
-        emit?("onRaw", DataValue(.object([("tag", .number(Double(tag))),
-                                          ("base64", .string(body.base64EncodedString()))])))
     }
 
     private func observe(_ event: PhoneStreamEvent, from generation: Int) {
@@ -351,14 +395,15 @@ final class DataHub {
     }
 
     private func poll() {
-        guard LipSyncCore.camera.state == .running, let next = DataLink.shared.latest(),
+        guard LipSyncCore.camera.state == .running, DataLink.shared.hearsMotion, let next = DataLink.shared.latest(),
               next.timestamp > lastSent else { return }
         envelope.update(next)
         deliver(next, envelope.response)
     }
 
     private func deliver(_ frame: FaceFrame, _ motion: LipMotion.Response) {
-        guard let options, pacer.admits(frame.timestamp, tracked: frame.isTracked) else { return }
+        guard let options, DataLink.shared.hearsMotion,
+              pacer.admits(frame.timestamp, tracked: frame.isTracked) else { return }
         lastSent = frame.timestamp
         var fields: [(String, DataValue.Content)] = [
             ("timestamp", .number(frame.timestamp)), ("tracked", .bool(frame.isTracked)),
@@ -372,6 +417,6 @@ final class DataHub {
                 (0..<4).map { DataValue.Content.number(Double(column[$0])) }
             })))
         }
-        DataLink.shared.emit("onMotion", .object(fields))
+        DataLink.shared.emitMotion(.object(fields))
     }
 }
