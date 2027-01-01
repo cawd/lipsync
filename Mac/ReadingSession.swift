@@ -125,6 +125,8 @@ final class ReadingSession {
     @ObservationIgnored var approvalTime = Duration.seconds(90)
     /// The search ended without a pairing. The route should close.
     @ObservationIgnored var onSearchEnded: () -> Void = {}
+    /// Whether this Mac's setup page is on screen to show the code.
+    @ObservationIgnored var showsPairingCode: () -> Bool = { true }
     var reconnecting: Bool { pendingResume != nil }
     private let pairingStore: (any PairingStore)?
     private(set) var remembersPhone = false
@@ -364,6 +366,11 @@ final class ReadingSession {
         disable()
     }
 
+    private func cancelSeekingAndClose() -> Bool {
+        stopSeeking(.cancelled, "Setup wasn’t on screen. Try again.")
+        return true
+    }
+
     /// Moves on to another iPhone nearby.
     func skipPhone() {
         guard seeksPhone, case .pairing = phase, let exchange else { return }
@@ -457,6 +464,14 @@ final class ReadingSession {
             } else {
                 try exchange.acceptApproval(payload)
                 approvedOnPhone = true
+                // One tap on the iPhone completes pairing. This Mac answers
+                // only while its setup page shows the code.
+                guard showsPairingCode() else { return cancelSeekingAndClose() }
+                guard let approval = try? exchange.approve(), receiver?.sendControl(approval) == true else {
+                    stopSeeking(nil, "The connection was interrupted. Try again.")
+                    return true
+                }
+                approvedOnMac = true
                 finishSeeking(exchange)
             }
         } catch {
@@ -668,20 +683,10 @@ final class ReadingSession {
         self.updateRequired = nil
     }
 
-    // A nearby phone is also an input device. A new relationship requires
-    // approval on this Mac as well as on that phone, in either order.
+    // The earlier exchange still requires approval on this Mac as well as
+    // on the phone, in either order.
     func approveNearby(code: String) {
-        if seeksPhone {
-            guard phase == .pairing(code), let exchange, !exchange.approvedHere else { return }
-            guard let approval = try? exchange.approve(), receiver?.sendControl(approval) == true else {
-                return stopSeeking(nil, "The connection was interrupted. Try again.")
-            }
-            approvedOnMac = true
-            // The iPhone may still be asking for camera access.
-            schedule(approvalTime + .seconds(30)) { $0.stopSeeking(.timedOut, "Pairing timed out. Try again.") }
-            finishSeeking(exchange)
-            return
-        }
+        guard !seeksPhone else { return }
         guard nearby, pairingAllowed, phase == .pairing(code), let channel else { return }
         approvedOnMac = true
         if approvedOnPhone { prepareApprovedPair(channel) }

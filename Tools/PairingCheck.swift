@@ -263,11 +263,19 @@ final class RawMac: Sendable {
         session.approvalTime = .seconds(90)
         print("An unanswered code timed out on both devices")
 
+        // Without the setup page on screen the Mac accepts nothing.
         prompt = try await meet()
-        session.approveNearby(code: "wrong")
-        precondition(!session.approvedOnMac)
+        viewer.setupOnScreen = { false }
+        allow(prompt)
+        try await wait { session.phase == .off && !session.seeksPhone && camera.prompt == nil }
+        precondition(macStore.load() == nil && phoneStore.load() == nil)
+        viewer.setupOnScreen = { true }
+        camera.stop()
+        print("The Mac refused approval while setup was hidden")
+
+        prompt = try await meet()
         session.approveNearby(code: prompt.code)
-        try await wait { camera.prompt?.approved == true }
+        precondition(!session.approvedOnMac && camera.prompt?.approved == false)
         allow(prompt)
         try await wait { session.phase == .preparing }
         precondition(session.hasUnfinishedReading)
@@ -278,15 +286,13 @@ final class RawMac: Sendable {
 
         ReaderProcess.waitForWarmUp = false
         prompt = try await meet()
-        allow(prompt)
-        try await wait { session.approvedOnPhone }
         precondition(session.phase == .pairing(prompt.code) && macStore.load() == nil)
-        session.approveNearby(code: prompt.code)
+        allow(prompt)
         try await wait { camera.paired && session.phase == .ready }
         precondition(macStore.load() != nil && macStore.load() == phoneStore.load())
         precondition(session.agreement != nil && !viewer.showingSetup && !camera.discovering)
         precondition(!session.hasUnfinishedReading)
-        print("Paired with approval in either order and negotiated")
+        print("One tap on the iPhone paired and negotiated")
 
         viewer.presentSetup()
         precondition(!viewer.wantsSearch)
@@ -297,6 +303,18 @@ final class RawMac: Sendable {
         precondition(!camera.discovering)
         try await wait { camera.paired && session.phase == .ready }
         print("The saved pairing reconnected by itself")
+
+        // The iPhone forgot this Mac, which is left waiting for it.
+        let earlier = macStore.load()
+        camera.forgetMac()
+        try await wait { session.phase == .off }
+        viewer.presentSetup()
+        precondition(viewer.wantsSearch)
+        prompt = try await meet()
+        allow(prompt)
+        try await wait { camera.paired && session.phase == .ready }
+        precondition(macStore.load() != earlier && macStore.load() == phoneStore.load())
+        print("Paired again after the iPhone forgot this Mac")
 
         // A pairing made by an earlier build.
         camera.stop()

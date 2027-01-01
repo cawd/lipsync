@@ -3,16 +3,24 @@ import SwiftUI
 
 /// Keep the viewer above ordinary windows but under the nonactivating pill.
 struct ViewerWindowLevel: NSViewRepresentable {
+    var desktop: DesktopController? = nil
+
     final class Anchor: NSView {
+        weak var desktop: DesktopController?
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             guard let window else { return }
+            desktop?.window = window
             window.level = .init(rawValue: NSWindow.Level.floating.rawValue - 1)
             window.hidesOnDeactivate = false
         }
     }
 
-    func makeNSView(context: Context) -> Anchor { Anchor() }
+    func makeNSView(context: Context) -> Anchor {
+        let anchor = Anchor()
+        anchor.desktop = desktop
+        return anchor
+    }
     func updateNSView(_ nsView: Anchor, context: Context) {}
 }
 
@@ -26,6 +34,16 @@ final class DesktopController: NSObject, NSApplicationDelegate {
     private let monitor = ShortcutMonitor()
     private var indicator: FloatingIndicator?
     private var setupVisible = false
+    weak var window: NSWindow?
+
+    /// The setup page is actually on screen: its window isn't minimized,
+    /// hidden or on another Space, and this Mac isn't locked.
+    var setupOnScreen: Bool {
+        guard setupVisible, access.allowed, let window, window.isVisible, !window.isMiniaturized,
+              window.isOnActiveSpace, !NSApp.isHidden else { return false }
+        let info = CGSessionCopyCurrentDictionary() as? [String: Any]
+        return info?["CGSSessionScreenIsLocked"] as? Bool != true && info?["kCGSSessionOnConsoleKey"] as? Bool != false
+    }
     private var reviews: ReviewCoordinator?
     private var openViewer: (() -> Void)?
     private var activity: (any NSObjectProtocol)?
@@ -44,6 +62,7 @@ final class DesktopController: NSObject, NSApplicationDelegate {
             }
             return true
         }
+        viewer.setupOnScreen = { [weak self] in self?.setupOnScreen ?? false }
         session.onPairing = { [weak self] in
             self?.viewer.showPairing()
             self?.showViewer()

@@ -255,10 +255,8 @@ struct ConnectPage: View {
             #else
             Text("Open LipSync on your iPhone\nand tap **Connect to Mac**.")
             #endif
-        case .pairing where findsNearby && !confirmed:
-            Text("If this code matches your iPhone, click **Pair**\nand tap **Allow Lip Reading** on your iPhone.")
         case .pairing where findsNearby:
-            Text("Tap **Allow Lip Reading** on your iPhone\nand allow camera access.")
+            Text("If this code matches, tap\n**Allow Lip Reading** on your iPhone.")
         case .pairing where nearby && confirm != nil && !confirmed:
             Text("If the codes match, click **Pair** on this Mac and\ntap **Allow Lip Reading** on your iPhone.")
         case .pairing where nearby && confirmed:
@@ -310,9 +308,8 @@ struct ConnectPage: View {
         } else if stage == .welcome || failed {
             primary(failed ? "Try Again" : nearby && Self.automatic ? "Continue" : "Connect iPhone", start)
                 .keyboardShortcut(.defaultAction)
-        } else if case .pairing = stage, findsNearby, let confirm, !confirmed {
+        } else if case .pairing = stage, findsNearby {
             VStack(spacing: 5) {
-                primary("Pair", confirm)
                 HStack(spacing: 12) {
                     if let skipPhone {
                         Button(action: skipPhone) {

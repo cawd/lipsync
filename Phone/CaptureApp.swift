@@ -280,7 +280,7 @@ private struct CaptureView: View {
                 .accessibilityLabel("Code \(prompt.code.map(String.init).joined(separator: " "))")
         }
         if camera.approvedPrompt {
-            Text("Click Pair on your Mac to finish.")
+            Text("Connecting…")
             ProgressView().frame(minHeight: 44)
         } else {
             Text("Check that this code matches the one on your Mac.")

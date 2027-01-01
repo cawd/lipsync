@@ -88,12 +88,12 @@ struct MacIdentity: Equatable, Sendable {
 /// 2. iPhone → Mac   `LSPairCommit1`  SHA-256 of the iPhone's key and nonce
 /// 3. Mac → iPhone   `LSPairKey1`     Mac key, nonce, ID and name
 /// 4. iPhone → Mac   `LSPairOpen1`    iPhone key and nonce
-/// 5. Mac → iPhone   `LSPairOK1`      proof, once the user clicks Pair
-/// 6. iPhone → Mac   `LSPairAllow1`   proof and consent, once the user allows
+/// 5. iPhone → Mac   `LSPairAllow1`   proof and consent, once the user allows
+/// 6. Mac → iPhone   `LSPairOK1`      proof, in answer while setup is open
 ///
 /// Each side fixes its contribution before it sees the other's, so neither
 /// can search for a key that yields chosen digits. Steps 5 and 6 may arrive
-/// in either order. There is no fallback to an older exchange.
+/// in either order; earlier Macs sent theirs after a click. There is no fallback to an older exchange.
 final class NearbyPairing {
     enum Failure: Error, Equatable { case unexpected, malformed, downgrade, commitment, proof }
 
@@ -279,7 +279,8 @@ final class NearbyPairing {
         }
     }
 
-    /// Call only after the user confirmed the digits on this device.
+    /// The iPhone calls this after the user confirms. The Mac answers that
+    /// approval while its setup page shows the digits.
     func approve() throws -> Data {
         try step(role, .comparing) {
             guard !approvedHere else { throw Failure.unexpected }

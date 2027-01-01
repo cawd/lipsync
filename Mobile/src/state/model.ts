@@ -108,7 +108,7 @@ const plain = (label: string, command: Command): Control => ({ kind: 'plain', ac
 function consent(s: Snapshot): Control[] {
   const prompt = s.pairing.prompt;
   if (!prompt?.approvedHere) return [spinner];
-  return [{ kind: 'paired', name: prompt.macName, code: prompt.code }, text(messages.finishOnMac), spinner];
+  return [{ kind: 'paired', name: prompt.macName, code: prompt.code }, spinner];
 }
 
 function idleControls(s: Snapshot, appName: string): Control[] {

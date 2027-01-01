@@ -37,7 +37,6 @@ export const en = {
     cameraUnsupported: 'TrueDepth camera required',
     cameraFailed: 'Camera stopped',
     interrupted: 'Camera paused',
-    finishOnMac: 'Click Pair on your Mac',
     notPaired: 'Mac not paired',
   },
 

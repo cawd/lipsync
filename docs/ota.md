@@ -196,7 +196,7 @@ App code can see transcripts and face geometry, so release builds allow JavaScri
 - Anything sent to `cawd.dev` leaves the phone, so keep transcripts and face data out of those requests.
 - After a touch, app code can open any HTTPS link or offer text through the share sheet. `copyText` can put text on the clipboard at any time.
 - App code can make GET requests to file names inside the update folder on GitHub.
-- The paired Mac can receive whatever app code sends over the script channel, including face signals and mesh. The consent text says so.
+- The paired Mac can receive whatever app code sends over the script channel, including face signals and mesh. Native code gives app code that data only during a reading, which is what the consent text covers.
 - The filter hooks system and library entry points. Recheck it when adding a native library or upgrading Expo.
 
 ## Format

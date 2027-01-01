@@ -66,7 +66,7 @@ On the Mac, use `ReadingSession.sendToPhone(topic:data:)`, `onPhoneMessage`, `se
 
 ### What the channel may carry
 
-Channel traffic must stay within what the pairing consent text discloses. The iPhone's JavaScript can read face signals, pose and mesh for display on the device, and native code doesn't inspect channel content. Send face data, transcripts or anything derived from them to the Mac only when that text covers it. A feature that needs more has to wait for an App Store build with updated consent text.
+Channel traffic must stay within what the pairing consent text discloses. The iPhone's JavaScript receives face signals, pose and mesh only during an active reading, and native code doesn't inspect channel content. Send face data, transcripts or anything derived from them to the Mac only when that text covers it. A feature that needs more has to wait for an App Store build with updated consent text.
 
 `sh Tools/test-channel.sh` checks the channel between the real transports.
 

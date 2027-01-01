@@ -1,15 +1,17 @@
 # Pairing
 
-The Mac and the full iPhone app find each other over Bonjour. The user confirms that six digits match on both screens. Code is in `Shared/NearbyPairing.swift`.
+The Mac and the full iPhone app find each other over Bonjour. Both screens show six digits, and one tap on the iPhone completes pairing. Code is in `Shared/NearbyPairing.swift`.
 
 ## Flow
 
 1. The Mac opens setup and starts looking for an iPhone. If `LipSyncAppStoreURL` is set, it shows a QR code for that App Store or TestFlight link. The same link appears beside the first-run model download.
 2. An unpaired iPhone advertises itself as soon as the app opens.
 3. The iPhone shows the Mac's name. Both screens show the same six digits.
-4. The user clicks **Pair** on the Mac and taps **Allow Lip Reading** on the iPhone, in either order.
-5. Only then does the iPhone ask for the camera. It sends its approval once the camera is running.
+4. If the digits match, the user taps **Allow Lip Reading** on the iPhone. The Mac asks for no click.
+5. Only then does the iPhone ask for the camera. It sends its approval once the camera is running, and the Mac answers with its own.
 6. The Mac loads its reader, both sides [negotiate the protocol](protocol.md) and save a credential. Later sessions reconnect on their own.
+
+To pair again later, choose **Pair Again** on the Mac while it waits for the saved iPhone, or **iPhone Setup** from the connected indicator.
 
 The QR code only leads to the install page and carries no secret.
 
@@ -21,11 +23,14 @@ The QR code only leads to the install page and carries no secret.
 | 2 | iPhone | `LSPairCommit1` | SHA-256 of the iPhone's hello and a 32-byte nonce |
 | 3 | Mac | `LSPairKey1` | Mac hello, 32-byte nonce, Mac ID, Mac name |
 | 4 | iPhone | `LSPairOpen1` | iPhone hello and nonce, checked against the commitment |
-| 5 | Mac | `LSPairOK1` | Proof, after **Pair** |
-| 6 | iPhone | `LSPairAllow1` | Proof and encrypted consent, after **Allow Lip Reading** |
+| 5 | iPhone | `LSPairAllow1` | Proof and encrypted consent, after **Allow Lip Reading** |
+| 6 | Mac | `LSPairOK1` | Proof, in answer to step 5 |
 
 - Each side fixes its key and nonce before seeing the other's, so neither can search for matching digits. An attacker gets one guess in a million per attempt.
 - The digits and both proofs cover the channel, the commitment and every byte of steps 3 and 4, including the Mac's name.
+- The Mac accepts only while its setup page is open and showing the code, for one iPhone at a time. Closing or cancelling setup ends the search, and the Mac refuses while its window is minimized, hidden or on another Space, or the screen is locked. The search doesn't start until models and typing access are ready.
+- Because the Mac no longer asks, any device nearby that completes the exchange while setup is open can pair. The user checks the digits on the iPhone, and **Not This iPhone** or **Cancel** on the Mac turns a device away.
+- Steps 5 and 6 are valid in either order, so this works with earlier builds. An earlier Mac still asks for **Pair**.
 - The hello is the same 35 bytes used for reconnection. Both hellos must offer protocol negotiation.
 - There is no fallback. The older comparison exchange and reconnection messages are refused while pairing.
 - Each device allows 10 attempts in 15 minutes. The count survives relaunching and clears after a successful pairing.
