@@ -9,7 +9,7 @@ trap 'rm -rf "$work"' EXIT
 check_phone_stream() {
     xcrun swiftc -swift-version 6 "$@" -target "$(uname -m)-apple-macosx15.0" \
         -module-cache-path "$work/cache" \
-        Shared/FaceFrame.swift Shared/FaceWire.swift Shared/TongueMesh.swift Shared/LipMotion.swift Shared/ReadingWire.swift Shared/PairingStore.swift \
+        Shared/FaceFrame.swift Shared/FaceWire.swift Shared/TongueMesh.swift Shared/LipMotion.swift Shared/ReadingWire.swift Shared/PairingStore.swift Shared/NearbyPairing.swift \
         Phone/PhoneStream.swift Tools/TestPairingStore.swift Tools/PhoneLoopback.swift -o "$work/test"
     "$work/test"
 }
@@ -17,7 +17,7 @@ check_phone_stream
 check_phone_stream -D APPCLIP
 xcrun swiftc -swift-version 6 -target "$(uname -m)-apple-macosx15.0" \
     -module-cache-path "$work/cache" \
-    Shared/FaceFrame.swift Shared/ReadingWire.swift Shared/PairingStore.swift Mac/ReadingSession.swift Mac/WindowJoiner.swift Mac/SelfImprovement.swift \
+    Shared/FaceFrame.swift Shared/ReadingWire.swift Shared/PairingStore.swift Shared/NearbyPairing.swift Mac/ReadingSession.swift Mac/WindowJoiner.swift Mac/SelfImprovement.swift \
     Tools/TestPairingStore.swift Tools/ReadingSessionCheck.swift -o "$work/session"
 "$work/session"
 xcrun swiftc -swift-version 6 -target "$(uname -m)-apple-macosx15.0" \

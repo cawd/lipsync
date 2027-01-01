@@ -41,7 +41,7 @@ def main():
         config = Config(environ={}, local=False)
         parse_version(config["LIPSYNC_VERSION"])
         for channel in CHANNELS:
-            config.bundle_id(channel), config.feed_url(channel), config.public_key(channel)
+            config.bundle_id(channel), config.feed_url(channel), config.public_key(channel), config.app_store_url(channel)
     except (Failure, KeyError) as exc:
         errors.append(f"Config/release.env: {exc}")
     for error in errors:

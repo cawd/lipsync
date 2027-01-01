@@ -15,3 +15,7 @@ SDKROOT = iphoneos
 SUPPORTED_PLATFORMS = iphoneos iphonesimulator
 SUPPORTS_MACCATALYST = NO
 TARGETED_DEVICE_FAMILY = 1
+
+// The public channel. Config/PhoneLab.xcconfig overrides these.
+LIPSYNC_CHANNEL = release
+LIPSYNC_BONJOUR_SERVICE = _lipsync._tcp

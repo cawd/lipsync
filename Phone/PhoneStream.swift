@@ -8,19 +8,32 @@ import dnssd
 enum StreamState: Equatable, Sendable {
     static let setupFailed = "Scan the code on your Mac again."
     static let localNetworkDenied = "Allow Local Network access for LipSync in Settings."
+    static let cancelledOnMac = "Pairing was cancelled on your Mac."
+    static let pairingTimedOut = "Pairing timed out. Try again."
+    static let pairingInterrupted = "The connection was interrupted. Try again."
+    static let pairingFailed = "Your Mac couldn’t finish pairing. Check your Mac and try again."
 
     case stopped, listening, connected, failed(String)
     case pairing, reconnecting, restoring(UUID), starting, finishing
     case confirm(code: String, request: UUID)
     case reading(sharing: Bool)
     case updateRequired(UpdateRequirement)
+    /// Committed pairing. `approved` means the user clicked Pair on the Mac.
+    case compare(PairingPrompt)
 
     var hasPeer: Bool {
         switch self {
-        case .connected, .pairing, .reconnecting, .restoring, .confirm, .reading, .starting, .finishing: true
+        case .connected, .pairing, .reconnecting, .restoring, .confirm, .compare, .reading, .starting, .finishing: true
         default: false
         }
     }
+}
+
+struct PairingPrompt: Equatable, Sendable {
+    let request: UUID
+    let macName: String
+    let code: String
+    var approved = false
 }
 
 /// A Clip launch has exactly one short-lived setup key. A retry must prove
@@ -28,11 +41,19 @@ enum StreamState: Equatable, Sendable {
 struct ScanApproval {
     private(set) var granted = false
     private var receivedFrame = false
+    private var compared: UUID?
 
     mutating func allow(_ request: UUID, on link: StreamState) {
+        if case .compare(let prompt) = link, prompt.request == request {
+            granted = true
+            compared = request
+            return
+        }
         guard link == .restoring(request), PhoneStream.hasSetupKey else { return }
         granted = true
     }
+
+    func approves(_ request: UUID) -> Bool { granted && receivedFrame && compared == request }
 
     mutating func cameraStopped() { receivedFrame = false }
     mutating func cameraReady() { receivedFrame = true }
@@ -211,6 +232,9 @@ final class PhoneStream: Sendable {
         var allowPairing = false
         var enrolling = false
         var resumeApproval: Data?
+        var discovers = false
+        var exchange: NearbyPairing?
+        var prompt: PairingPrompt?
         var request: UUID?
         var startToken: UInt64?
         var released = false
@@ -235,13 +259,18 @@ final class PhoneStream: Sendable {
     private let onStorageError: @Sendable () -> Void
     private let onNotice: @Sendable (String?) -> Void
     private let offer: ProtocolOffer
+    private let limiter: PairingLimiter
+    /// Macs the user said aren't theirs, until the user starts over.
+    private let declined = Mutex(Set<Data>())
 
     init(pairingStore: (any PairingStore)? = nil, onStorageError: @escaping @Sendable () -> Void = {},
          offer: ProtocolOffer = .current, onNotice: @escaping @Sendable (String?) -> Void = { _ in },
+         limiter: PairingLimiter = .shared,
          onState: @escaping @Sendable (StreamState) -> Void,
          onCaption: @escaping @Sendable (String) -> Void) {
         self.pairingStore = pairingStore
         self.offer = offer
+        self.limiter = limiter
         self.onNotice = onNotice
         self.onStorageError = onStorageError
         self.onState = onState
@@ -271,6 +300,10 @@ final class PhoneStream: Sendable {
             guard let self, let peer = self.session.withLock({
                 $0.deadline == deadline ? $0.peer : nil
             }) else { return }
+            if self.session.withLock({ $0.prompt != nil }) {
+                self.leave(.timedOut)
+                return self.endDiscovery(StreamState.pairingTimedOut)
+            }
             self.disconnect(peer)
         }
     }
@@ -311,7 +344,9 @@ final class PhoneStream: Sendable {
             parameters.includePeerToPeer = true
             parameters.prohibitedInterfaceTypes = [.cellular]
             let listener = try NWListener(using: parameters)
-            listener.service = .init(name: UUID().uuidString, type: "_lipsync._tcp")
+            listener.service = .init(name: session.withLock { $0.discovers } ? NearbyPairing.pairingServiceName()
+                                        : UUID().uuidString,
+                                     type: PairingChannel.current.serviceType)
             return listener
             #endif
         }
@@ -389,6 +424,11 @@ final class PhoneStream: Sendable {
             }
             listener.newConnectionHandler = { [weak self, weak listener] peer in
                 guard let self, let listener, self.session.withLock({ $0.listener === listener && $0.peer == nil }) else {
+                    if let self, let listener, self.session.withLock({ $0.listener === listener && $0.discovers }) {
+                        peer.start(queue: self.queue)
+                        self.dismiss(peer, with: NearbyPairing.end(.busy))
+                        return
+                    }
                     peer.cancel()
                     return
                 }
@@ -439,6 +479,12 @@ final class PhoneStream: Sendable {
                     return
                 }
                 #endif
+                if self.session.withLock({ $0.discovers }) {
+                    // A Mac that only wants to reconnect never greets.
+                    self.publish(.reconnecting, timeout: 4)
+                    self.receive(peer)
+                    return
+                }
                 // Never send a mesh to a new peer on the strength of a
                 // previous socket. Wait for Connect or verified resumption.
                 if self.session.withLock({ $0.autoConnect }), self.beginResume(peer) {
@@ -458,9 +504,10 @@ final class PhoneStream: Sendable {
     private func disconnect(_ peer: NWConnection) {
         guard session.withLock({ $0.peer === peer }) else { return }
         if let refusal = session.withLock({ $0.refusal }) { return refuse(refusal) }
+        if session.withLock({ $0.exchange?.approvedHere == true }) { return endDiscovery(StreamState.pairingInterrupted) }
         session.withLock {
             $0 = Session(listener: $0.listener, nearby: $0.nearby,
-                         autoConnect: $0.autoConnect, allowPairing: $0.allowPairing)
+                         autoConnect: $0.autoConnect, allowPairing: $0.allowPairing, discovers: $0.discovers)
         }
         peer.forceCancel()
         publish(.listening)
@@ -513,6 +560,7 @@ final class PhoneStream: Sendable {
     private func handle(_ payload: Data, from peer: NWConnection) throws {
         let phase = session.withLock { $0.phase }
         if session.withLock({ $0.refusal != nil }) { return }
+        if session.withLock({ $0.discovers }), handleDiscovery(payload, phase: phase, from: peer) { return }
         #if APPCLIP
         if session.withLock({ $0.enrolling }) {
             guard let key = Self.setup.withLock({ $0 }), Self.hasSetupKey,
@@ -609,6 +657,20 @@ final class PhoneStream: Sendable {
                 // credential lives only in this channel until its encrypted
                 // Ready arrives, so a disconnect preserves the previous pair.
                 saveApprovedPair()
+                if session.withLock({ $0.discovers }) {
+                    limiter.reset()
+                    declined.withLock { $0 = [] }
+                    // From now on this phone only reconnects.
+                    session.withLock { state in
+                        state.discovers = false
+                        state.exchange = nil
+                        state.prompt = nil
+                        if state.listener?.service != nil {
+                            state.listener?.service = .init(name: UUID().uuidString,
+                                                            type: PairingChannel.current.serviceType)
+                        }
+                    }
+                }
                 #if APPCLIP
                 if session.withLock({ $0.enrolling }) {
                     Self.discardSetupKey()
@@ -727,6 +789,173 @@ final class PhoneStream: Sendable {
             else { self.resumeUnavailable() }
         }
         return true
+    }
+
+    // MARK: Committed pairing
+
+    /// Advertises this iPhone as ready to pair with a new Mac.
+    func discover() {
+        queue.async { [self] in
+            if session.withLock({ $0.discovers && $0.listener != nil }) { return }
+            close()
+            if let wait = limiter.wait() { return publish(.failed(PairingLimiter.message(wait: wait))) }
+            session.withLock {
+                $0.nearby = true
+                $0.discovers = true
+            }
+            listen()
+        }
+    }
+
+    func forgetDeclined() { declined.withLock { $0 = [] } }
+
+    private func handleDiscovery(_ payload: Data, phase: StreamState, from peer: NWConnection) -> Bool {
+        let (active, complete, compared) = session.withLock {
+            ($0.exchange != nil, $0.exchange?.isComplete == true, $0.exchange?.code != nil)
+        }
+        if active, NearbyPairing.isEnd(payload) {
+            guard let reason = session.withLock({ $0.exchange?.endReason(payload) }) else { disconnect(peer); return true }
+            switch reason {
+            case .cancelled: endDiscovery(StreamState.cancelledOnMac)
+            case .timedOut: endDiscovery(StreamState.pairingTimedOut)
+            case .failed, .cameraDenied: endDiscovery(StreamState.pairingFailed)
+            // This Mac moved on. Wait for another.
+            case .declined, .busy, .limited:
+                if let id = session.withLock({ $0.exchange?.mac?.id }) { declined.withLock { _ = $0.insert(id) } }
+                disconnect(peer)
+            }
+            return true
+        }
+        if complete {
+            if payload == ReadingWire.pairingUnavailablePayload { endDiscovery(StreamState.pairingFailed); return true }
+            return false
+        }
+        do {
+            guard active else {
+                // Anything but a greeting, including the older exchange, is refused.
+                guard let id = NearbyPairing.greeter(payload) else { disconnect(peer); return true }
+                if declined.withLock({ $0.contains(id) }) {
+                    leave(.declined)
+                    return true
+                }
+                if let wait = limiter.wait() {
+                    leave(.limited)
+                    endDiscovery(PairingLimiter.message(wait: wait))
+                    return true
+                }
+                let commitment = try session.withLock { state in
+                    let next = NearbyPairing(role: .phone, offer: offer)
+                    let commitment = try next.commit(to: payload)
+                    state.exchange = next
+                    state.channel = next.channel
+                    return commitment
+                }
+                publish(.reconnecting, timeout: 8)
+                sendBytes(commitment, to: peer)
+                return true
+            }
+            if !compared {
+                let opening = try session.withLock { try $0.exchange?.open(after: payload) ?? Data() }
+                guard limiter.record() else {
+                    leave(.limited)
+                    endDiscovery(PairingLimiter.message(wait: limiter.wait()))
+                    return true
+                }
+                let prompt = session.withLock {
+                    PairingPrompt(request: UUID(), macName: $0.exchange?.mac?.name ?? "Mac", code: $0.exchange?.code ?? "")
+                }
+                session.withLock { $0.prompt = prompt }
+                sendBytes(opening, to: peer)
+                publish(.compare(prompt), timeout: 95)
+                return true
+            }
+            let done = try session.withLock { state -> Bool in
+                guard let exchange = state.exchange else { throw NearbyPairing.Failure.unexpected }
+                try exchange.acceptApproval(payload)
+                return exchange.isComplete
+            }
+            if done {
+                if let request = session.withLock({ $0.prompt?.request }) {
+                    // The Mac now loads its reader.
+                    publish(.restoring(request), timeout: 185)
+                }
+            } else if let prompt = session.withLock({ state -> PairingPrompt? in
+                state.prompt?.approved = true
+                return state.prompt
+            }) {
+                publish(.compare(prompt), timeout: 125)
+            }
+        } catch {
+            disconnect(peer)
+        }
+        return true
+    }
+
+    /// The user confirmed the digits and the camera is running.
+    func approve(_ request: UUID) {
+        queue.async { [self] in
+            guard let peer = session.withLock({ state -> NWConnection? in
+                guard state.prompt?.request == request, let exchange = state.exchange,
+                      exchange.isComparing, !exchange.approvedHere else { return nil }
+                return state.peer
+            }) else { return }
+            guard let (approval, done) = try? session.withLock({ state -> (Data, Bool) in
+                guard let exchange = state.exchange else { throw NearbyPairing.Failure.unexpected }
+                let approval = try exchange.approve()
+                return (approval, exchange.isComplete)
+            }) else {
+                return disconnect(peer)
+            }
+            sendBytes(approval, to: peer)
+            if done { publish(.restoring(request), timeout: 185) }
+        }
+    }
+
+    /// "Not my Mac": skip this Mac and wait for another.
+    func decline(_ request: UUID) {
+        queue.async { [self] in
+            guard let id = session.withLock({ state -> Data? in
+                guard state.prompt?.request == request, state.exchange?.approvedHere == false else { return nil }
+                return state.exchange?.mac?.id
+            }) else { return }
+            declined.withLock {
+                if $0.count >= 64 { $0 = [] }
+                $0.insert(id)
+            }
+            leave(.declined)
+        }
+    }
+
+    /// Tells the Mac why pairing ended and stops looking.
+    func endPairing(_ reason: NearbyPairing.End) {
+        queue.async { [self] in
+            if session.withLock({ $0.exchange != nil }) { leave(reason, quietly: true) }
+            close()
+            publish(.stopped)
+        }
+    }
+
+    private func endDiscovery(_ message: String) {
+        close()
+        publish(.failed(message))
+    }
+
+    private func leave(_ reason: NearbyPairing.End, quietly: Bool = false) {
+        guard let (peer, packet) = session.withLock({ state -> (NWConnection, Data)? in
+            guard let peer = state.peer else { return nil }
+            let packet = state.exchange?.end(reason) ?? NearbyPairing.end(reason)
+            state = Session(listener: state.listener, nearby: state.nearby, discovers: state.discovers)
+            return (peer, packet)
+        }) else { return }
+        dismiss(peer, with: packet)
+        if !quietly { publish(.listening) }
+    }
+
+    /// Sends a last packet and lets the Mac hang up after reading it.
+    private func dismiss(_ peer: NWConnection, with packet: Data) {
+        peer.stateUpdateHandler = nil
+        peer.send(content: packet, completion: .contentProcessed { _ in })
+        queue.asyncAfter(deadline: .now() + 2) { peer.forceCancel() }
     }
 
     #if APPCLIP

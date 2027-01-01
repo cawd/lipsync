@@ -48,15 +48,16 @@ private struct ViewerScreen: View {
     var body: some View {
         ZStack {
             if !ModelSetup.shared.isReady {
-                ModelSetupView(setup: ModelSetup.shared)
+                ModelSetupView(setup: ModelSetup.shared, offersPhone: !session.remembersPhone)
                     .transition(.opacity)
             } else if inSetup {
                 ConnectPage(stage: setupStage, nearby: viewer.setupNearby,
                             motion: connectionMotion, previewStarted: previewStarted,
-                            start: viewer.connect, cancel: { viewer.cancelSetup(dismiss: false) },
+                            start: viewer.connect, cancel: { viewer.cancelSetup(dismiss: viewer.usesNearbySetup) },
                             dismiss: { viewer.cancelSetup(dismiss: true) },
                             confirm: approvePair, confirmed: session.approvedOnMac,
-                            access: desktop.access, updater: desktop.updater)
+                            access: desktop.access, updater: desktop.updater,
+                            findsNearby: findsNearby, notice: session.pairingNotice, skipPhone: session.skipPhone)
                     .transition(.opacity)
             } else {
                 workspace
@@ -78,6 +79,9 @@ private struct ViewerScreen: View {
             }
         }
         #endif
+        .onChange(of: viewer.wantsSearch && desktop.access.allowed, initial: true) { _, wanted in
+            if wanted { viewer.connect() }
+        }
         // Keep the system window buttons on the unified toolbar's centerline.
         // The controls live in content to retain their flat, borderless styles.
         .toolbar {
@@ -141,6 +145,11 @@ private struct ViewerScreen: View {
     }
     #endif
 
+    /// While another iPhone is connected, setup asks before replacing it.
+    private var findsNearby: Bool {
+        viewer.usesNearbySetup && (viewer.searching || session.phase == .off)
+    }
+
     private var approvePair: (() -> Void)? {
         guard case let .pairing(code) = session.phase, viewer.nearby else { return nil }
         return { session.approveNearby(code: code) }
@@ -158,6 +167,11 @@ private struct ViewerScreen: View {
         }
         if let message = session.message, message != ReadingSession.connectionEnded {
             return .error(message)
+        }
+        if findsNearby {
+            if case .error(let issue) = viewer.link { return .error(issue) }
+            // Looking for an iPhone is the welcome step and can be skipped.
+            return .welcome
         }
         switch viewer.link {
         case .error(let issue): return .error(issue)
@@ -282,7 +296,7 @@ struct PairingPrompt: View {
 
     var body: some View {
         HStack(spacing: DesktopStyle.rowPadding) {
-            Text("\(code.prefix(4)) \(code.suffix(4))")
+            Text("\(code.prefix(code.count / 2)) \(code.suffix(code.count / 2))")
                 .font(.system(size: 20, weight: .semibold, design: .rounded))
                 .monospacedDigit().tracking(1)
                 .fixedSize()
@@ -473,10 +487,12 @@ private struct ReadingPanel: View {
         case .disconnected:
             Text("Open LipSync on your iPhone.")
         case .waitingForApp:
-            Text("Open **LipSync** on your iPhone.")
+            Text("Open **\(PairingChannel.current.appName)** on your iPhone.")
         case .waitingForConnect:
             if session.reconnecting {
                 Text("Reconnecting to iPhone")
+            } else if viewer.findsNearby && viewer.nearby {
+                Text("Open **\(PairingChannel.current.appName)** on your iPhone.")
             } else {
                 Text("Tap **Connect to Mac** on your iPhone.")
             }

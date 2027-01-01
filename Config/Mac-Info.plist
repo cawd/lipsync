@@ -9,6 +9,7 @@
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_lipsync._tcp</string>
+		<string>_lipsync-lab._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Find your iPhone nearby and connect directly for lip reading.</string>

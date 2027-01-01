@@ -1,0 +1,8 @@
+#include "Phone.xcconfig"
+
+// LipSync Lab installs beside the public app and pairs only with
+// LipSync Lab on the Mac.
+PRODUCT_BUNDLE_IDENTIFIER = $(CAPTURE_BUNDLE_IDENTIFIER).lab
+INFOPLIST_KEY_CFBundleDisplayName = LipSync Lab
+LIPSYNC_CHANNEL = lab
+LIPSYNC_BONJOUR_SERVICE = _lipsync-lab._tcp

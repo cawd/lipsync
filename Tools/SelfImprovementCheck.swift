@@ -1,4 +1,4 @@
-// xcrun swiftc -swift-version 6 Shared/{FaceFrame,ReadingWire,PairingStore}.swift Mac/{ReadingSession,WindowJoiner,SelfImprovement,TypedText}.swift Tools/SelfImprovementCheck.swift -o .build/self-improvement-check
+// xcrun swiftc -swift-version 6 Shared/{FaceFrame,ReadingWire,PairingStore,NearbyPairing}.swift Mac/{ReadingSession,WindowJoiner,SelfImprovement,TypedText}.swift Tools/SelfImprovementCheck.swift -o .build/self-improvement-check
 // Type, review, revise and discard low-confidence phrases with test doubles.
 import Foundation
 import simd

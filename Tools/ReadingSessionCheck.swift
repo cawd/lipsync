@@ -1,5 +1,5 @@
 // Run both sides with sh Tools/test-phone-loopback.sh or just the Mac check with
-// xcrun swiftc -swift-version 6 Shared/{FaceFrame,ReadingWire,PairingStore}.swift Mac/{ReadingSession,WindowJoiner,SelfImprovement}.swift Tools/{TestPairingStore,ReadingSessionCheck}.swift -o /tmp/reading-check
+// xcrun swiftc -swift-version 6 Shared/{FaceFrame,ReadingWire,PairingStore,NearbyPairing}.swift Mac/{ReadingSession,WindowJoiner,SelfImprovement}.swift Tools/{TestPairingStore,ReadingSessionCheck}.swift -o /tmp/reading-check
 // /tmp/reading-check
 //
 // Exercise the production recording state machine and codec without an iPhone,
