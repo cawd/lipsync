@@ -337,6 +337,43 @@ final class Camera {
         return camera
     }()
     @ObservationIgnored private var previewing = false
+
+    /// Fixed states for checking the scripted interface without a camera.
+    static func fixture(_ name: String) -> Camera? {
+        struct Store: PairingStore {
+            let saved: Bool
+            func load() -> Data? { saved ? Data(count: 32) : nil }
+            func save(_ credential: Data) {}
+            func forget() {}
+        }
+        let saved = ["waiting", "paused", "ready", "reading", "finishing", "untracked"].contains(name)
+        let camera = Camera(pairingStore: Store(saved: saved), limiter: PairingLimiter())
+        camera.previewing = true
+        camera.paused = false
+        switch name {
+        case "searching":
+            camera.discovering = true
+            camera.link = .listening
+        case "consent", "approved":
+            let request = UUID()
+            camera.discovering = true
+            camera.link = .compare(PairingPrompt(request: request, macName: "Studio Mac", code: "482915"))
+            if name == "approved" { camera.approval.allow(request, on: camera.link) }
+        case "denied": camera.state = .denied
+        case "failed": camera.link = .failed(StreamState.pairingTimedOut)
+        case "update": camera.link = .updateRequired(UpdateRequirement(device: .phone, appStore: nil))
+        case "waiting": camera.link = .listening
+        case "paused": camera.paused = true
+        case "ready", "reading", "finishing", "untracked":
+            camera.state = .running
+            camera.tracked = name != "untracked"
+            camera.link = .reading(sharing: name == "reading")
+            if name == "finishing" { camera.link = .finishing }
+            if name == "reading" || name == "finishing" { camera.caption = "This is a preview caption" }
+        default: return nil
+        }
+        return camera
+    }
     #endif
 
     /// Looks for a new Mac. A saved pairing stays until the new one succeeds.
@@ -597,6 +634,22 @@ final class Camera {
         } else if input == .locked {
             handle(.stop)
         }
+    }
+
+    /// Starts a reading for the scripted interface, which owns the gesture.
+    func beginReading(handsFree: Bool) -> Bool {
+        guard input == .idle else { return false }
+        light = handsFree ? .locked : .holding(at: .zero, progress: 0)
+        requestReading()
+        guard link == .starting else { return false }
+        if handsFree { stream.lockReading() }
+        return true
+    }
+
+    func discardReading() {
+        guard input == .holding || input == .locked else { return }
+        light = .idle
+        if sharing || link == .starting { stream.stopReading(discard: true) }
     }
 
     var tracking: Bool { state == .running || state == .interrupted }

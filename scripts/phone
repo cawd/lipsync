@@ -1,0 +1,167 @@
+#!/bin/bash
+# Build and run the iPhone app in Mobile/.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root=$PWD
+
+usage() {
+    cat <<'EOF'
+Usage: scripts/phone [options]
+
+  (no options)        Debug build of LipSync Lab on a connected iPhone, with fast refresh
+  --release           Build the public LipSync app instead of LipSync Lab
+  --standalone        Embed the JavaScript bundle (Release configuration)
+  --simulator [NAME]  Build for an iOS simulator
+  --device NAME       Choose a connected iPhone
+  --preview STATE     Simulator only: a UI fixture, or native-consent, native-ready, ...
+  --build-only        Build without installing or launching
+  --archive           Create an App Store archive in .build/phone/
+  --clean             Regenerate Mobile/ios
+  --metro             Only start the development server
+EOF
+}
+
+channel=${LIPSYNC_CHANNEL:-lab}
+configuration=Debug
+simulator=0 target="" preview="" build_only=0 archive=0 clean=0 metro=0
+while [ $# -gt 0 ]; do
+    case $1 in
+        --release) channel=release ;;
+        --lab) channel=lab ;;
+        --standalone) configuration=Release ;;
+        --simulator)
+            simulator=1
+            if [ $# -gt 1 ] && [ "${2#--}" = "$2" ]; then target=$2; shift; fi ;;
+        --device) target=${2:?--device needs a name}; shift ;;
+        --preview) preview=${2:?--preview needs a state}; simulator=1; shift ;;
+        --build-only) build_only=1 ;;
+        --archive) archive=1; configuration=Release ;;
+        --clean) clean=1 ;;
+        --metro) metro=1 ;;
+        -h|--help) usage; exit 0 ;;
+        *) usage >&2; exit 2 ;;
+    esac
+    shift
+done
+case $channel in lab|release) ;; *) echo "Unknown channel $channel" >&2; exit 2; esac
+
+fail() { echo "scripts/phone: $*" >&2; exit 1; }
+
+node_ok() {
+    command -v node >/dev/null && node -e '
+      const [a,b]=process.versions.node.split(".").map(Number);
+      process.exit((a===22&&b>=13)||(a===24&&b>=3)||a>=26?0:1)'
+}
+if ! node_ok; then
+    for dir in $(ls -d "$HOME"/.nvm/versions/node/v* 2>/dev/null | sort -rV); do
+        PATH="$dir/bin:$PATH"
+        node_ok && break
+    done
+    node_ok || fail "Node 22.13 or newer is required"
+fi
+if ! command -v pod >/dev/null && [ -x "$HOME/.local/share/lipsync-pods/bin/pod" ]; then
+    PATH="$HOME/.local/share/lipsync-pods/bin:$PATH"
+fi
+export PATH LANG=${LANG:-en_US.UTF-8}
+
+settings=$(/usr/bin/python3 -B - "$root" "$channel" <<'PY'
+import shlex, sys
+sys.path.insert(0, sys.argv[1] + "/scripts/lib")
+from lipsync_build import Config, Failure
+try:
+    config, channel = Config(), sys.argv[2]
+    values = {
+        "LIPSYNC_BUNDLE_ID_PREFIX": config.bundle_id(channel).split(".lipsync.viewer")[0],
+        "LIPSYNC_APP_STORE_URL": config.app_store_url(channel),
+        "LIPSYNC_VERSION": config.get("LIPSYNC_VERSION", "1.0.0"),
+        "APPLE_TEAM_ID": config.get("APPLE_TEAM_ID") or config.xcconfig.get("DEVELOPMENT_TEAM", ""),
+    }
+except Failure as error:
+    sys.exit(str(error))
+for key, value in values.items():
+    print(f"export {key}={shlex.quote(value)}")
+PY
+)
+eval "$settings"
+export LIPSYNC_CHANNEL=$channel
+if [ "$archive" = 1 ]; then export LIPSYNC_BUILD=${LIPSYNC_BUILD:-$(date +%s)}; fi
+
+cd Mobile
+if [ ! -f node_modules/.package-lock.json ] || [ package-lock.json -nt node_modules/.package-lock.json ]; then
+    npm ci --no-audit --no-fund
+    touch node_modules/.package-lock.json
+fi
+if [ "$metro" = 1 ]; then exec npx expo start; fi
+command -v pod >/dev/null || fail "CocoaPods is required (gem install --user-install cocoapods)"
+
+sh scripts/prepare-native.sh
+stamp=$( { env | grep -E '^(LIPSYNC_|APPLE_TEAM_ID=)' | sort; cat app.config.ts plugins/* ota/*.* runtime.json \
+    certs/* patches/* modules/lipsync/expo-module.config.json modules/lipsync/ios/*.podspec package-lock.json 2>/dev/null || true
+    find modules/lipsync/ios -type f | sort; } | shasum | cut -d' ' -f1)
+if [ "$clean" = 1 ] || [ "$(cat ios/.lipsync-stamp 2>/dev/null || true)" != "$stamp" ]; then
+    CI=1 npx expo prebuild --platform ios --clean --no-install
+    (cd ios && pod install)
+    echo "$stamp" > ios/.lipsync-stamp
+fi
+
+# Xcode build phases re-read app.config.ts, also when started from Xcode itself.
+{
+    echo "export NODE_BINARY=$(command -v node)"
+    for key in $(env | awk -F= '$1 ~ /^(LIPSYNC_[A-Z0-9_]*|APPLE_TEAM_ID)$/ {print $1}' | sort); do
+        printf 'export %s=%q\n' "$key" "${!key}"
+    done
+} > ios/.xcode.env.local
+
+workspace=$(echo ios/*.xcworkspace)
+scheme=$(basename "$workspace" .xcworkspace)
+bundle="$LIPSYNC_BUNDLE_ID_PREFIX.lipsync.capture"
+[ "$channel" = lab ] && bundle="$bundle.lab"
+out="$root/.build/phone/$channel"
+mkdir -p "$out"
+
+if [ "$archive" = 1 ]; then
+    [ -n "$APPLE_TEAM_ID" ] || fail "Set APPLE_TEAM_ID or DEVELOPMENT_TEAM in Config/Local.xcconfig"
+    xcodebuild -workspace "$workspace" -scheme "$scheme" -configuration Release \
+        -destination 'generic/platform=iOS' -archivePath "$out/$scheme.xcarchive" \
+        -allowProvisioningUpdates DEVELOPMENT_TEAM="$APPLE_TEAM_ID" archive
+    echo "Archive: $out/$scheme.xcarchive"
+    exit 0
+fi
+
+args=(-workspace "$workspace" -scheme "$scheme" -configuration "$configuration" -derivedDataPath "$out")
+if [ "$simulator" = 1 ]; then
+    udid=$(xcrun simctl list devices available -j | /usr/bin/python3 -c '
+import json, sys
+want = sys.argv[1]
+found = [d for runtime, ds in sorted(json.load(sys.stdin)["devices"].items()) if "iOS" in runtime
+         for d in ds if d["name"].startswith("iPhone") or want]
+if want: found = [d for d in found if want in (d["name"], d["udid"])]
+found.sort(key=lambda d: d["state"] == "Booted")
+print(found[-1]["udid"] if found else "")' "$target")
+    [ -n "$udid" ] || fail "No matching simulator"
+    xcodebuild "${args[@]}" -sdk iphonesimulator -destination "id=$udid" build
+    app="$out/Build/Products/$configuration-iphonesimulator/$scheme.app"
+    echo "Built: $app"
+    [ "$build_only" = 1 ] && exit 0
+    xcrun simctl bootstatus "$udid" -b >/dev/null
+    open -a Simulator 2>/dev/null || true
+    xcrun simctl install "$udid" "$app"
+    SIMCTL_CHILD_LIPSYNC_PREVIEW=$preview
+    if [ -n "$preview" ]; then export SIMCTL_CHILD_LIPSYNC_PREVIEW; else unset SIMCTL_CHILD_LIPSYNC_PREVIEW; fi
+    xcrun simctl launch --terminate-running-process "$udid" "$bundle"
+else
+    [ -n "$APPLE_TEAM_ID" ] || fail "Set APPLE_TEAM_ID or DEVELOPMENT_TEAM in Config/Local.xcconfig"
+    if [ "$build_only" = 1 ]; then
+        xcodebuild "${args[@]}" -destination 'generic/platform=iOS' -allowProvisioningUpdates \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" build
+        echo "Built: $out/Build/Products/$configuration-iphoneos/$scheme.app"
+        exit 0
+    fi
+    run=(npx expo run:ios --no-bundler --configuration "$configuration" --scheme "$scheme" --device)
+    [ -n "$target" ] && run+=("$target")
+    "${run[@]}"
+fi
+
+if [ "$configuration" = Debug ] && ! curl -fs http://localhost:8081/status >/dev/null 2>&1; then
+    exec npx expo start
+fi
