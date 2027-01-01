@@ -21,7 +21,7 @@ if [ -z "$sparkle" ]; then
         -derivedDataPath .build/Updater >/dev/null
     sparkle=$(find .build/Updater/SourcePackages/artifacts -name Sparkle.framework -type d | head -1)
 fi
-mkdir -p "$work/lib" "$work/www" "$work/installed" "$work/new"
+mkdir -p "$work/lib" "$work/www" "$work/installed" "$work/new" "$work/newer"
 ditto "$sparkle" "$work/lib/Sparkle.framework"
 
 xcrun swiftc -swift-version 6 -parse-as-library -target "$(uname -m)-apple-macosx15.0" \
@@ -58,26 +58,33 @@ make_app() { # folder build version
 }
 make_app installed 1 1.0.0
 make_app new 2 2.0.0
-ditto -c -k --keepParent "$work/new/UpdateCheck.app" "$work/www/update.zip"
-size=$(stat -f %z "$work/www/update.zip")
+make_app newer 3 3.0.0
+pack() { # folder build
+    /usr/bin/aa archive -a lzma -b 8m -exclude-field uid,gid,xat,acl \
+        -D "$work/$1/UpdateCheck.app" -o "$work/www/$2.aar"
+}
+pack new 2
+pack newer 3
 
-feed() { # name key
-    signature=$("$work/check" sign "$work/$2" "$work/www/update.zip")
+feed() { # name key build
+    archive="$work/www/$3.aar"
+    signature=$("$work/check" sign "$work/$2" "$archive")
     cat > "$work/$1.xml" <<XML
 <?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
-<channel><title>Test</title><item><title>2.0.0</title>
-<sparkle:version>2</sparkle:version><sparkle:shortVersionString>2.0.0</sparkle:shortVersionString>
+<channel><title>Test</title><item><title>$3.0.0</title>
+<sparkle:version>$3</sparkle:version><sparkle:shortVersionString>$3.0.0</sparkle:shortVersionString>
 <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
 <description sparkle:format="plain-text">Test notes</description>
-<enclosure url="$base/update.zip" length="$size" type="application/octet-stream" sparkle:edSignature="$signature"/>
+<enclosure url="$base/$3.aar" length="$(stat -f %z "$archive")" type="application/octet-stream" sparkle:edSignature="$signature"/>
 </item></channel></rss>
 XML
 }
-feed good key
-feed forged other
+feed good key 2
+feed forged other 2
+feed newer key 3
 echo "<rss><channel><item>" > "$work/broken.xml"
-cp "$work/good.xml" "$work/www/appcast.xml"
+cp "$work/forged.xml" "$work/www/appcast.xml"
 
 python3 -m http.server "$port" --bind 127.0.0.1 -d "$work/www" >/dev/null 2>&1 &
 server=$!
@@ -91,6 +98,6 @@ until grep -q -e "done" -e "FAIL" "$work/log" || [ "$waited" -ge 240 ]; do
     waited=$((waited + 1))
 done
 cat "$work/log"
-grep -q "2: done" "$work/log"
-[ "$(plutil -extract CFBundleVersion raw "$work/installed/UpdateCheck.app/Contents/Info.plist")" = 2 ]
+grep -q "3: done" "$work/log"
+[ "$(plutil -extract CFBundleVersion raw "$work/installed/UpdateCheck.app/Contents/Info.plist")" = 3 ]
 echo "Updater live check passed."

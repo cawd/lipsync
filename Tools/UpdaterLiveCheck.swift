@@ -70,20 +70,44 @@ final class Driver: NSObject, NSApplicationDelegate {
         check(updater.isAvailable, "configured")
         updater.isReading = { [unowned self] in self.reading }
         updater.timing.settle = .milliseconds(500)
+        updater.timing.recheck = .milliseconds(300)
+        updater.timing.discard = .seconds(1)
+        // Hold back background preparation until the test is ready.
+        reading = true
         updater.start()
         await wait("background check") { self.updater.phase != .idle }
-
-        if build == "2" {
+        switch build {
+        case "1": await onDemand()
+        case "2": await prepared()
+        default:
             check(updater.phase == .upToDate(nil), "relaunched and up to date")
             updater.setAutomaticallyChecks(false)
             check(!updater.automaticallyChecks, "automatic checks off")
             record("done")
             exit(0)
         }
+    }
 
+    func finish() async -> Never {
+        await wait("gate") { self.updater.phase == .waitingForReading || self.updater.failure != nil }
+        check(updater.phase == .waitingForReading, "relaunch waits for reading")
+        await pause(1)
+        check(updater.phase == .waitingForReading, "still waiting")
+        serve("newer")
+        record("reading ended")
+        reading = false
+        await pause(60)
+        check(false, "relaunch")
+        exit(1)
+    }
+
+    /// Failures, then an update downloaded after the click.
+    func onDemand() async {
         check(updater.automaticallyChecks, "automatic checks on by default")
         check(updater.phase == .available && updater.updateLabel == "2.0.0", "found update in background")
-        await pause()
+        reading = false
+        await pause(4)
+        check(updater.phase == .available && !updater.isPrepared, "forged update rejected quietly")
 
         serve("broken")
         updater.checkForUpdates()
@@ -107,14 +131,32 @@ final class Driver: NSObject, NSApplicationDelegate {
         serve("good")
         reading = true
         updater.install()
-        await wait("gate") { self.updater.phase == .waitingForReading || self.updater.failure != nil }
-        check(updater.phase == .waitingForReading, "relaunch waits for reading")
-        await pause(2)
-        check(updater.phase == .waitingForReading, "still waiting")
-        record("reading ended")
+        await finish()
+    }
+
+    /// An update prepared in the background before the click.
+    func prepared() async {
+        check(updater.phase == .available && updater.updateLabel == "3.0.0", "relaunched and found next update")
+        await pause(1)
+        check(!updater.isPrepared, "preparation waits for reading")
         reading = false
-        await pause(60)
-        check(false, "relaunch")
+        await wait("preparation") { self.updater.isPrepared }
+        check(updater.phase == .available, "prepared in background")
+
+        // A changed feed discards the prepared update and checks again.
+        serve("good")
+        await wait("withdrawal") { self.updater.phase == .upToDate(nil) }
+        check(!updater.showsButton, "withdrawn update discarded")
+        await pause()
+
+        serve("newer")
+        updater.checkForUpdates()
+        await wait("second preparation") { self.updater.isPrepared }
+        check(updater.phase == .available, "prepared after manual check")
+        reading = true
+        updater.install()
+        check(updater.phase == .waitingForReading, "prepared update installs without downloading")
+        await finish()
     }
 
     func applicationWillTerminate(_ notification: Notification) {

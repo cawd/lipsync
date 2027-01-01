@@ -649,6 +649,9 @@ def check_distributable(app):
     for name in SETUP_FILES:
         if not (app / "Contents/Resources/Engine" / name).is_file():
             raise Failure(f"Engine/{name} is missing, so the app could not set up its models")
+    plist = app / "Contents/Info.plist"
+    if not (plist.is_file() and read_plist(plist).get("SUVerifyUpdateBeforeExtraction") is True):
+        raise Failure("SUVerifyUpdateBeforeExtraction is off, so the app could not install .aar updates")
 
 
 # ---------------------------------------------------------------- notarization
@@ -704,6 +707,23 @@ def staple(path):
 def make_zip(app, target):
     remove(target)
     run("ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", app, target)
+
+
+def make_update_archive(app, target):
+    """An Apple Archive, which Sparkle unpacks many times faster than a zip.
+
+    Sparkle accepts .aar only in apps with SUVerifyUpdateBeforeExtraction,
+    which every release since 1.0.0 has. Ownership and extended attributes
+    of the build machine are left out.
+    """
+    app = Path(app).resolve()
+    remove(target)
+    run("/usr/bin/aa", "archive", "-a", "lzma", "-b", "8m", "-exclude-field", "uid,gid,xat,acl",
+        "-D", app, "-o", target, capture=True)
+    # Unpack it the way Sparkle will, so an unusable update is never published.
+    with tempfile.TemporaryDirectory(dir=BUILD) as temp, open(target, "rb") as stream:
+        run("/usr/bin/aa", "extract", "-d", temp, stdin=stream, capture=True)
+        run("codesign", "--verify", "--deep", "--strict", Path(temp) / app.name, capture=True)
 
 
 def dmg_command(app, target, volume):
@@ -851,7 +871,7 @@ def package(config, app, signer, channel, version, build, credentials=None, priv
     remove(out)
     out.mkdir(parents=True)
     stem = CHANNELS[channel].replace(" ", "-")
-    archive = out / (f"{stem}-{version}-{build}.zip" if channel == "lab" else f"{stem}-{version}.zip")
+    archive = out / (f"{stem}-{version}-{build}.aar" if channel == "lab" else f"{stem}-{version}.aar")
     dmg = out / f"{stem}.dmg"
     if credentials:
         with tempfile.TemporaryDirectory(dir=BUILD) as temp:
@@ -862,7 +882,7 @@ def package(config, app, signer, channel, version, build, credentials=None, priv
         run("spctl", "--assess", "--type", "execute", app, capture=True)
     if not dmg_only:
         log(f"Creating {archive.name}")
-        make_zip(app, archive)
+        make_update_archive(app, archive)
     make_dmg(app, dmg, CHANNELS[channel])
     if not signer.adhoc:
         signer.sign_dmg(dmg)
@@ -1012,7 +1032,7 @@ def main(argv=None):
     lab.add_argument("--no-engine", action="store_true", help="use Engine/ in this checkout")
     lab.add_argument("--models", help="read model weights from this folder")
     lab.add_argument("--updates", action="store_true", help="follow the lab update feed")
-    lab.add_argument("--package", action="store_true", help="also create a DMG and zip")
+    lab.add_argument("--package", action="store_true", help="also create a DMG and an update archive")
     lab.add_argument("--base-url", default="", help="download base URL for a test appcast")
     lab.add_argument("--ci", action="store_true", help=argparse.SUPPRESS)
     lab.set_defaults(func=cmd_lab)

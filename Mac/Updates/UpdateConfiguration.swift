@@ -85,3 +85,37 @@ enum UpdateFailure: Equatable, Sendable {
         }
     }
 }
+
+enum UpdateFeed {
+    /// The highest `sparkle:version` in an appcast. Only a hint that the feed
+    /// changed; the engine still decides what to install.
+    static func newestBuild(in feed: Data) -> String? {
+        let reader = Reader()
+        let parser = XMLParser(data: feed)
+        parser.shouldProcessNamespaces = true
+        parser.shouldResolveExternalEntities = false
+        parser.delegate = reader
+        guard parser.parse() else { return nil }
+        return reader.builds.max { $0.compare($1, options: .numeric) == .orderedAscending }
+    }
+
+    private final class Reader: NSObject, XMLParserDelegate {
+        static let namespace = "http://www.andymatuschak.org/xml-namespaces/sparkle"
+        var builds = [String]()
+        private var text: String?
+
+        func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?,
+                    qualifiedName: String?, attributes: [String: String] = [:]) {
+            if name == "version", namespaceURI == Self.namespace { text = "" }
+        }
+
+        func parser(_ parser: XMLParser, foundCharacters string: String) { text? += string }
+
+        func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
+            guard name == "version", namespaceURI == Self.namespace, let text else { return }
+            let build = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !build.isEmpty { builds.append(build) }
+            self.text = nil
+        }
+    }
+}
