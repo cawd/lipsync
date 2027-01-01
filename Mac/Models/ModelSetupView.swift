@@ -133,22 +133,28 @@ struct ModelMacScreen: View {
 
     private func meter(_ progress: ModelProgress) -> some View {
         let counted = progress.stage == .downloading || progress.stage == .retrying
+        // Stages alternate during one download, so the bar keeps its place
+        // and swaps without a transition.
         return VStack(spacing: 6) {
-            if progress.total > 0 {
-                ProgressView(value: progress.fraction)
-                    .accessibilityLabel(title)
-            } else {
-                ProgressView().progressViewStyle(.linear)
-                    .accessibilityLabel(title)
+            ZStack {
+                if progress.total > 0 {
+                    ProgressView(value: progress.fraction)
+                        .accessibilityLabel(title)
+                        .id(counted)
+                } else {
+                    ProgressView().progressViewStyle(.linear)
+                        .accessibilityLabel(title)
+                }
             }
-            if counted {
-                Text("\(bytes(progress.done)) of \(bytes(progress.total))")
-                    .font(.system(size: 11))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-            }
+            .frame(height: 12)
+            Text(counted ? "\(bytes(progress.done)) of \(bytes(progress.total))" : " ")
+                .font(.system(size: 11))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(!counted)
         }
         .frame(width: 240)
+        .transaction { $0.animation = nil }
     }
 
     private func bytes(_ count: Int64) -> String {

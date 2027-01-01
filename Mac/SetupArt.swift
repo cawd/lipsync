@@ -215,6 +215,7 @@ struct SetupPrimaryButton: View {
         } label: {
             Text(verbatim: title)
                 .font(DesktopStyle.fieldLabel)
+                .contentTransition(.identity)
                 .foregroundStyle(Color(nsColor: .windowBackgroundColor))
                 .padding(.horizontal, 20)
                 .frame(minWidth: 140, minHeight: 36)

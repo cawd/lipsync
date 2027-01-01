@@ -444,7 +444,9 @@ struct NearbySetupView: View {
                     .help("Allow LipSync to type at the cursor in other apps")
                 if access.openedSettings {
                     SetupSecondaryButton("Show \(appName) in Finder", action: access.revealApp)
-                        .transition(.opacity)
+                        .transition(reduceMotion ? SetupMotion.text(true)
+                            : .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.25).delay(0.2)),
+                                          removal: .opacity.animation(.easeIn(duration: 0.1))))
                 }
             }
             .animation(reduceMotion ? SetupMotion.fade : .smooth(duration: 0.3), value: access.openedSettings)
