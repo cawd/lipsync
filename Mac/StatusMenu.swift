@@ -74,10 +74,28 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         menu.addItem(entry)
     }
 
+    func menuWillOpen(_ menu: NSMenu) {
+        let session = source.reading
+        guard session.phase == .recording, session.indicatorStarted else { return CursorInsertion.forgetMenuClicks() }
+        let pointer = NSEvent.mouseLocation
+        CursorInsertion.menuOpened(inMenuBar: NSScreen.screens.contains {
+            $0.frame.insetBy(dx: -1, dy: -1).contains(pointer) && pointer.y >= $0.frame.maxY - 60
+        })
+    }
+
+    func menuDidClose(_ menu: NSMenu) { CursorInsertion.menuClosed() }
+
     @objc private func toggleReading() {
         let session = source.reading
         // The state may have changed while the menu was open.
-        if session.canStart || (session.phase == .recording && session.indicatorStarted) { toggle() }
+        if session.canStart {
+            CursorInsertion.forgetMenuClicks()
+            toggle()
+        } else if session.phase == .recording && session.indicatorStarted {
+            // Otherwise these clicks would keep the text out of the editor.
+            CursorInsertion.excludeMenuClicks()
+            toggle()
+        }
     }
     @objc private func discard() { source.reading.discardReading() }
     @objc private func openViewer() { open() }
