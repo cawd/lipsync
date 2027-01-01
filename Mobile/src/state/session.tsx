@@ -43,9 +43,7 @@ export function createSession({ bindings: b, fixture }: Source): Session {
     captions: captionStore(core),
     reading,
     run(command) {
-      const prompt = snapshots.get().pairing.prompt;
-      const result = command === 'declineMac' ? (prompt ? core.declineMac(prompt.id) : Promise.resolve(false)) : core[command]();
-      result.catch(() => false);
+      core[command]().catch(() => false);
     },
   };
 }

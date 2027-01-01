@@ -1,9 +1,9 @@
 Pod::Spec.new do |s|
-  s.name           = 'LipSync'
+  s.name           = 'LipSyncNative'
   s.version        = '1.0.0'
   s.summary        = 'LipSync native core'
   s.description    = 'Capture, pairing and transport for the LipSync iPhone app'
-  s.author         = 'LipSync'
+  s.author         = 'LipSyncNative'
   s.homepage       = 'https://cawd.dev/lipsync'
   s.license        = { :type => 'Proprietary' }
   s.platforms      = { :ios => '18.0' }

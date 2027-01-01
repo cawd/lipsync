@@ -18,7 +18,7 @@ function body(name: string): string {
   if (!showsControls(s)) return '';
   return controls(s, 'LipSync').map((c) => {
     if (c.kind === 'text') { expect(c.text).not.toBe(''); return 'text'; }
-    if (c.kind === 'consent') return ['consent', ...c.actions.map((a) => a.label)].join('+');
+    if (c.kind === 'paired') return 'paired';
     return c.kind === 'spinner' ? 'spinner' : c.action.label;
   }).join(' | ');
 }
@@ -30,12 +30,12 @@ const expected: Record<string, [string, string, string]> = {
   'discovering-saved': ['Looking for Mac', '', 'text | spinner | Cancel'],
   'discovering-reconnecting': ['Looking for Mac', '', 'spinner'],
   'idle': ['Not connected', '', 'Find My Mac'],
-  'compare': ['Mac found', '', 'consent+Not My Mac+Cancel'],
-  'compare-replace': ['Mac found', '', 'consent+Not My Mac+Cancel'],
-  'compare-long-name': ['Mac found', '', 'consent+Not My Mac+Cancel'],
-  'compare-approved-on-mac': ['Mac found', '', 'consent+Not My Mac+Cancel'],
-  'approved': ['Waiting for Mac', '', 'consent | Cancel'],
-  'approved-idle': ['Waiting for Mac', '', 'consent'],
+  'compare': ['Mac found', '', 'spinner'],
+  'compare-replace': ['Mac found', '', 'spinner'],
+  'compare-long-name': ['Mac found', '', 'spinner'],
+  'compare-approved-on-mac': ['Mac found', '', 'spinner'],
+  'approved': ['Waiting for Mac', '', 'paired | text | spinner | Cancel'],
+  'approved-idle': ['Waiting for Mac', '', 'paired | text | spinner'],
   'requesting': ['Waiting for Mac', '', 'spinner'],
   'discovering-preparing': ['Preparing to read', '', 'spinner | Cancel'],
   'waiting': ['Waiting for Mac', 'Stop Waiting, Pair with Another Mac, Forget Mac', ''],

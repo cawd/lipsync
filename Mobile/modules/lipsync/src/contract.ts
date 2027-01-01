@@ -76,6 +76,7 @@ export interface LipSyncModule {
   retry(): Promise<boolean>;               // Camera.start; gated* if paused with a saved Mac
   resume(): Promise<boolean>;              // gated*; Camera.resumeSavedMac
   disconnect(): Promise<boolean>;          // also cancels discovery
+  // Native code shows pairing consent on its own screen. There is no JS call that grants it.
   declineMac(promptId: string): Promise<boolean>;
   forgetMac(): Promise<boolean>;           // native confirmation alert; true if forgotten
   dismissStorageIssue(): Promise<void>;
@@ -97,23 +98,6 @@ export interface LipSyncModule {
   addListener(e: "onCaption", f: (c: Caption) => void): Subscription;
 }
 export interface Subscription { remove(): void }
-
-// Native view "ConsentView". Draws the Mac name, code, disclosure and Allow button.
-// There is no JS call that grants pairing consent.
-export interface ConsentViewProps {
-  style?: StyleProp<ViewStyle>;
-  promptId: string;
-  theme?: {
-    textColor?: string; secondaryColor?: string; accentColor?: string;
-    backgroundColor?: string;      // must be opaque; native enforces 4.5:1 contrast
-    scale?: number;                // clamped 0.85..1.3
-    align?: "center" | "leading";
-    cornerRadius?: number;
-    buttonStyle?: "glass" | "filled" | "bordered";
-  };
-  onHeight?: (e: { height: number }) => void;  // JS sets the view height to this
-  onApproved?: () => void;
-}
 
 // ---------- LipSyncData ----------
 export interface MotionFrame {
@@ -182,7 +166,6 @@ export interface LipSyncBindings {
   core: LipSyncModule;
   data: LipSyncDataModule;
   updates: LipSyncUpdatesModule;
-  ConsentView: ComponentType<ConsentViewProps>;
   SwarmView: ComponentType<SwarmViewProps>;
   FaceMeshPreview: ComponentType<FaceMeshPreviewProps>;
 }

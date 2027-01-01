@@ -16,6 +16,7 @@ Usage: scripts/phone [options]
   --preview STATE     Simulator only: a UI fixture, or native-consent, native-ready, ...
   --build-only        Build without installing or launching
   --archive           Create an App Store archive in .build/phone/
+  --unsigned          With --archive, skip signing to check that it builds
   --clean             Regenerate Mobile/ios
   --metro             Only start the development server
 EOF
@@ -23,7 +24,7 @@ EOF
 
 channel=${LIPSYNC_CHANNEL:-lab}
 configuration=Debug
-simulator=0 target="" preview="" build_only=0 archive=0 clean=0 metro=0
+simulator=0 target="" preview="" build_only=0 archive=0 unsigned=0 clean=0 metro=0
 while [ $# -gt 0 ]; do
     case $1 in
         --release) channel=release ;;
@@ -36,6 +37,7 @@ while [ $# -gt 0 ]; do
         --preview) preview=${2:?--preview needs a state}; simulator=1; shift ;;
         --build-only) build_only=1 ;;
         --archive) archive=1; configuration=Release ;;
+        --unsigned) unsigned=1 ;;
         --clean) clean=1 ;;
         --metro) metro=1 ;;
         -h|--help) usage; exit 0 ;;
@@ -122,10 +124,16 @@ out="$root/.build/phone/$channel"
 mkdir -p "$out"
 
 if [ "$archive" = 1 ]; then
-    [ -n "$APPLE_TEAM_ID" ] || fail "Set APPLE_TEAM_ID or DEVELOPMENT_TEAM in Config/Local.xcconfig"
+    if [ "$unsigned" = 1 ]; then
+        signing=(CODE_SIGNING_ALLOWED=NO)
+    else
+        [ -n "$APPLE_TEAM_ID" ] || fail "Set APPLE_TEAM_ID or DEVELOPMENT_TEAM in Config/Local.xcconfig"
+        signing=(-allowProvisioningUpdates DEVELOPMENT_TEAM="$APPLE_TEAM_ID")
+    fi
     xcodebuild -workspace "$workspace" -scheme "$scheme" -configuration Release \
         -destination 'generic/platform=iOS' -archivePath "$out/$scheme.xcarchive" \
-        -allowProvisioningUpdates DEVELOPMENT_TEAM="$APPLE_TEAM_ID" archive
+        "${signing[@]}" archive
+    [ -d "$out/$scheme.xcarchive/Products/Applications/$scheme.app" ] || fail "The archive holds no app"
     echo "Archive: $out/$scheme.xcarchive"
     exit 0
 fi
@@ -143,6 +151,7 @@ print(found[-1]["udid"] if found else "")' "$target")
     [ -n "$udid" ] || fail "No matching simulator"
     xcodebuild "${args[@]}" -sdk iphonesimulator -destination "id=$udid" build
     app="$out/Build/Products/$configuration-iphonesimulator/$scheme.app"
+    [ -d "$app" ] || fail "The build produced no app at $app"
     echo "Built: $app"
     [ "$build_only" = 1 ] && exit 0
     xcrun simctl bootstatus "$udid" -b >/dev/null
@@ -156,7 +165,9 @@ else
     if [ "$build_only" = 1 ]; then
         xcodebuild "${args[@]}" -destination 'generic/platform=iOS' -allowProvisioningUpdates \
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" build
-        echo "Built: $out/Build/Products/$configuration-iphoneos/$scheme.app"
+        app="$out/Build/Products/$configuration-iphoneos/$scheme.app"
+        [ -d "$app" ] || fail "The build produced no app at $app"
+        echo "Built: $app"
         exit 0
     fi
     run=(npx expo run:ios --no-bundler --configuration "$configuration" --scheme "$scheme" --device)

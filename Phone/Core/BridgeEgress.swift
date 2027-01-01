@@ -33,8 +33,9 @@ struct BridgeEgress: Sendable {
               let host = url.host()?.lowercased(), let feedHost = feed.host()?.lowercased(),
               url.scheme?.lowercased() == feed.scheme?.lowercased() else { return false }
         if feedHost == "github.com" {
+            guard url.port == nil, url.user() == nil else { return false }
             if host == "release-assets.githubusercontent.com" || host == "objects.githubusercontent.com" {
-                return url.path.hasPrefix("/github-production-release-asset")
+                return url.standardized.path.hasPrefix("/github-production-release-asset")
             }
             // /<owner>/<repo>/releases/download/<tag>/<file>
             let parts = feed.path.split(separator: "/")

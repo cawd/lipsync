@@ -1,4 +1,4 @@
-import type { ConsentViewProps, LipSyncModule, SwarmViewProps } from 'lipsync/contract';
+import type { LipSyncModule, SwarmViewProps } from 'lipsync/contract';
 import type { ImageProps } from 'expo-image';
 import type { FontSpec, TypeSize, Weight } from './typography';
 
@@ -46,6 +46,8 @@ export const theme = {
     guide: { style: 'subheadline', weight: 'medium' },
     guideIcon: { style: 'body', weight: 'semibold' },
     notice: { style: 'footnote', weight: 'regular' },
+    consentTitle: { style: 'title3', weight: 'semibold' },
+    consentCode: { style: 'largeTitle', weight: 'medium', factor: 40 / 34, family: 'ui-rounded', letterSpacing: 1.5 },
     caption: { style: 'title2', weight: 'medium', lineSpacing: 3 },
   } satisfies Record<string, FontSpec>,
 
@@ -92,10 +94,6 @@ export const theme = {
     padding: 20,
     minTouch: 44,
     spinnerSize: 20,
-    consentGap: 4,
-    consentActionGap: 28,
-    consentMinWidth: 240,
-    consentInitialHeight: 294,
   },
 
   button: {
@@ -124,9 +122,6 @@ export const theme = {
     /** Passed to the native swarm. Leave empty for the default look. */
     swarm: {} as Omit<SwarmViewProps, 'style' | 'expanded' | 'live' | 'reduceMotion'>,
   },
-
-  /** Passed to the native consent view. Leave undefined for the default look. Colors must be #RGB or #RRGGBB. */
-  consent: undefined as ConsentViewProps['theme'],
 
   caption: {
     paddingHorizontal: 28,

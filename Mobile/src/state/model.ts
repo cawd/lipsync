@@ -2,7 +2,7 @@ import type { Failure, Snapshot } from 'lipsync/contract';
 import type { TouchMode } from '../gestures/readingGesture';
 import { strings } from '../strings';
 
-export type Command = 'discover' | 'retry' | 'resume' | 'disconnect' | 'declineMac' | 'forgetMac' | 'openSettings' | 'openAppStore';
+export type Command = 'discover' | 'retry' | 'resume' | 'disconnect' | 'forgetMac' | 'openSettings' | 'openAppStore';
 
 export interface Action { label: string; command: Command; destructive?: boolean }
 
@@ -11,7 +11,7 @@ export type Control =
   | { kind: 'spinner' }
   | { kind: 'primary'; action: Action }
   | { kind: 'plain'; action: Action }
-  | { kind: 'consent'; promptId: string; actions: Action[] };
+  | { kind: 'paired'; title: string; code: string };
 
 export interface Header {
   kind: 'label' | 'menu' | 'connect';
@@ -101,21 +101,16 @@ const text = (value: string): Control => ({ kind: 'text', text: value });
 const spinner: Control = { kind: 'spinner' };
 const primary = (label: string, command: Command): Control => ({ kind: 'primary', action: { label, command } });
 const plain = (label: string, command: Command): Control => ({ kind: 'plain', action: { label, command } });
-const cancel = { label: actions.cancel, command: 'disconnect' } as const;
-
-function consent(s: Snapshot): Control {
+// Native code covers the app with its own consent screen until the user decides.
+function consent(s: Snapshot): Control[] {
   const prompt = s.pairing.prompt;
-  if (!prompt) return spinner;
-  return {
-    kind: 'consent',
-    promptId: prompt.id,
-    actions: prompt.approvedHere ? [] : [{ label: actions.notMyMac, command: 'declineMac' }, cancel],
-  };
+  if (!prompt?.approvedHere) return [spinner];
+  return [{ kind: 'paired', title: messages.connectTo(prompt.macName), code: prompt.code }, text(messages.finishOnMac), spinner];
 }
 
 function idleControls(s: Snapshot, appName: string): Control[] {
   const { link, pairing } = s;
-  if (pairing.prompt) return [consent(s)];
+  if (pairing.prompt) return consent(s);
   if (link.reconnecting) return [spinner];
   if (link.state === 'updateRequired') {
     return link.updateRequired?.device === 'phone'
@@ -142,7 +137,7 @@ function streamControls(s: Snapshot): Control[] {
     case 'listening': return [primary(actions.cancel, 'disconnect')];
     case 'updateRequired': return [text(updateText(s))];
     case 'failed': return [text(failureText(s.link.failure)), primary(actions.tryAgain, 'retry')];
-    case 'compare': return [consent(s)];
+    case 'compare': return consent(s);
     case 'connected':
     case 'confirm': return [text(messages.notPaired)];
     case 'pairing':

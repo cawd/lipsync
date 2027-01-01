@@ -1,7 +1,7 @@
 {
   "platforms": ["apple"],
   "apple": {
-    "podspecPath": "ios/LipSync.podspec",
+    "podspecPath": "ios/LipSyncNative.podspec",
     "modules": ["LipSyncModule", "LipSyncDataModule", "LipSyncUpdatesModule"],
     "appDelegateSubscribers": ["LipSyncUpdatesAppDelegate", "LipSyncAppDelegate"],
     "reactDelegateHandlers": ["LipSyncUpdatesReactDelegate"]

@@ -96,7 +96,7 @@ describe('controls', () => {
   it.each([
     ['idle', 'Find My Mac', 'discover'],
     ['discovering', 'Cancel', 'disconnect'],
-    ['compare', 'Not My Mac', 'declineMac prompt-1'],
+    ['approved', 'Cancel', 'disconnect'],
     ['failed', 'Try Again', 'retry'],
     ['failed', 'Pair with Another Mac', 'discover'],
     ['denied', 'Open Settings', 'openSettings'],
@@ -108,17 +108,12 @@ describe('controls', () => {
     expect(commands()).toEqual([command]);
   });
 
-  it('keeps the consent view mounted after approval', async () => {
-    const mounted = jest.fn();
-    const ConsentView = ({ onApproved }: { onApproved?: () => void }) => {
-      useEffect(() => { mounted(); }, []);
-      return <View testID="consent" onTouchEnd={onApproved} />;
-    };
-    const { engine } = await show('compare', { bindings: { ConsentView } });
+  it('waits for the Mac after approval', async () => {
+    const { engine } = await show('compare');
+    expect(screen.queryByText('Allow Lip Reading')).toBeNull();
     await change(() => engine.approve('prompt-1'));
-    expect(byId('consent')).toBeTruthy();
-    expect(screen.queryByText('Not My Mac')).toBeNull();
-    expect(mounted).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Click Pair on your Mac to finish.')).toBeTruthy();
+    expect(screen.getByText('482 915')).toBeTruthy();
   });
 
   it('disconnects from the header menu', async () => {

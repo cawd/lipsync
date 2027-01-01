@@ -25,7 +25,10 @@ enum LipSyncCore {
 
     /// A reading or a pairing prompt is in progress.
     static var isBusy: Bool {
-        camera.sharing || camera.link == .starting || camera.prompt != nil
+        switch camera.link {
+        case .starting, .finishing, .pairing, .confirm, .compare, .reading(sharing: true): return true
+        default: return camera.discovering && camera.reconnecting
+        }
     }
 
     static var onFrame: ((FaceFrame, LipMotion.Response) -> Void)? {
@@ -69,6 +72,8 @@ enum LipSyncCore {
     private static func attach(to stream: PhoneStream) {
         generation += 1
         let current = generation
+        // The replaced stream's closing event is dropped, so clear its state here.
+        if installed { CoreController.shared.sessionChanged(nil, legacy: false) }
         var hooks = PhoneStreamHooks()
         hooks.onSession = { agreement, legacy in Self.deliver(current) { $0.sessionChanged(agreement, legacy: legacy) } }
         hooks.onSettings = { settings in Self.deliver(current) { $0.settingsChanged(settings) } }

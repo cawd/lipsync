@@ -21,7 +21,6 @@ export const en = {
     pairAnother: 'Pair with Another Mac',
     forgetMac: 'Forget Mac',
     findMyMac: 'Find My Mac',
-    notMyMac: 'Not My Mac',
     cancel: 'Cancel',
     tryAgain: 'Try Again',
     openSettings: 'Open Settings',
@@ -38,6 +37,8 @@ export const en = {
     cameraUnsupported: 'A TrueDepth camera is required',
     cameraFailed: 'The camera stopped working. Try again.',
     interrupted: 'Tracking interrupted',
+    connectTo: (mac: string) => `Connect to ${mac}?`,
+    finishOnMac: 'Click Pair on your Mac to finish.',
     notPaired: 'This Mac isn’t paired with your iPhone.',
   },
 

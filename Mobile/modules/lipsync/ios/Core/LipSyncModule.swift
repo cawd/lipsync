@@ -17,17 +17,6 @@ private final class BadArgument: GenericException<String>, @unchecked Sendable {
     override var reason: String { param }
 }
 
-struct ConsentThemeRecord: Record {
-    @Field var textColor: String?
-    @Field var secondaryColor: String?
-    @Field var accentColor: String?
-    @Field var backgroundColor: String?
-    @Field var scale: Double?
-    @Field var align: String?
-    @Field var cornerRadius: Double?
-    @Field var buttonStyle: String?
-}
-
 struct PolicyRecord: Record {
     @Field var autoDiscover: Bool?
     @Field var autoReconnect: Bool?
@@ -107,20 +96,6 @@ public final class LipSyncModule: Module {
         }
         AsyncFunction("share") { (text: String, p: Promise) in command(p) { $0.share(text) } }
         Function("haptic") { (kind: String, intensity: Double?) in onMain { _ in Haptics.play(kind, intensity: intensity) } }
-
-        View(ConsentView.self) {
-            ViewName("ConsentView")
-            Events("onHeight", "onApproved")
-            Prop("promptId") { (view: ConsentView, id: String?) in view.promptID = id ?? "" }
-            Prop("theme") { (view: ConsentView, t: ConsentThemeRecord?) in
-                view.theme = t.map {
-                    BridgeConsent.Theme(text: $0.textColor, secondary: $0.secondaryColor, accent: $0.accentColor,
-                                        background: $0.backgroundColor, scale: $0.scale, align: $0.align,
-                                        cornerRadius: $0.cornerRadius, buttonStyle: $0.buttonStyle)
-                } ?? .init()
-            }
-            OnViewDidUpdateProps { (view: ConsentView) in view.refresh() }
-        }
     }
 }
 

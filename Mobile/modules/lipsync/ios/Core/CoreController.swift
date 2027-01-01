@@ -320,6 +320,7 @@ final class CoreController {
     }
 
     private func run(_ work: () -> Bool) -> Bool {
+        guard !suspended else { return false }
         let result = work()
         publish()
         return result
@@ -359,6 +360,8 @@ final class CoreController {
         run {
             userConnected = false
             camera.disconnect()
+            // Cancelling a search would otherwise reconnect to the saved Mac unasked.
+            if !policy.autoReconnect && camera.remembersMac && !camera.paused { camera.disconnect() }
             return true
         }
     }

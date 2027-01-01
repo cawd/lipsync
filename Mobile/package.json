@@ -76,5 +76,12 @@
       "<rootDir>/ios/",
       "<rootDir>/ota/"
     ]
+  },
+  "expo": {
+    "autolinking": {
+      "exclude": [
+        "@expo/dom-webview"
+      ]
+    }
   }
 }
