@@ -11,10 +11,10 @@ export type Control =
   | { kind: 'spinner' }
   | { kind: 'primary'; action: Action }
   | { kind: 'plain'; action: Action }
-  | { kind: 'paired'; title: string; code: string };
+  | { kind: 'paired'; name: string; code: string };
 
 export interface Header {
-  kind: 'label' | 'menu' | 'connect';
+  kind: 'label' | 'menu' | 'connect' | 'none';
   title: string;
   accessibilityLabel: string;
   accessibilityHint?: string;
@@ -80,7 +80,10 @@ export function header(s: Snapshot, mode: TouchMode): Header {
     const stop: Action[] = pairing.waitingForSavedMac ? [{ label: actions.stopWaiting, command: 'disconnect' }] : [];
     return { ...base, kind: 'menu', accessibilityHint: a11y.manageHint, actions: [...stop, ...manage] };
   }
-  return { ...base, kind: 'label', actions: [] };
+  // The body already says it.
+  const explained = failed(s) || link.state === 'updateRequired' || capture.state === 'denied'
+    || (pairing.discovering && !pairing.prompt && capture.state === 'idle' && !link.reconnecting);
+  return { ...base, kind: explained ? 'none' : 'label', actions: [] };
 }
 
 export function failureText(failure: Failure | null): string {
@@ -105,7 +108,7 @@ const plain = (label: string, command: Command): Control => ({ kind: 'plain', ac
 function consent(s: Snapshot): Control[] {
   const prompt = s.pairing.prompt;
   if (!prompt?.approvedHere) return [spinner];
-  return [{ kind: 'paired', title: messages.connectTo(prompt.macName), code: prompt.code }, text(messages.finishOnMac), spinner];
+  return [{ kind: 'paired', name: prompt.macName, code: prompt.code }, text(messages.finishOnMac), spinner];
 }
 
 function idleControls(s: Snapshot, appName: string): Control[] {
@@ -151,9 +154,9 @@ export function controls(s: Snapshot, appName: string): Control[] {
   switch (s.capture.state) {
     case 'idle': return idleControls(s, appName);
     case 'requesting': return [spinner];
-    case 'denied': return [text(messages.cameraDenied(appName)), primary(actions.openSettings, 'openSettings'), plain(actions.notNow, 'disconnect')];
+    case 'denied': return [text(messages.cameraDenied), primary(actions.openSettings, 'openSettings'), plain(actions.notNow, 'disconnect')];
     case 'unsupported': return [text(messages.cameraUnsupported)];
-    case 'failed': return [text(s.capture.error || messages.cameraFailed), primary(actions.tryAgain, 'retry')];
+    case 'failed': return [text(messages.cameraFailed), primary(actions.tryAgain, 'retry')];
     case 'interrupted': return [text(messages.interrupted), primary(actions.cancel, 'disconnect')];
     case 'running': {
       const out = streamControls(s);

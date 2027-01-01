@@ -386,7 +386,7 @@ final class CoreController {
     func forget() async -> Bool {
         guard camera.remembersMac, let host = Self.presenter(), !(host is UIAlertController) else { return false }
         let confirmed = await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
-            let alert = UIAlertController(title: "Forget this Mac?", message: "You’ll need to pair again.",
+            let alert = UIAlertController(title: "Forget this Mac?", message: nil,
                                           preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in done.resume(returning: false) })
             alert.addAction(UIAlertAction(title: "Forget Mac", style: .destructive) { _ in done.resume(returning: true) })

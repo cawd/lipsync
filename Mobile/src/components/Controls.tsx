@@ -9,11 +9,11 @@ import { FittedLabel, Icon, Label, Spinner } from './primitives';
 
 const c = theme.controls;
 
-function Paired({ title, code }: { title: string; code: string }) {
+function Paired({ name, code }: { name: string; code: string }) {
   const size = Math.min(64, fontSize(theme.fonts.consentCode, useTypeSize()));
   return (
     <View style={styles.paired}>
-      <Label font="consentTitle" color={theme.colors.primary} numberOfLines={3} accessibilityRole="header">{title}</Label>
+      <Label font="consentTitle" color={theme.colors.primary} numberOfLines={3} accessibilityRole="header">{name}</Label>
       <Label
         font="consentCode" color={theme.colors.primary} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.35}
         accessibilityLabel={code.split('').join(' ')}
@@ -35,7 +35,7 @@ export function Controls({ style }: { style?: StyleProp<ViewStyle> }) {
       case 'spinner': return <Spinner key={i} />;
       case 'primary': return <PrimaryButton key={i} label={item.action.label} onPress={() => run(item.action.command)} />;
       case 'plain': return <PlainButton key={i} label={item.action.label} onPress={() => run(item.action.command)} />;
-      case 'paired': return <Paired key={i} title={item.title} code={item.code} />;
+      case 'paired': return <Paired key={i} name={item.name} code={item.code} />;
     }
   };
   return (
