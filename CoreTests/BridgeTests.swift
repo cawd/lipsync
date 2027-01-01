@@ -67,9 +67,9 @@ struct BridgeConsentTests {
     }
 
     @Test func scrollingOnlyWhenNeeded() {
-        #expect(BridgeConsent.scrollable(content: 400, viewport: 250))
-        #expect(!BridgeConsent.scrollable(content: 200, viewport: 250))
-        #expect(!BridgeConsent.scrollable(content: 400, viewport: 60))
+        #expect(BridgeConsent.scrollable(overflow: 150, viewport: 250))
+        #expect(!BridgeConsent.scrollable(overflow: 0, viewport: 250))
+        #expect(!BridgeConsent.scrollable(overflow: 300, viewport: 60))
     }
 
     @Test func dwellRestarts() {

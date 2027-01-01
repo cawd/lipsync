@@ -73,8 +73,8 @@
     "preset": "jest-expo",
     "testPathIgnorePatterns": [
       "/node_modules/",
-      "/ios/",
-      "/ota/"
+      "<rootDir>/ios/",
+      "<rootDir>/ota/"
     ]
   }
 }

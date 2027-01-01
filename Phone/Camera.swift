@@ -227,6 +227,15 @@ final class Camera {
     // A saved pair can resume in the foreground once camera access is granted.
     private func startIfReady() {
         guard state == .idle, !paused, UIApplication.shared.applicationState == .active else { return }
+        #if targetEnvironment(simulator)
+        if simulated {
+            if discovering && !approvedPrompt { return }
+            state = .running
+            tracked = true
+            if !discovering { link = .reading(sharing: false) }
+            return
+        }
+        #endif
         if discovering {
             if approvedPrompt { beginCapture() }
             return
@@ -337,6 +346,22 @@ final class Camera {
         return camera
     }()
     @ObservationIgnored private var previewing = false
+    /// Fixtures answer commands themselves, with no camera or Mac.
+    @ObservationIgnored private var simulated = false
+
+    private func simulateStop() {
+        link = .finishing
+        simulate(.reading(sharing: false), after: 600, from: .finishing)
+    }
+
+    private func simulate(_ next: StreamState, after ms: Int, from expected: StreamState) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(ms))
+            guard let self, self.link == expected else { return }
+            self.link = next
+            if next == .reading(sharing: true) { self.caption = "This is a preview caption" }
+        }
+    }
 
     /// Fixed states for checking the scripted interface without a camera.
     static func fixture(_ name: String) -> Camera? {
@@ -349,6 +374,7 @@ final class Camera {
         let saved = ["waiting", "paused", "ready", "reading", "finishing", "untracked"].contains(name)
         let camera = Camera(pairingStore: Store(saved: saved), limiter: PairingLimiter())
         camera.previewing = true
+        camera.simulated = true
         camera.paused = false
         switch name {
         case "searching":
@@ -599,6 +625,13 @@ final class Camera {
     }
 
     private func requestReading() {
+        #if targetEnvironment(simulator)
+        if simulated {
+            link = .starting
+            simulate(.reading(sharing: true), after: 150, from: .starting)
+            return
+        }
+        #endif
         guard tracked, link == .reading(sharing: false), stream.startReading() else {
             light = .idle
             return
@@ -622,6 +655,9 @@ final class Camera {
         case .stop, .ended, .cancelled:
             guard input == (event == .stop ? .locked : .holding) else { return }
             light = .idle
+            #if targetEnvironment(simulator)
+            if simulated { return simulateStop() }
+            #endif
             if sharing || link == .starting { stream.stopReading(discard: event == .cancelled) }
         }
     }
@@ -649,6 +685,9 @@ final class Camera {
     func discardReading() {
         guard input == .holding || input == .locked else { return }
         light = .idle
+        #if targetEnvironment(simulator)
+        if simulated { return simulateStop() }
+        #endif
         if sharing || link == .starting { stream.stopReading(discard: true) }
     }
 

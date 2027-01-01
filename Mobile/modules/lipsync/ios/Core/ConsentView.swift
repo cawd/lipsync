@@ -90,6 +90,7 @@ final class ConsentView: ExpoView {
         let content = convert(CGRect(x: 0, y: 0, width: bounds.width, height: required), to: window)
         var visible = window.bounds
         var viewport: CGFloat?
+        var overflow: CGFloat = 0
         var opacity = 1.0
         var view: UIView? = self
         while let current = view {
@@ -105,6 +106,7 @@ final class ConsentView: ExpoView {
             }
             if let scroll = current as? UIScrollView, scroll.isScrollEnabled, viewport == nil {
                 viewport = scroll.convert(scroll.bounds, to: window).intersection(window.bounds).height
+                overflow = scroll.contentSize.height - scroll.bounds.height
             }
             if current !== self, current.clipsToBounds {
                 visible = visible.intersection(current.convert(current.bounds, to: window))
@@ -117,11 +119,11 @@ final class ConsentView: ExpoView {
         var shownArea = content
         if area.contains(content) {
             result.onScreen = true
-        } else if let viewport, BridgeConsent.scrollable(content: required, viewport: viewport),
+        } else if let viewport, BridgeConsent.scrollable(overflow: overflow, viewport: viewport),
                   content.minX >= area.minX, content.maxX <= area.maxX {
             shownArea = content.intersection(visible)
             result.scrolls = true
-            result.onScreen = !shownArea.isNull && shownArea.height >= min(viewport, required) * 0.5
+            result.onScreen = !shownArea.isNull && shownArea.height >= min(viewport, required) * 0.3
         }
         guard result.onScreen else { return result }
         panel.layoutIfNeeded()

@@ -21,8 +21,8 @@ enum BridgeConsent {
     }
 
     /// Whether a scroll viewport may stand in for full visibility.
-    static func scrollable(content: Double, viewport: Double) -> Bool {
-        viewport >= 120 && content > viewport
+    static func scrollable(overflow: Double, viewport: Double) -> Bool {
+        viewport >= 120 && overflow > 1
     }
 
     static func acceptable(_ p: Placement) -> Bool {
