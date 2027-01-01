@@ -24,7 +24,9 @@ import numpy as np
 import confidence
 from evaluate import Score, latency, load_manifest, read_clip, word_errors, words
 from paired_stats import paired_stats
-from runner import MAX_FRAMES, MIN_FRAMES, ROOT, SIDE, Reading, open_memory
+from runner import MIN_FRAMES, ROOT, SIDE, Reading, open_memory
+
+MAX_FRAMES = 200  # Same clip limit as evaluate.py.
 
 
 def load_clips(manifest: Path):

@@ -1,4 +1,4 @@
-// xcrun swiftc -swift-version 6 Shared/{FaceFrame,ReadingWire,PairingStore}.swift Mac/{ReadingSession,SelfImprovement,TypedText}.swift Tools/SelfImprovementCheck.swift -o .build/self-improvement-check
+// xcrun swiftc -swift-version 6 Shared/{FaceFrame,ReadingWire,PairingStore}.swift Mac/{ReadingSession,WindowJoiner,SelfImprovement,TypedText}.swift Tools/SelfImprovementCheck.swift -o .build/self-improvement-check
 // Type, review, revise and discard low-confidence phrases with test doubles.
 import Foundation
 import simd
@@ -13,6 +13,8 @@ import simd
     static var broken = false
     static var failures = 0
     static var hold = false
+    static var timed = 0
+    static var kept = [[Int]]()
 
     func warmUp() async throws {}
     func cancel() {}
@@ -32,7 +34,19 @@ import simd
         if !Self.script.isEmpty { return Self.script.removeFirst() }
         return ScoredReading(text: " call jon now ", confidence: 0.3, low: true, reading: "r\(Self.learned)")
     }
-    func learn(_ feedback: ReadingFeedback, readings: [String]) -> Task<Int?, Never> {
+    func transcribeWindow(_ clip: Data, learn: Bool) async throws -> ScoredReading {
+        Self.timed += 1
+        var reading = learn ? try await transcribeLearning(clip) : ScoredReading(text: try await transcribe(clip))
+        // Unless scripted, place the words where no neighboring window claims them.
+        let count = clip.count / ReadingWire.cropBytes
+        let at = Double(count == WindowJoiner.windowFrames ? count / 2 : count)
+        if reading.times == nil {
+            reading.times = Array(repeating: at, count: reading.text.split(whereSeparator: \.isWhitespace).count)
+        }
+        return reading
+    }
+    func learn(_ feedback: ReadingFeedback, readings: [String], kept: [[Int]] = []) -> Task<Int?, Never> {
+        Self.kept = kept
         Self.feedback.append((feedback, readings))
         let ok = Self.accepts
         return Task { ok ? 1 : nil }
@@ -65,6 +79,11 @@ import simd
         precondition(ContinuousClock.now < deadline, "Timed out at test line \(line)")
         await Task.yield()
     }
+}
+
+// Frames that fill `count` full windows and leave a short tail.
+private func windows(_ count: Int) -> Int {
+    WindowJoiner.windowFrames + (count - 1) * (WindowJoiner.windowFrames - WindowJoiner.overlapFrames) + 20
 }
 
 @main struct SelfImprovementCheck {
@@ -341,6 +360,7 @@ import simd
         _ = try await finish(try begin())
         precondition(session.insertionIssue == nil)
 
+        precondition(ReaderProcess.timed == 0)
         // Several windows travel together, in order, without silent ones.
         ReaderProcess.script = [
             ScoredReading(text: "one two", confidence: 0.8, low: false, reading: "w1"),
@@ -348,20 +368,20 @@ import simd
             ScoredReading(text: "three", confidence: 0.2, low: true, reading: "w3"),
             ScoredReading(text: "four", confidence: 0.7, low: false, reading: "w4"),
         ]
-        _ = try await finish(try begin(fromPhone: true), frames: 175 * 3 + 20)
+        _ = try await finish(try begin(fromPhone: true), frames: windows(3))
         review = session.review!
         precondition(review.phrase == "one two three four" && review.confidence == 0.2)
         precondition(review.readings == ["w1", "w3", "w4"])
         session.answer(review.id, .corrected("one two tree four"))
-        precondition(ReaderProcess.feedback.last!.1 == ["w1", "w3", "w4"])
+        precondition(ReaderProcess.feedback.last!.1 == ["w1", "w3", "w4"] && ReaderProcess.kept.isEmpty)
         await waitUntil { editor.hasSuffix("one two tree four") }
 
         // Beyond the protocol limits no prompt opens.
-        _ = try await finish(try begin(fromPhone: true), frames: 175 * 8 + 20)
+        _ = try await finish(try begin(fromPhone: true), frames: windows(8))
         precondition(session.review == nil && editor.hasSuffix("call jon now call jon now"))
         ReaderProcess.script = [ScoredReading(text: "early"),
                                 ScoredReading(text: "late", confidence: 0.1, low: true, reading: "z")]
-        _ = try await finish(try begin(fromPhone: true), frames: 195)
+        _ = try await finish(try begin(fromPhone: true), frames: windows(1))
         precondition(session.review == nil && editor.hasSuffix("early late"))
 
         // Continuous readings: every window uses saved corrections, and a
@@ -384,12 +404,30 @@ import simd
             _ = try drain()
         }
         let learnedBefore = ReaderProcess.learned
-        _ = try await finish(try continuous(), frames: 175 * 20 + 20)
+        _ = try await finish(try continuous(), frames: windows(20))
         precondition(ReaderProcess.learned == learnedBefore + 21 && session.review == nil)
         precondition(editor.hasSuffix(Array(repeating: "call jon now", count: 21).joined(separator: " ")))
         ReaderProcess.script = Array(repeating: ScoredReading(text: "", confidence: 0, low: false, reading: "s"), count: 17)
-        _ = try await finish(try continuous(), frames: 175 * 17 + 20)
+        _ = try await finish(try continuous(), frames: windows(17))
         precondition(session.review?.phrase == "call jon now" && session.review?.id == session.history[0].id)
+
+        // Feedback names the words each overlapping window contributed.
+        let full = Double(WindowJoiner.windowFrames)
+        let start = full - Double(WindowJoiner.overlapFrames), middle = (start + full) / 2
+        ReaderProcess.script = [
+            ScoredReading(text: "call jon at moon", confidence: 0.3, low: true, reading: "o1",
+                          times: [20, 60, middle - 10, middle + 10]),
+            ScoredReading(text: "at moon today", confidence: 0.6, low: false, reading: "o2",
+                          times: [middle - 10 - start, middle + 10 - start, full + 50 - start]),
+            ScoredReading(text: "today", confidence: 0.9, low: false, reading: "o3", times: [1]),
+        ]
+        _ = try await finish(try continuous(), frames: windows(2) + 40)
+        review = session.review!
+        precondition(review.phrase == "call jon at moon today", review.phrase)
+        precondition(review.readings == ["o1", "o2"])
+        session.answer(review.id, .corrected("call john at noon today"))
+        precondition(ReaderProcess.feedback.last!.1 == ["o1", "o2"] && ReaderProcess.kept == [[0, 3], [1, 3]])
+        await waitUntil { editor.hasSuffix("call john at noon today") }
 
         // Runs split by a lost face are reviewed together, even with no tail.
         var long = try continuous()
@@ -403,14 +441,14 @@ import simd
         // A retried window stays on the learning path. Earlier windows are
         // unknown to the restarted reader, so no prompt opens.
         ReaderProcess.failures = 1
-        _ = try await finish(try continuous(), frames: 195)
+        _ = try await finish(try continuous(), frames: windows(1))
         precondition(session.review?.readings.count == 2)
         long = try continuous()
         let plainBefore = ReaderProcess.plain
-        try await feed(long, 0..<185)
+        try await feed(long, 0..<windows(1))
         await waitUntil { session.transcript == "call jon now" }
         ReaderProcess.failures = 1
-        try await feed(long, 185..<370)
+        try await feed(long, windows(1)..<windows(2))
         try await end(long)
         precondition(session.review == nil && ReaderProcess.plain == plainBefore)
         precondition(session.history[0].text == "call jon now call jon now call jon now")
@@ -418,7 +456,7 @@ import simd
         // An early stop types nothing and opens no prompt.
         let typedBefore = editor
         long = try continuous()
-        try await feed(long, 0..<185)
+        try await feed(long, 0..<windows(1))
         await waitUntil { session.transcript == "call jon now" }
         session.interruptReading("Asleep.")
         try await end(long)
@@ -429,7 +467,7 @@ import simd
         long = try continuous()
         ReaderProcess.hold = true
         let lostAt = ReaderProcess.learned
-        try await feed(long, 0..<400)
+        try await feed(long, 0..<windows(2))
         await waitUntil { ReaderProcess.learned == lostAt + 1 }
         session.disconnected()
         try await pair()

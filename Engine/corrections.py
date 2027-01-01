@@ -329,17 +329,21 @@ def _unpack(text):
     return _unit(key)
 
 
-def _context(text, start, end):
-    """The words around text[start:end], bounded for storage and display."""
-    def side(run):
+def _context(text, start, end, hidden=(0, 0)):
+    """The words around text[start:end], bounded for storage and display.
+
+    `hidden` counts words at each end that the user never saw.
+    """
+    def side(run, unseen):
+        seen = run[:max(0, len(run) - unseen)]
         kept = []
-        for w in run[:MAX_CONTEXT]:
+        for w in seen[:MAX_CONTEXT]:
             if len(w) > MAX_WORD:
                 break
             kept.append(w)
         return tuple(kept), len(kept) < len(run)
-    before, cut_before = side(text[:start][::-1])
-    after, cut_after = side(text[end:])
+    before, cut_before = side(text[:start][::-1], hidden[0])
+    after, cut_after = side(text[end:], hidden[1])
     return before[::-1], after, cut_before, cut_after
 
 
@@ -799,8 +803,10 @@ class CorrectionMemory:
         if self._feedback(_clip(features), text):
             self._commit(before)
 
-    def record(self, heard: str, corrected: str, features) -> int:
+    def record(self, heard: str, corrected: str, features, hidden=("", "")) -> int:
+        """`hidden` is text at each end of `corrected` to leave out of the saved sentence."""
         source, target = words(heard), words(corrected)
+        unseen = (len(words(hidden[0])), len(words(hidden[1])))
         if not source or not target:
             return 0
         if source == target:
@@ -829,12 +835,12 @@ class CorrectionMemory:
             entry = next((e for e in self._entries if e.heard == wrong and e.corrected == right), None)
             if entry is None:
                 entry = _Entry(secrets.token_hex(6), wrong, right, order=self._tick(), examples=[example],
-                               context=_context(target, j0, j1))
+                               context=_context(target, j0, j1, unseen))
                 self._entries.append(entry)
                 fresh.append(entry)
             elif entry not in fresh and entry not in taught:
                 self._reinforce(entry, 1.0, example)
-                entry.context = _context(target, j0, j1)
+                entry.context = _context(target, j0, j1, unseen)
                 taught.append(entry)
             else:
                 self._remember(entry.examples, example, MAX_EXAMPLES)

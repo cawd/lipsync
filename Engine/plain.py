@@ -37,7 +37,7 @@ class Plain:
             raise ValueError("Incompatible FLARE decoder weights")
         half = self.table.shape[-1] // 2
         frequency = mx.exp(mx.arange(half, dtype=mx.float32) * (-math.log(10000) / (half - 1)))
-        angle = mx.arange(2, 130, dtype=mx.float32)[:, None] * frequency[None, :]
+        angle = mx.arange(2, 2 + MAX_STEPS, dtype=mx.float32)[:, None] * frequency[None, :]
         self.positions = mx.concatenate([mx.sin(angle), mx.cos(angle)], axis=1).astype(self.table.dtype)
         mx.eval(self.w, self.positions)
 
@@ -97,7 +97,7 @@ class Plain:
         cache = [None] * 6
         # Fairseq uses </s> (2) as the start symbol too.
         paths, totals, finished = [[2]], np.zeros(1, dtype=np.float32), []
-        for step in range(min(128, features.shape[0] + 5)):
+        for step in range(max_steps(features.shape[0])):
             logp = self._step([p[-1] for p in paths], step, context, cache)
             scores = np.asarray(logp) + totals[:, None]
             scores[:, :3 if step == 0 else 2] = -np.inf
@@ -169,7 +169,7 @@ class Plain:
         """
         if features.ndim != 2 or features.shape[1] != 768 or not features.shape[0]:
             raise ValueError("Expected visual features of shape [T, 768]")
-        limit = min(128, features.shape[0] + 5)
+        limit = max_steps(features.shape[0])
         rows = {}
         for text in texts:
             ids = self.tokenize(text)
@@ -214,3 +214,11 @@ def _segment(word, index, longest):
             if best[end] is None or cost < best[end][0]:
                 best[end] = (cost, best[start][1] + [piece])
     return best[-1][1] if best[-1] else None
+
+
+MAX_STEPS = 192
+
+
+def max_steps(frames):
+    """Decoder steps allowed. Only long windows of a continuous reading exceed 128."""
+    return min(MAX_STEPS, max(128, frames // 2), frames + 5)

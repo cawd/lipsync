@@ -327,6 +327,18 @@ def test_full_store_is_listed_without_models(tmp_path):
     assert worker.returncode == 0 and not path.exists()
 
 
+def test_saved_sentence_omits_dropped_edges(tmp_path):
+    memory = corrections.CorrectionMemory(tmp_path / "c.json")
+    learning = Learning(memory=memory)
+    reader = canned("garbled please call parker tomorrow morning")
+    key = learning.read(reader, None, None)[1]["reading"]
+    request = dict(feedback="correct", readings=[key], kept=[[1, 5]])
+    assert learning.handle(request, b"please call parker tonight")["ok"]
+    rows = {row["corrected"]: row for row in memory.listing()}
+    assert (rows["tonight"]["before"], rows["tonight"]["cut_before"]) == ("please call parker", True)
+    assert (rows["tonight"]["after"], rows["tonight"]["cut_after"]) == ("", True)
+
+
 @pytest.mark.parametrize("packet", [line(frames=25) + DATA, feedback("confirm", ["a"])])
 def test_memory_only_refuses_reading(packet):
     sink = io.BytesIO()
@@ -411,9 +423,9 @@ def test_learning_releases_pixels():
 def test_cli_accepts_corrections_path(monkeypatch, tmp_path):
     seen = []
     monkeypatch.setattr(sys, "argv", ["runner.py", "--corrections", str(tmp_path / "c.json")])
-    monkeypatch.setattr(runner, "LiveReader", lambda root: None)
+    monkeypatch.setattr(runner, "LiveReader", lambda root: SimpleNamespace(idle=lambda: None))
     monkeypatch.setattr(runner, "serve", lambda reader, source, sink, learning: seen.append(learning.path))
-    monkeypatch.setattr(sys, "stdin", SimpleNamespace(buffer=None))
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(fileno=lambda: 0))
     monkeypatch.setattr(sys, "stdout", SimpleNamespace(buffer=None))
     runner.main()
     assert seen == [tmp_path / "c.json"]

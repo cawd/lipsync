@@ -12,15 +12,17 @@ Follow [Read a phrase](../README.md#read-a-phrase) for normal use. Setup require
 
 ## Live reading
 
-During a hold the Mac submits a snapshot after 16 frames and then at most once per 10 new frames. FLARE decodes the entire prefix with beam width 6. If inference falls behind, the Mac skips superseded drafts. The mesh and crops continue to stream. Qwen runs only for complete windows and the final tail.
+During a hold the Mac submits a snapshot after 16 frames and then at most once per 10 new frames, or per 25 frames after the first 7.4 s of a run. FLARE decodes the entire prefix with beam width 6. If inference falls behind, the Mac skips superseded drafts. The mesh and crops continue to stream. Qwen runs only for complete windows and the final tail.
 
-Phone holds and locked readings can span multiple windows without interrupting the 25 Hz stream. Once 185 frames are buffered the Mac finalizes the first 175, leaving at least 10 for a possible immediate release. Each window has independent decoder context, so a word spanning a boundary can be less accurate. A stalled reader cancels the hold if two more windows fill while it is busy. The Mac joins the results for one insertion and history entry on release. Updated phones receive the latest draft and final spoken words over the paired channel before any shortcut expansion.
+Readings can span multiple windows without interrupting the 25 Hz stream. [WindowJoiner](../Mac/WindowJoiner.swift) divides a long run into 300-frame (12 s) windows that advance by 250 frames, so neighbors share 2 s. A window is finalized once 10 more frames follow it. The last window of a run borrows earlier frames until it has at least 175. A run shorter than 310 frames is read whole, exactly as a single phrase. Windows never span a tracking gap. The Mac joins the results for one insertion and history entry on release. Updated phones receive the latest draft and final spoken words over the paired channel before any shortcut expansion.
+
+For joined windows the request carries `"timed": true` and the reply adds `times`, one frame position per word. [timing.py](timing.py) replays the chosen text through the first four decoder layers, averages three cross-attention heads that follow the video, and fits a monotonic alignment. The Mac matches equal words that fall within 15 frames of each other and switches windows at the match nearest the middle of the shared frames. Without a match, each window keeps the words on its own half. Without `times`, words are spread evenly. The worker accepts up to 320 frames and allows the decoder half a step per frame beyond 128 steps for long windows.
 
 Release stops new capture and waits for pending frames. FLARE uses beam width 12 on the original views. If there is a completed phrase, FLARE also tries contrast-adjusted views padded with three repeats of each boundary frame. The ten highest-scoring distinct phrases go to Qwen. Each gets its FLARE mean token log probability plus 0.25 times its Qwen mean token log probability. This is a ranking heuristic. The winner may still be wrong. Cancelling, losing tracking during capture or disconnecting discards provisional text. The worker never opens a recording folder.
 
 ### Reusing work
 
-The worker avoids repeating computation without changing what it computes. MLX may keep at most 1 GiB of freed GPU buffers. While a hold grows, `StreamCache` in [visual.py](visual.py) keeps the front-end features of the latest draft and computes only the new frames when the next request extends exactly the same frames. Every final request drops them. Qwen evaluates its shared prompt once and reuses that state for all candidates. `Reranker._scores(texts, prefix=...)` accepts other prompt tokens and caches them separately. Both caches are rebuilt when weights are replaced; call `clear()` or `clear_cache()` after editing weights in place. If the prompt cache fails, Qwen falls back to uncached scoring. Beam search selects its top scores with `argpartition`, in the same order as a full stable sort.
+The worker avoids repeating computation and aims to produce the same readings. MLX may keep at most 1 GiB of freed GPU buffers. While a hold grows, `StreamCache` in [visual.py](visual.py) keeps the front-end features of the latest draft and computes only the new frames when the next request extends exactly the same frames. Drafts of a long reading start where its next window starts, so they benefit too. Every final request drops these features, and so do 10 seconds without a request. Qwen evaluates its shared prompt once and reuses that state for all candidates. `Reranker._scores(texts, prefix=...)` accepts other prompt tokens and caches them separately. Both caches are rebuilt when weights are replaced; call `clear()` or `clear_cache()` after editing weights in place. If the prompt cache fails, Qwen falls back to uncached scoring. Beam search selects its top scores with `argpartition`, in the same order as a full stable sort.
 
 On an M3 Max, replaying the 40 clips below as growing holds gave the same 187 drafts and 40 final readings, with 104 edits both ways. Median final time fell from 390 ms to 259 ms. For 7-second windows joined from those clips it fell from about 700 ms to 520 ms, and draft time per window from 1.24 s to 0.88 s. Cached Qwen scores differ from uncached ones by about 0.01 on average, similar to ordinary batching noise, so a near tie can occasionally resolve differently.
 
@@ -46,9 +48,9 @@ The weights come from a regularized logistic fit on 244 mouth-only clips, becaus
 
 The threshold is absolute, so the prompt appears more often when the reader struggles.
 
-[corrections.py](corrections.py) stores each corrected span with a compact summary of its visual features in `~/Library/Application Support/LipSync/Corrections.json`, readable only by the user. Each entry also keeps up to 12 words on either side of the span from the sentence it was last corrected in. That text is for display only and has no effect on matching. `--corrections PATH` selects another file. No images are stored. On a learning read the memory proposes rewrites of the likely winner. `Plain.score` gives each rewrite a real FLARE score by forced decoding, the memory adds a bounded bonus to matching phrases, and Qwen reranks them with the beam. If the memory fails, the worker returns the ordinary reading.
+[corrections.py](corrections.py) stores each corrected span with a compact summary of its visual features in `~/Library/Application Support/LipSync/Corrections.json`, readable only by the user. Each entry also keeps up to 12 words on either side of the span from the sentence it was last corrected in. That text is for display only and has no effect on matching. It leaves out words dropped where overlapping windows were joined. `--corrections PATH` selects another file. No images are stored. On a learning read the memory proposes rewrites of the likely winner. `Plain.score` gives each rewrite a real FLARE score by forced decoding, the memory adds a bounded bonus to matching phrases, and Qwen reranks them with the beam. If the memory fails, the worker returns the ordinary reading.
 
-The Mac sends feedback as `{"feedback": "correct", "readings": [ids], "bytes": N}` followed by N bytes of UTF-8, or `"confirm"` with no bytes. Up to eight ids describe one multi-window phrase, and each id can be answered once. `{"memory": "list"}`, `{"memory": "remove", "id": ...}` and `{"memory": "clear"}` manage the store. List rows include `before`, `after`, `cut_before` and `cut_after` for that sentence. Entries saved without one return only their neighboring words. A list reply holds at most 12 KB. When more entries remain it includes `next`, which the client sends back as `"offset"` to get the following page. With no reader loaded, the Mac starts `runner.py --memory-only`, which answers only these three commands and loads no models.
+The Mac sends feedback as `{"feedback": "correct", "readings": [ids], "bytes": N}` followed by N bytes of UTF-8, or `"confirm"` with no bytes. Up to eight ids describe one multi-window phrase, and each id can be answered once. For overlapping windows, `"kept": [[start, end], ...]` gives the word range each window contributed. The worker splits the correction over those words and restores the dropped edges, so each window's text still covers all of its frames. `{"memory": "list"}`, `{"memory": "remove", "id": ...}` and `{"memory": "clear"}` manage the store. List rows include `before`, `after`, `cut_before` and `cut_after` for that sentence. Entries saved without one return only their neighboring words. A list reply holds at most 12 KB. When more entries remain it includes `next`, which the client sends back as `"offset"` to get the following page. With no reader loaded, the Mac starts `runner.py --memory-only`, which answers only these three commands and loads no models.
 
 ## Existing evaluation clips
 
@@ -59,6 +61,23 @@ uv run --project Engine --frozen --offline Engine/evaluate.py score Engine/runs/
 ```
 
 In one replay of 40 silently mouthed phrases, this reader made 104 edits across 204 words with 9 exact phrases. The prior two-pass Qwen2.5 reader made 106 edits with 10 exact. The first 20 clips informed the reranking settings. The remaining 20 went from 58 edits to 53. The difference is inconclusive and there were no idle controls.
+
+### Long readings
+
+Word error on the full pipeline. The silent set joins the 40 mouthed phrases above into 24 streams of about 23 s, using six shuffled orders (1,224 words, 204 distinct). LRS3 streams join consecutive voiced clips. WildVSR clips are natural 10–16 s passages cut once in the middle. Public clips have lips only and skip the motion check.
+
+| Method | Silent | LRS3 (637 words) |
+| --- | ---: | ---: |
+| Hard cuts every 7 s (previous) | 63.4% | 27.0% |
+| Hard cuts every 10 s | 58.3% | 26.8% |
+| Hard cuts every 15 s | 55.1% | 32.5% |
+| 8 s windows, 2 s overlap | 58.4% | 24.5% |
+| 10 s windows, 2 s overlap | 57.6% | 23.9% |
+| 12 s windows, overlap, word matching only | 55.4% | 25.3% |
+| 12 s windows, overlap, word times only | 54.8% | 25.6% |
+| **12 s windows, overlap, times and matching** | **53.9%** | **25.6%** |
+
+The change from the previous method is −9.5 points on silent speech (95% interval −14.0 to −4.9, optimistic because phrases repeat) and −1.4 on LRS3 (−5.8 to +3.7). On 28 WildVSR clips (963 words) a hard cut scored 37.3%, the joined overlap 32.5% and the uncut clip 24.8%. Giving Qwen the preceding 20 words changed error by −0.1 points (−0.4 to +0.3), so each window is still scored alone. No continuous silent recordings were available. On an M3 Max a 12 s window took about 0.9 s, under a tenth of the 10 s between windows.
 
 ### Learned corrections
 
@@ -93,7 +112,7 @@ uv run --project Engine --frozen python -m pytest -q Engine
 swift test
 swift test -c release
 sh Tools/test-phone-loopback.sh
-xcrun swiftc -swift-version 6 Shared/FaceFrame.swift Shared/ReadingWire.swift Shared/PairingStore.swift Mac/ReadingSession.swift Mac/SelfImprovement.swift Tools/TestPairingStore.swift Tools/ReadingSessionCheck.swift -o .build/reading-check
+xcrun swiftc -swift-version 6 Shared/FaceFrame.swift Shared/ReadingWire.swift Shared/PairingStore.swift Mac/ReadingSession.swift Mac/WindowJoiner.swift Mac/SelfImprovement.swift Tools/TestPairingStore.swift Tools/ReadingSessionCheck.swift -o .build/reading-check
 .build/reading-check
 xcrun swiftc -swift-version 6 Shared/ReadingWire.swift Mac/SelfImprovement.swift Mac/ReaderProcess.swift Tools/ReaderProcessCheck.swift -o .build/reader-process-check
 .build/reader-process-check

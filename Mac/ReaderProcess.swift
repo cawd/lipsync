@@ -19,9 +19,10 @@ private struct ReaderReply: Decodable, Sendable {
     let entries: [CorrectionRecord]?
     let total: Int?
     let next: Int?
+    let times: [Double]?
 
     private enum CodingKeys: String, CodingKey {
-        case ready, text, error, confidence, low, reading, ok, learned, entries, total, next
+        case ready, text, error, confidence, low, reading, ok, learned, entries, total, next, times
     }
 
     init(from decoder: any Decoder) throws {
@@ -38,6 +39,7 @@ private struct ReaderReply: Decodable, Sendable {
         entries = try? values.decodeIfPresent([CorrectionRecord].self, forKey: .entries)
         total = try? values.decodeIfPresent(Int.self, forKey: .total)
         next = try? values.decodeIfPresent(Int.self, forKey: .next)
+        times = try? values.decodeIfPresent([Double].self, forKey: .times)
     }
 }
 
@@ -123,6 +125,8 @@ final class ReaderProcess {
     // A retired worker finishing its feedback, unless a new session adopts it.
     private var retiring = false
     private var ready = false
+    // A session's cold start. Readings wait for it instead of failing.
+    private var coldStart: (id: UUID, done: Task<Void, Never>)?
 
     init(corrections: URL? = nil) { store = corrections }
 
@@ -132,6 +136,7 @@ final class ReaderProcess {
         busy = false
         retiring = false
         ready = false
+        coldStart = nil
         issued = []
         generation += 1
     }
@@ -193,6 +198,13 @@ final class ReaderProcess {
         try Task.checkCancellation()
         retiring = false
         guard worker == nil else { return }
+        let (signal, finish) = AsyncStream<Void>.makeStream()
+        let id = UUID()
+        coldStart = (id, Task { for await _ in signal {} })
+        defer {
+            if coldStart?.id == id { coldStart = nil }
+            finish.finish()
+        }
         let child = try Worker(corrections: store)
         worker = child
         guard try await exchange(child).ready == true else {
@@ -202,23 +214,30 @@ final class ReaderProcess {
         ready = true
     }
 
-    private func request(_ frames: Data, preview: Bool, learn: Bool = false) throws -> Data {
+    private func request(_ frames: Data, preview: Bool, learn: Bool = false, timed: Bool = false) throws -> Data {
         let size = ReadingWire.cropBytes
         let count = frames.count / size
-        guard (10...200).contains(count), frames.count == count * size else {
+        guard (10...320).contains(count), frames.count == count * size else {
             throw ReaderFailure("Capture a complete phrase and try again.")
         }
         var header: [String: Any] = ["frames": count, "preview": preview]
         if learn { header["learn"] = true }
+        if timed { header["timed"] = true }
         var request = try JSONSerialization.data(withJSONObject: header)
         request.append(10)
         request.append(frames)
         return request
     }
 
-    private func read(_ frames: Data, preview: Bool, learn: Bool) async throws -> (String, ReaderReply) {
+    private func read(_ frames: Data, preview: Bool, learn: Bool,
+                      timed: Bool = false) async throws -> (String, ReaderReply) {
         try Task.checkCancellation()
-        let request = try request(frames, preview: preview, learn: learn)
+        let request = try request(frames, preview: preview, learn: learn, timed: timed)
+        // Leftover video may ask while a reconnect restarts the reader.
+        while let loading = coldStart {
+            await loading.done.value
+            try Task.checkCancellation()
+        }
         if worker == nil || retiring { try await warmUp() }
         let current = generation
         await acquire()
@@ -239,6 +258,18 @@ final class ReaderProcess {
     /// A final reading that applies saved corrections and reports confidence.
     func transcribeLearning(_ frames: Data) async throws -> ScoredReading {
         let (text, reply) = try await read(frames, preview: false, learn: true)
+        return scored(text, reply)
+    }
+
+    /// One window of a long reading, with the frame at which each word falls.
+    func transcribeWindow(_ frames: Data, learn: Bool) async throws -> ScoredReading {
+        let (text, reply) = try await read(frames, preview: false, learn: learn, timed: true)
+        var reading = learn ? scored(text, reply) : ScoredReading(text: text)
+        reading.times = reply.times
+        return reading
+    }
+
+    private func scored(_ text: String, _ reply: ReaderReply) -> ScoredReading {
         guard let id = reply.reading, ReviewLimits.validID(id),
               let confidence = reply.confidence, confidence.isFinite, let low = reply.low else {
             return ScoredReading(text: text)
@@ -259,18 +290,20 @@ final class ReaderProcess {
     /// Takes its place in the queue before returning, so the next reading
     /// already benefits. The result is the number of learned entries, or nil.
     @discardableResult
-    func learn(_ feedback: ReadingFeedback, readings: [String]) -> Task<Int?, Never> {
+    func learn(_ feedback: ReadingFeedback, readings: [String], kept: [[Int]] = []) -> Task<Int?, Never> {
         let body: Data
         let kind: String
         switch feedback {
         case .confirm: (kind, body) = ("confirm", Data())
         case .correct(let text): (kind, body) = ("correct", Data(text.utf8))
         }
+        var header: [String: Any] = ["feedback": kind, "readings": readings, "bytes": body.count]
+        if !kept.isEmpty { header["kept"] = kept }
         guard worker != nil, (1...ReviewLimits.maxReadings).contains(readings.count),
+              kept.isEmpty || kept.count == readings.count,
               readings.allSatisfy(issued.contains), body.count <= ReviewLimits.maxBytes,
               feedback == .confirm || !body.isEmpty,
-              let request = try? command(["feedback": kind, "readings": readings, "bytes": body.count],
-                                         body: body) else { return Task { nil } }
+              let request = try? command(header, body: body) else { return Task { nil } }
         let current = generation
         unsentFeedback += 1
         // Claim the pipe now when it is free. Otherwise join the line.

@@ -38,7 +38,7 @@ def test_pairs_and_clip_bounds():
     lips, face = unpack(frames.tobytes())
     np.testing.assert_array_equal(lips, frames[:, 1])
     np.testing.assert_array_equal(face, frames[:, 0])
-    for raw in (frames.tobytes()[:-1], clip(201).tobytes(), clip(MIN_FRAMES-1).tobytes()):
+    for raw in (frames.tobytes()[:-1], clip(321).tobytes(), clip(MIN_FRAMES-1).tobytes()):
         with pytest.raises(ValueError):
             unpack(raw)
 
@@ -107,7 +107,7 @@ def test_failed_inference_does_not_log_input_or_continue(capsys):
     b'{"frames":10,"preview":0}', b'{"frames":10,"preview":1}',
     b'{"frames":10,"preview":false,"preview":true}', b'{"frames":10,"frames":12}',
     b'{"frames":"10"}', b'{"frames":true}', b'{"frames":10.0}', b'{"frames":9}',
-    b'{"frames":201}', b'{"preview":true}', b'{}', b'null', b'[]', b'\xff',
+    b'{"frames":321}', b'{"preview":true}', b'{}', b'null', b'[]', b'\xff',
     b'{"frames":10}' + b' ' * 500,
 ])
 def test_invalid_header_stops_before_reading_pixels(header):

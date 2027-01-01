@@ -4,10 +4,12 @@ from __future__ import annotations
 import argparse
 from collections import OrderedDict
 from dataclasses import dataclass
+import io
 import json
 import math
 import os
 import secrets
+import select
 import sys
 import time
 from pathlib import Path
@@ -18,9 +20,11 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent
 SIDE = 88
 PAIR_SIZE = SIDE * SIDE * 2
-MIN_FRAMES, MAX_FRAMES = 10, 200
+MIN_FRAMES, MAX_FRAMES = 10, 320
 # MLX otherwise keeps freed GPU buffers for every clip length it has seen.
 GPU_CACHE_BYTES = 1 << 30
+# Seconds without a request before draft crops are forgotten.
+STREAM_IDLE_SECONDS = 10
 CORRECTIONS = Path.home() / "Library" / "Application Support" / "LipSync" / "Corrections.json"
 RECENT_READINGS = 16
 MAX_FEEDBACK_READINGS, MAX_ID, MAX_FEEDBACK_BYTES = 8, 16, 4096
@@ -129,6 +133,10 @@ class LiveReader:
         if self.streams is not None:
             self.streams.clear()
 
+    def idle(self):
+        """Forget the crops of a draft that no final request followed."""
+        self._forget()
+
     def transcribe(self, lips, face, *, refine=True) -> str:
         if not motion_gate(lips):
             if refine:
@@ -219,6 +227,27 @@ class LiveReader:
                 bias[text] = value
         return extra, bias, set(proposed)
 
+    def timed(self, lips, face, memory=None, *, learn=False):
+        """A final reading for one window of a long stream, with a frame per word."""
+        evidence = self.evidence(lips, face)
+        if evidence is None:
+            return Reading(), []
+        if learn:
+            reading = self.choose(evidence, memory)
+        else:
+            candidates = evidence["first"] + evidence["second"]
+            reading = Reading(self.reranker.select(candidates) if candidates else "")
+        if not reading.text:
+            return reading, []
+        try:
+            from timing import word_times
+            times = word_times(self.decoder, evidence["features"], reading.text)
+        except Exception as exc:
+            # The Mac can still join by position within the window.
+            _log("Word timing skipped", exc)
+            times = None
+        return reading, times
+
 
 class Reader:
     """Legacy Qwen2.5 decoder for reproducing offline precision studies only."""
@@ -303,6 +332,13 @@ def split_correction(heard, corrected):
     return parts
 
 
+def restore_edges(heard, kept, part):
+    """Put back the words a join dropped, so `part` covers the whole window again."""
+    words = heard.split()
+    start, end = kept
+    return " ".join(words[:start] + part.split() + words[end:])
+
+
 def _valid_id(value):
     return isinstance(value, str) and 0 < len(value) <= MAX_ID
 
@@ -311,11 +347,16 @@ def check_command(request):
     """Validate a feedback or memory header before any payload is read."""
     if "feedback" in request:
         kind, ids, size = request.get("feedback"), request.get("readings"), request.get("bytes", 0)
-        if (request.keys() - {"feedback", "readings", "bytes"} or kind not in ("correct", "confirm")
+        if (request.keys() - {"feedback", "readings", "bytes", "kept"} or kind not in ("correct", "confirm")
                 or not isinstance(ids, list) or not 0 < len(ids) <= MAX_FEEDBACK_READINGS
                 or not all(map(_valid_id, ids)) or len(set(ids)) != len(ids)
                 or type(size) is not int or not 0 <= size <= MAX_FEEDBACK_BYTES
                 or (kind == "confirm" and size)):
+            raise ValueError
+        kept = request.get("kept", [[0, 0]] * len(ids))
+        if (not isinstance(kept, list) or len(kept) != len(ids)
+                or not all(isinstance(k, list) and len(k) == 2 and all(type(v) is int for v in k)
+                           and 0 <= k[0] <= k[1] <= MAX_FRAMES for k in kept)):
             raise ValueError
         return
     action = request.get("memory")
@@ -348,22 +389,28 @@ class Learning:
             self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         return self.memory
 
-    def read(self, reader, lips, face):
+    def read(self, reader, lips, face, timed=False):
         try:
             memory = self.memory
         except Exception as exc:
             _log("Corrections unavailable", exc)
             memory = None
-        reading = reader.read(lips, face, memory)
+        if timed:
+            reading, times = reader.timed(lips, face, memory, learn=True)
+        else:
+            reading, times = reader.read(lips, face, memory), None
         key = secrets.token_hex(6)
         self.recent[key] = (reading.text, reading.features)
         while len(self.recent) > RECENT_READINGS:
             self.recent.popitem(last=False)
-        return reading.text, dict(confidence=reading.confidence, low=reading.low, reading=key)
+        extra = dict(confidence=reading.confidence, low=reading.low, reading=key)
+        if times is not None:
+            extra["times"] = times
+        return reading.text, extra
 
     def handle(self, request, payload=b""):
         if "feedback" in request:
-            return self._feedback(request["feedback"], request["readings"], payload)
+            return self._feedback(request["feedback"], request["readings"], payload, request.get("kept"))
         action = request["memory"]
         try:
             if action == "list":
@@ -395,27 +442,42 @@ class Learning:
             shown.append(row)
         return dict(entries=shown, total=len(entries))
 
-    def _feedback(self, kind, ids, payload):
+    def _feedback(self, kind, ids, payload, kept=None):
+        """`kept` gives the word range of each overlapping window that reached the user."""
         refused = dict(ok=False, learned=0)
         if any(key not in self.recent for key in ids):
             return refused
         windows = [self.recent[key] for key in ids]
+        kept = kept or [(0, len(text.split())) for text, _ in windows]
+        if any(end > len(text.split()) for (text, _), (_, end) in zip(windows, kept)):
+            return refused
+        shown = [text if end - start == len(text.split()) else " ".join(text.split()[start:end])
+                 for (text, _), (start, end) in zip(windows, kept)]
         try:
             learned = 0
             if kind == "confirm":
                 memory = self._writable()
-                for text, features in windows:
-                    if text:
+                for (text, features), seen in zip(windows, shown):
+                    if seen:
                         memory.confirm(text, features)
             else:
                 corrected = " ".join(payload.decode("utf-8").split())
                 if not corrected:
                     return refused
-                parts = split_correction([text for text, _ in windows], corrected)
+                parts = split_correction(shown, corrected)
                 memory = self._writable()
-                for (text, features), part in zip(windows, parts):
+                for (text, features), seen, span, part in zip(windows, shown, kept, parts):
+                    if text and not seen:
+                        continue
+                    extra = {}
+                    if seen != text:
+                        part = restore_edges(text, span, part)
+                        # The restored edges were never shown, so keep them out of the saved sentence.
+                        if hasattr(memory, "listing"):
+                            edge = text.split()
+                            extra["hidden"] = (" ".join(edge[:span[0]]), " ".join(edge[span[1]:]))
                     if text or (part and features is not None):
-                        learned += int(memory.record(text, part, features) or 0)
+                        learned += int(memory.record(text, part, features, **extra) or 0)
         except UnicodeDecodeError:
             return refused
         except Exception as exc:
@@ -425,6 +487,37 @@ class Learning:
         for key in ids:
             del self.recent[key]
         return dict(ok=True, learned=learned)
+
+
+class IdleInput:
+    """Buffered pipe input that calls `on_idle` once when no request arrives in time."""
+
+    def __init__(self, fd, on_idle, seconds=STREAM_IDLE_SECONDS):
+        self.fd, self.on_idle, self.seconds = fd, on_idle, seconds
+        self.raw = io.FileIO(fd, "rb", closefd=False)
+        self.pending = bytearray()
+        self.armed = False
+
+    def _fill(self, size=65536):
+        chunk = self.raw.read(size)
+        self.pending += chunk or b""
+        return bool(chunk)
+
+    def readline(self, limit):
+        if self.armed and not self.pending and not select.select([self.fd], [], [], self.seconds)[0]:
+            self.on_idle()
+        self.armed = True
+        while b"\n" not in self.pending[:limit] and len(self.pending) < limit and self._fill():
+            pass
+        end = self.pending.find(b"\n", 0, limit)
+        return self.read(limit if end < 0 else end + 1, fill=False)
+
+    def read(self, size, fill=True):
+        while fill and len(self.pending) < size and self._fill(max(65536, size - len(self.pending))):
+            pass
+        data = bytes(self.pending[:size])
+        del self.pending[:size]
+        return data
 
 
 def serve(reader, source: BinaryIO, sink: BinaryIO, learning=None, memory_only=False):
@@ -449,13 +542,15 @@ def serve(reader, source: BinaryIO, sink: BinaryIO, learning=None, memory_only=F
                 check_command(request)
                 size = request.get("bytes", 0)
             else:
-                if request.keys() - {"frames", "preview", "learn"}:
+                if request.keys() - {"frames", "preview", "learn", "timed"}:
                     raise ValueError
                 count = request.get("frames")
                 preview = request.get("preview", False)
                 learn = request.get("learn", False)
+                timed = request.get("timed", False)
                 if (type(count) is not int or not MIN_FRAMES <= count <= MAX_FRAMES
-                        or type(preview) is not bool or type(learn) is not bool or (learn and preview)):
+                        or type(preview) is not bool or type(learn) is not bool or (learn and preview)
+                        or type(timed) is not bool or (timed and preview)):
                     raise ValueError
                 size = count * PAIR_SIZE
             payload = source.read(size)
@@ -472,7 +567,11 @@ def serve(reader, source: BinaryIO, sink: BinaryIO, learning=None, memory_only=F
         extra = {}
         try:
             if learn:
-                text, extra = learning.read(reader, *unpack(payload))
+                text, extra = learning.read(reader, *unpack(payload), timed=timed)
+            elif timed:
+                reading, times = reader.timed(*unpack(payload))
+                text, extra = reading.text, {} if times is None else dict(times=times)
+                del reading, times
             else:
                 text = reader.transcribe(*unpack(payload), refine=not preview)
         except Exception as exc:
@@ -497,7 +596,8 @@ def main():
     if args.memory_only:
         serve(None, sys.stdin.buffer, sys.stdout.buffer, Learning(args.corrections), memory_only=True)
         return
-    serve(LiveReader(args.models), sys.stdin.buffer, sys.stdout.buffer, Learning(args.corrections))
+    reader = LiveReader(args.models)
+    serve(reader, IdleInput(sys.stdin.fileno(), reader.idle), sys.stdout.buffer, Learning(args.corrections))
 
 
 if __name__ == "__main__":
