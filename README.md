@@ -166,7 +166,7 @@ Add `--include-mesh` after `--measurements` or use `FaceMeasurements(frame, incl
 
 ## Scope
 
-This build supports visual-only English transcription. It has no voice mode and does not retrain the models. Optional [self improvement](#self-improvement) only reuses your saved corrections. [Reference](Reference/) preserves the original prototype. Neither app builds that code. The MLX tests use the archived PyTorch runner for numerical comparisons.
+This build supports visual-only English transcription. It has no voice mode and does not retrain the models. Optional [self improvement](#self-improvement) only reuses your saved corrections.
 
 ## Builds and releases
 

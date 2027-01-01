@@ -1,7 +1,7 @@
 """The FLARE Large attention decoder, without Qwen or the speech adapter.
 
-Matches Reference/server/flare_eval.py. Decode one token at a time, reordering
-the per-layer attention caches whenever a beam branches.
+Decode one token at a time, reordering the per-layer attention caches
+whenever a beam branches.
 """
 import json
 import math
