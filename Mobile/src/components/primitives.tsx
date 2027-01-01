@@ -1,4 +1,5 @@
 import { Image } from 'expo-image';
+import { useState } from 'react';
 import { ActivityIndicator, Text, View, type StyleProp, type TextProps, type ViewStyle } from 'react-native';
 import { useTypeSize } from '../state/environment';
 import { strings } from '../strings';
@@ -18,6 +19,27 @@ export function Label({ font = 'body', color = theme.colors.secondary, style, ..
       {...rest}
       style={[{ color, textAlign: 'center' }, fontStyle(theme.fonts[font], size), style]}
     />
+  );
+}
+
+/** A label that hugs its longest line when it wraps, as SwiftUI text does. */
+export function FittedLabel({ limit, style, children, ...rest }: TextProps & { font?: FontName; color?: string; limit: number; children: string }) {
+  const size = useTypeSize();
+  const key = `${children}|${limit}|${size}`;
+  const [fit, setFit] = useState<{ key: string; width: number } | null>(null);
+  const width = fit?.key === key ? fit.width : undefined;
+  return (
+    <Label
+      key={key}
+      {...rest}
+      style={[style, width !== undefined && { width }]}
+      onTextLayout={({ nativeEvent: { lines } }) => {
+        if (width !== undefined || !lines || lines.length < 2) return;
+        setFit({ key, width: Math.ceil(Math.max(...lines.map((l) => l.width))) + 1 });
+      }}
+    >
+      {children}
+    </Label>
   );
 }
 

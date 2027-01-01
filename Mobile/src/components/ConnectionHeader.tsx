@@ -7,7 +7,7 @@ import { header } from '../state/model';
 import { useReading, useSession, useSnapshot } from '../state/session';
 import { theme } from '../theme';
 import { NativeMenu } from './NativeMenu';
-import { Icon, Label } from './primitives';
+import { FittedLabel, Icon } from './primitives';
 
 export function ConnectionHeader({ style }: { style?: StyleProp<ViewStyle> }) {
   const snapshot = useSnapshot();
@@ -38,7 +38,7 @@ export function ConnectionHeader({ style }: { style?: StyleProp<ViewStyle> }) {
     <View style={[styles.label, { maxWidth }]} collapsable={false}>
       <View style={[styles.row, { gap: connect ? theme.status.connectIconGap : theme.status.iconGap }]}>
         {model.icon && <Icon name="mac" font="status" color={color} />}
-        <Label font="status" color={color} style={styles.text}>{model.title}</Label>
+        <FittedLabel font="status" color={color} style={styles.text} limit={maxWidth}>{model.title}</FittedLabel>
       </View>
       {model.kind === 'menu' && (
         <View style={styles.chevron}><Icon name="menu" /></View>
