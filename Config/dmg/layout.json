@@ -1,0 +1,12 @@
+{
+  "width": 640,
+  "height": 400,
+  "bleed": 40,
+  "titleBar": 32,
+  "iconSize": 128,
+  "textSize": 13,
+  "app": [170, 186],
+  "applications": [470, 186],
+  "labelOffset": 82,
+  "labelColor": "#7468c8"
+}
