@@ -22,9 +22,10 @@ scripts/phone --simulator                  # the same in a simulator
 scripts/phone --simulator --standalone     # embed the bundle, as a store build does
 scripts/phone --preview ready              # show a fixed interface state in a simulator
 scripts/phone --release --archive          # App Store archive in .build/phone/release/
+scripts/testflight                         # archive, check and upload to App Store Connect
 ```
 
-`--archive` stops if the native fingerprint doesn't match `Mobile/runtime.json`.
+`--archive` stops if the native fingerprint doesn't match `Mobile/runtime.json`. Uploading is described in [releasing.md](releasing.md#ship-the-iphone-app-through-testflight).
 
 Signing and the bundle ID prefix come from `Config/Local.xcconfig` and `Config/release.env`. Interface states are listed in `Mobile/modules/lipsync/src/mock/fixtures.ts`. `--preview native-consent`, `native-paused` and `native-ready` drive the real native code instead. Pairing consent always appears on a native screen of its own, which only `native-consent` shows.
 

@@ -81,7 +81,12 @@
     "autolinking": {
       "exclude": [
         "@expo/dom-webview"
-      ]
+      ],
+      "ios": {
+        "buildFromSource": [
+          "expo-image"
+        ]
+      }
     }
   }
 }

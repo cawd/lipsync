@@ -26,6 +26,23 @@ const config: ExpoConfig = {
     appleTeamId: process.env.APPLE_TEAM_ID || undefined,
     supportsTablet: false,
     icon: '../Shared/LipSync.icon',
+    // All encryption comes from Apple's CryptoKit and TLS. Revisit this before
+    // adding any other implementation, such as SQLCipher. See docs/releasing.md.
+    config: { usesNonExemptEncryption: false },
+    // Face data and transcripts go only to the user's own Mac, and updates are
+    // anonymous downloads, so the developer collects nothing.
+    // Statically linked libraries are covered here too.
+    privacyManifests: {
+      NSPrivacyTracking: false,
+      NSPrivacyTrackingDomains: [],
+      NSPrivacyCollectedDataTypes: [],
+      NSPrivacyAccessedAPITypes: [
+        { NSPrivacyAccessedAPIType: 'NSPrivacyAccessedAPICategoryUserDefaults', NSPrivacyAccessedAPITypeReasons: ['CA92.1'] },
+        { NSPrivacyAccessedAPIType: 'NSPrivacyAccessedAPICategorySystemBootTime', NSPrivacyAccessedAPITypeReasons: ['35F9.1'] },
+        { NSPrivacyAccessedAPIType: 'NSPrivacyAccessedAPICategoryFileTimestamp', NSPrivacyAccessedAPITypeReasons: ['C617.1'] },
+        { NSPrivacyAccessedAPIType: 'NSPrivacyAccessedAPICategoryDiskSpace', NSPrivacyAccessedAPITypeReasons: ['E174.1'] },
+      ],
+    },
     infoPlist: {
       LipSyncChannel: channel,
       ...(storeURL ? { LipSyncAppStoreURL: storeURL } : {}),

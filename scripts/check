@@ -12,7 +12,7 @@ uvx ruff@0.17.8 check --isolated --no-cache --select E9,F63,F7 Engine Tools scri
 
 step "Shell and workflows"
 uvx --from shellcheck-py==0.12.0.1 shellcheck -S warning \
-    scripts/check scripts/lab scripts/release scripts/ota Mobile/ota/native-test/*.sh scripts/doctor scripts/ci/*.sh Config/*.sh Tools/*.sh
+    scripts/check scripts/lab scripts/release scripts/ota scripts/phone scripts/testflight Mobile/ota/native-test/*.sh scripts/doctor scripts/ci/*.sh Config/*.sh Tools/*.sh
 uvx --from actionlint-py==1.7.12.25 --with shellcheck-py==0.12.0.1 actionlint
 
 step "Website"
