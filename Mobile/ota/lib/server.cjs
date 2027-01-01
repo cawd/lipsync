@@ -70,7 +70,8 @@ function breakFeed(data, ch, fault, env) {
 function createServer(env = process.env, log = console.log) {
   const store = testStore(env);
   return http.createServer((req, res) => {
-    const url = new URL(req.url, 'http://127.0.0.1');
+    let url;
+    try { url = new URL(req.url, 'http://127.0.0.1'); } catch { url = new URL('http://127.0.0.1/'); }
     const leaked = ['eas-client-id', 'expo-fatal-error'].filter((h) => req.headers[h]);
     const send = (status, body, headers = {}) => {
       log(`${status} ${url.pathname}${leaked.length ? ` LEAKED ${leaked.join(',')}` : ''}`);

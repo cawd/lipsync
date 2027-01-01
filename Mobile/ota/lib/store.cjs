@@ -4,7 +4,9 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { fail, tag, githubBase } = require('./settings.cjs');
+const { Failure, fail, tag, githubBase } = require('./settings.cjs');
+
+class Unreachable extends Failure {}
 
 class DirStore {
   constructor(dir, base) { this.dir = dir; this.baseFor = base; }
@@ -57,12 +59,14 @@ class GitHubStore {
     this.repo = repo;
     this.gh = gh || ((args, opts = {}) => run('gh', args, { ...opts, env: ghEnv() }));
     this.ids = {};
+    this.cache = new Map(); // Asset ids are never reused.
+    this.wait = (seconds) => spawnSync('sleep', [String(seconds)]);
   }
   base(ch) { return githubBase(this.repo, ch); }
 
   check() {
     const result = this.gh(['repo', 'view', this.repo, '--json', 'visibility,viewerPermission,isEmpty'], { allowFail: true });
-    if (!result.ok) fail(`Cannot reach ${this.repo}. Check that it exists and that RELEASES_TOKEN or gh can write to it.`);
+    if (!result.ok) throw new Unreachable(`Cannot reach ${this.repo}. Check that it exists and that RELEASES_TOKEN or gh can write to it.`);
     const info = JSON.parse(result.text);
     if (info.visibility !== 'PUBLIC') fail(`${this.repo} must be public so iPhones can download updates`);
     if (!['WRITE', 'MAINTAIN', 'ADMIN'].includes(info.viewerPermission)) fail(`No write access to ${this.repo}`);
@@ -101,12 +105,32 @@ class GitHubStore {
   list(ch) { return this.assets(ch).filter((a) => a.state === 'uploaded').map((a) => a.name); }
 
   download(asset) {
-    return this.gh(['api', '-H', 'Accept: application/octet-stream', `repos/${this.repo}/releases/assets/${asset.id}`]).stdout;
+    if (!this.cache.has(asset.id)) {
+      this.cache.set(asset.id, this.gh(['api', '-H', 'Accept: application/octet-stream', `repos/${this.repo}/releases/assets/${asset.id}`]).stdout);
+    }
+    return this.cache.get(asset.id);
   }
   get(ch, name) { return this.getMany(ch, [name]).get(name); }
   getMany(ch, names) {
     const found = new Map(names.length ? this.assets(ch).filter((a) => a.state === 'uploaded').map((a) => [a.name, a]) : []);
+    const wanted = [...new Set(names)].map((n) => found.get(n)).filter((a) => a && !this.cache.has(a.id));
+    if (wanted.length > 2) this.prefetch(ch, wanted);
     return new Map(names.map((n) => [n, found.has(n) ? this.download(found.get(n)) : null]));
+  }
+  /** Fetches many assets in one gh call. Anything it misses is fetched alone. */
+  prefetch(ch, assets) {
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'lipsync-ota-'));
+    try {
+      for (let i = 0; i < assets.length; i += 50) {
+        const batch = assets.slice(i, i + 50);
+        this.gh(['release', 'download', tag(ch), '-R', this.repo, '-D', temp, ...batch.flatMap((a) => ['-p', a.name])], { allowFail: true });
+        for (const a of batch) {
+          const file = path.join(temp, a.name);
+          // Only content-addressed or write-once files are safe to cache this way.
+          if (fs.existsSync(file) && !a.name.startsWith('manifest-')) this.cache.set(a.id, fs.readFileSync(file));
+        }
+      }
+    } finally { fs.rmSync(temp, { recursive: true, force: true }); }
   }
 
   upload(ch, files) {
@@ -128,7 +152,7 @@ class GitHubStore {
     const next = `next-${name}`;
     this.upload(ch, new Map([[next, data]]));
     const assets = this.assets(ch);
-    const fresh = assets.find((a) => a.name === next);
+    const fresh = assets.find((a) => a.name === next && a.state === 'uploaded');
     if (!fresh) fail(`Upload of ${name} did not arrive`);
     const old = assets.find((a) => a.name === name);
     if (old) this.delete(old);
@@ -136,7 +160,7 @@ class GitHubStore {
       const result = this.gh(['api', '-X', 'PATCH', `repos/${this.repo}/releases/assets/${fresh.id}`, '-f', `name=${name}`],
         { allowFail: attempt < 4 });
       if (result.ok) return;
-      spawnSync('sleep', [String(attempt)]);
+      this.wait(attempt);
     }
   }
   delete(asset) { this.gh(['api', '-X', 'DELETE', `repos/${this.repo}/releases/assets/${asset.id}`]); }
@@ -147,4 +171,47 @@ class GitHubStore {
   }
 }
 
-module.exports = { DirStore, GitHubStore, run, ghEnv };
+/**
+ * A read-only copy of one channel's feeds, fetched without credentials.
+ * Assets are left out, so it only serves previews.
+ */
+class PublicStore extends DirStore {
+  constructor(dir, repo, fetcher = fetch) {
+    super(dir, (ch) => githubBase(repo, ch));
+    this.repo = repo;
+    this.fetch = fetcher;
+    this.preview = true;
+  }
+  async pull(ch, rv) {
+    const api = (p) => this.fetch(`https://api.github.com/repos/${this.repo}/releases/${p}`,
+      { headers: { accept: 'application/vnd.github+json', 'user-agent': 'lipsync-ota' } });
+    const res = await api(`tags/${tag(ch)}`);
+    if (res.status === 404) return this;
+    if (!res.ok) fail(`Cannot read ${tag(ch)} in ${this.repo} (HTTP ${res.status})`);
+    const release = await res.json();
+    let assets = release.assets || [];
+    if (assets.length >= 100) {
+      assets = [];
+      for (let page = 1; page <= 10; page++) {
+        const more = await api(`${release.id}/assets?per_page=100&page=${page}`);
+        if (!more.ok) fail(`Cannot list ${tag(ch)} in ${this.repo} (HTTP ${more.status})`);
+        const batch = await more.json();
+        assets.push(...batch);
+        if (batch.length < 100) break;
+      }
+    }
+    const wanted = assets.map((a) => a.name)
+      .filter((n) => n === `manifest-${rv}.multipart` || (n.startsWith(`history-${rv}-`) && /^[\w.-]+$/.test(n)));
+    await Promise.all(wanted.map(async (name) => {
+      const file = await this.fetch(`${this.base(ch)}/${name}`);
+      if (!file.ok) fail(`Cannot download ${name} (HTTP ${file.status})`);
+      super.replace(ch, name, Buffer.from(await file.arrayBuffer()));
+    }));
+    return this;
+  }
+  put() {}
+  replace() {}
+  remove() {}
+}
+
+module.exports = { DirStore, GitHubStore, PublicStore, Unreachable, run, ghEnv };

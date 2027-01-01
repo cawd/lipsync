@@ -38,8 +38,9 @@ The script compiles the app, bundles the Python and MLX engine, signs everything
 | `ci.yml` | Every branch push, and pull requests from forks | Linux |
 | `mac.yml` | Nightly when `main` has changed; pull requests labeled `mac-build`; manual runs | macOS |
 | `release.yml` | `vX.Y.Z` tags; manual runs do an unsigned dry run | Linux, then macOS |
+| `ota.yml` | `ota-vX.Y.Z` tags and manual runs of iPhone updates ([ota.md](ota.md)) | Linux |
 
-`ci.yml` needs no secrets. It checks syntax, configuration, shell scripts, workflows, the website scripts, the build scripts and every engine test that runs without MLX.
+`ci.yml` needs no secrets. It checks syntax, configuration, shell scripts, workflows, the website scripts, the build scripts, the iPhone update publisher and every engine test that runs without MLX. A second job typechecks and tests the iPhone app in `Mobile/` and checks its native fingerprint.
 
 Ordinary pushes to `main` use only Linux. `mac.yml` checks once a night at 08:17 UTC and builds only if `main` has moved since its last successful build. A failed build is tried again the next night. Tags still build on a Mac through `release.yml`.
 

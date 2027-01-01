@@ -7,10 +7,20 @@ usable() { "$1" -e 'const [a,b]=process.versions.node.split(".").map(Number);pro
 
 node_bin="${LIPSYNC_NODE:-$(command -v node || true)}"
 if [ -z "$node_bin" ] || ! usable "$node_bin"; then
-    # Expo needs a newer Node than some shells default to.
-    for candidate in $(ls -d "${NVM_DIR:-$HOME/.nvm}"/versions/node/v*/bin/node 2>/dev/null | sort -t v -k 2 -V -r) /opt/homebrew/bin/node /usr/local/bin/node; do
-        if [ -x "$candidate" ] && usable "$candidate"; then node_bin="$candidate"; break; fi
-    done
+    # Expo needs a newer Node than some shells default to. Newest nvm version first.
+    nvm="${NVM_DIR:-$HOME/.nvm}/versions/node"
+    candidates="$(for dir in "$nvm"/v*; do
+        if [ -d "$dir" ]; then basename "$dir"; fi
+    done | sort -t v -k 2 -V -r)"
+    while IFS= read -r version; do
+        candidate="$nvm/$version/bin/node"
+        if [ -n "$version" ] && [ -x "$candidate" ] && usable "$candidate"; then node_bin="$candidate"; break; fi
+    done <<< "$candidates"
+    if [ -z "$node_bin" ] || ! usable "$node_bin"; then
+        for candidate in /opt/homebrew/bin/node /usr/local/bin/node; do
+            if [ -x "$candidate" ] && usable "$candidate"; then node_bin="$candidate"; break; fi
+        done
+    fi
 fi
 if [ -z "$node_bin" ]; then
     echo "error: scripts/ota needs Node 22.13 or newer" >&2

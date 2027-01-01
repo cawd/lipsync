@@ -49,6 +49,11 @@ function setting(name, env = process.env, fallback = '') {
     || readEnvFile(path.join(config, 'release.env'))[name] || fallback;
 }
 
+/** Only what is committed, so every machine sees the same value. */
+function committedSetting(name, env = process.env, fallback = '') {
+  return readEnvFile(path.join(layout(env).root, 'Config/release.env'))[name] || fallback;
+}
+
 function releasesRepo(env = process.env) {
   const repo = setting('LIPSYNC_RELEASES_REPO', env, 'cawd/lipsync-releases');
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) fail(`LIPSYNC_RELEASES_REPO must look like owner/name, got "${repo}"`);
@@ -65,7 +70,7 @@ function readRuntime(env = process.env) {
   const file = layout(env).runtime;
   let data;
   try { data = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { fail(`Cannot read ${file}: ${e.message}`); }
-  if (!Number.isInteger(data.runtime)) fail(`${file}: "runtime" must be a whole number`);
+  if (!data || !Number.isInteger(data.runtime)) fail(`${file}: "runtime" must be a whole number`);
   parseRuntime(data.runtime);
   if (typeof data.fingerprint !== 'string' || !/^([0-9a-f]{40,64})?$/.test(data.fingerprint)) {
     fail(`${file}: "fingerprint" must be a hex hash, or empty before the first one is recorded`);
@@ -165,7 +170,7 @@ function updatesConfig(ch, options = {}, env = process.env) {
 }
 
 module.exports = {
-  CHANNELS, BOUNDARY, KEY_ID, ALGORITHM, SECRETS, TEST_PORT, Failure, fail, layout, channel, setting,
+  CHANNELS, BOUNDARY, KEY_ID, ALGORITHM, SECRETS, TEST_PORT, Failure, fail, layout, channel, setting, committedSetting,
   releasesRepo, parseRuntime, readRuntime, runtimeVersion, tag, feedName, githubBase, testPort, testBase,
   isTest, parseCertificate, certPath, readCertificate, sameKey, assertDistinct, assertPatched, updatesConfig,
 };

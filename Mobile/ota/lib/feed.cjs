@@ -65,7 +65,9 @@ function nameOf(asset) {
 
 function describe(part, json) {
   let entry;
+  if (!json || typeof json !== 'object') fail('The update feed is not a JSON object');
   if (part === 'manifest') {
+    if (json.assets !== undefined && !Array.isArray(json.assets)) fail('The update manifest has a malformed asset list');
     const assets = [json.launchAsset, ...(json.assets || [])].map((a) => ({ name: nameOf(a), hash: a.hash }));
     entry = {
       part, json, id: json.id, time: Date.parse(json.createdAt), runtimeVersion: json.runtimeVersion,

@@ -2,6 +2,7 @@
 'use strict';
 // scripts/ota. See docs/ota.md.
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const readline = require('readline');
 const { spawnSync } = require('child_process');
@@ -10,8 +11,10 @@ const S = require('./lib/settings.cjs');
 const keys = require('./lib/keys.cjs');
 const build = require('./lib/build.cjs');
 const server = require('./lib/server.cjs');
+const feed = require('./lib/feed.cjs');
+const ci = require('./lib/ci.cjs');
 const { Channel, promote, RESERVED } = require('./lib/release.cjs');
-const { DirStore, GitHubStore, run } = require('./lib/store.cjs');
+const { DirStore, GitHubStore, PublicStore, Unreachable, run } = require('./lib/store.cjs');
 
 const HELP = `Over-the-air updates for the LipSync iPhone app. See docs/ota.md.
 
@@ -26,13 +29,14 @@ const HELP = `Over-the-air updates for the LipSync iPhone app. See docs/ota.md.
 
 Options
   --runtime N      Target runtime N (rollback, promote, status; publish needs a matching checkout)
-  --dry-run        Build and sign with a throwaway key; nothing is uploaded
+  --dry-run        Show what would happen; nothing is uploaded and no secrets are used
   --local          Sign on this machine with the keys from keygen
   --remote         Run on GitHub Actions (the default when available)
   --yes, -y        Skip the confirmation for release
   --extra JSON     Extra values for the app, in UpdateStatus.extra
   --allow-dirty    Publish uncommitted changes to lab
   --force          Publish even if the bundle is unchanged
+  --version X.Y.Z  Label the update (ota-vX.Y.Z tags set this)
 
 Testing
   scripts/ota serve                 Start a local update server with throwaway keys
@@ -51,7 +55,8 @@ const CHECKLIST = `Before releasing an iPhone update (Apple DPLA 3.3.1(B), App R
 
 const log = (line = '') => console.log(line);
 const inActions = () => process.env.GITHUB_ACTIONS === 'true';
-const warn = (line) => console.error(inActions() ? `::warning::${line}` : `warning: ${line}`);
+const annotate = (text) => String(text).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+const warn = (line) => console.error(inActions() ? `::warning::${annotate(line)}` : `warning: ${line}`);
 
 function git(...args) {
   return run('git', ['-C', S.layout().root, ...args], { allowFail: true });
@@ -101,7 +106,7 @@ function keygen(args, opts) {
   const l = S.layout();
   const dir = realish(opts.dir || l.keys);
   const inside = path.relative(realish(l.root), dir);
-  if (!inside.startsWith('..') && !path.isAbsolute(inside)) S.fail('Keep private keys outside the repository');
+  if (inside !== '..' && !inside.startsWith(`..${path.sep}`) && !path.isAbsolute(inside)) S.fail('Keep private keys outside the repository');
   for (let d = dir; d !== path.dirname(d); d = path.dirname(d)) {
     if (fs.existsSync(path.join(d, '.git'))) S.fail(`${dir} is inside a git repository. Choose another --dir.`);
   }
@@ -139,7 +144,7 @@ function keygen(args, opts) {
   }
   log('\nNext:');
   if (!uploaded) {
-    log('  1. Store the keys as GitHub secrets: scripts/ota keygen --upload');
+    log(`  1. Store the keys as GitHub secrets: scripts/ota keygen${opts.dir ? ` --dir '${dir}'` : ''} --upload`);
     log('     or one at a time:');
     for (const p of plan) log(`       ${upload(p)}`);
   }
@@ -166,6 +171,24 @@ function dryContext(ch) {
   return { dir, store: new DirStore(dir, () => S.githubBase(repo, ch)), signer: () => signer, cert: () => signer.cert, log };
 }
 
+/** Reads the live feeds without credentials and reports what would change. */
+async function preview(channels, runtime, body) {
+  const repo = S.releasesRepo();
+  const absent = channels.filter((ch) => !fs.existsSync(S.certPath(ch)));
+  if (absent.length) {
+    log(`Dry run: ${absent.join(' and ')} updates are off because there is no certificate. Nothing would change.`);
+    return;
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lipsync-preview-'));
+  try {
+    const store = new PublicStore(dir, repo);
+    for (const ch of channels) await store.pull(ch, S.runtimeVersion(ch, runtime));
+    const ctx = { store, signer: () => keys.throwawaySigner(), cert: requireCert, log };
+    body(ctx);
+    log('Dry run: nothing was uploaded.');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
 function workflowAvailable() {
   return run('gh', ['api', `repos/${sourceRepo()}/contents/.github/workflows/ota.yml`, '--jq', '.name'], { allowFail: true }).ok;
 }
@@ -181,12 +204,18 @@ function useRemote(ch, opts) {
 
 function dispatch(action, ch, opts) {
   if (opts['allow-dirty'] || opts.extra || opts.force) S.fail('--allow-dirty, --extra and --force need --local');
+  if (opts.version) S.fail('--version needs --local. To label a release from CI, push an ota-vX.Y.Z tag.');
   const repo = sourceRepo();
   if (!run('gh', ['auth', 'status'], { allowFail: true }).ok) {
     S.fail('Sign in with `gh auth login` to run this on GitHub Actions.' +
       (action === 'publish' && ch === 'release' ? ' You can also push a tag: git tag ota-v1.2.3 && git push origin ota-v1.2.3' : ''));
   }
+  if (!workflowAvailable()) {
+    S.fail(`.github/workflows/ota.yml is not on the default branch of ${repo}, or gh cannot read it.` +
+      (hasLocalKey(ch) ? ' Use --local to sign on this machine.' : ''));
+  }
   let ref = 'main';
+  const runtime = targetRuntime(opts);
   if (action === 'publish') {
     ref = git('symbolic-ref', '--short', '-q', 'HEAD').text;
     if (!ref) S.fail('Check out a branch first');
@@ -194,26 +223,42 @@ function dispatch(action, ch, opts) {
     const remote = git('ls-remote', 'origin', `refs/heads/${ref}`).text.split(/\s/)[0];
     if (remote !== head) S.fail(`${ref} on GitHub doesn't match this checkout. Push or pull first.`);
     if (dirty()) S.fail('Commit and push your changes first');
-  }
-  const fields = { action, channel: ch, publish: 'true' };
-  if (opts.message) fields.message = opts.message;
-  if (opts.runtime) fields.runtime = String(S.parseRuntime(opts.runtime));
-  if (opts.embedded) fields.target = 'embedded';
-  if (opts.to || opts.id) fields.target = opts.to || opts.id;
-  const started = new Date(Date.now() - 5000).toISOString();
-  run('gh', ['workflow', 'run', 'ota.yml', '-R', repo, '--ref', ref, ...Object.entries(fields).flatMap(([k, v]) => ['-f', `${k}=${v}`])]);
-  log(`Started ${action} for ${ch} on GitHub Actions.`);
-  for (let i = 0; i < 15; i++) {
-    spawnSync('sleep', ['2']);
-    const found = run('gh', ['run', 'list', '-R', repo, '--workflow', 'ota.yml', '--event', 'workflow_dispatch',
-      '--created', `>=${started}`, '--limit', '1', '--json', 'databaseId', '--jq', '.[0].databaseId // empty'], { allowFail: true }).text;
-    if (found) {
-      const watched = spawnSync('gh', ['run', 'watch', found, '-R', repo, '--exit-status'], { stdio: 'inherit' });
-      if (watched.status !== 0) S.fail(`The run failed. See gh run view ${found} -R ${repo} --log-failed`);
-      return;
+    if (ch === 'release' && ref !== 'main') {
+      const latest = runtimeAt('origin/main');
+      if (latest && runtime >= latest) {
+        S.fail(`Release updates come from main. Switch to main, or check out a branch for a runtime older than ${latest}.`);
+      }
     }
   }
-  log(`Follow it at https://github.com/${repo}/actions/workflows/ota.yml`);
+  // Always name the runtime, so a command from an older branch acts on that runtime.
+  const fields = { action, channel: ch, publish: 'true', runtime: String(runtime) };
+  if (opts.message) fields.message = opts.message;
+  if (opts.embedded) fields.target = 'embedded';
+  if (opts.to || opts.id) fields.target = opts.to || opts.id;
+  const started = new Date(Date.now() - 5000).toISOString().replace(/\.\d+Z$/, 'Z');
+  const sent = run('gh', ['workflow', 'run', 'ota.yml', '-R', repo, '--ref', ref, ...Object.entries(fields).flatMap(([k, v]) => ['-f', `${k}=${v}`])]);
+  log(`Started ${action} for ${S.runtimeVersion(ch, runtime)} on GitHub Actions.`);
+  let found = /\/actions\/runs\/(\d+)/.exec(`${sent.text} ${sent.stderr}`)?.[1];
+  for (let i = 0; !found && i < 15; i++) {
+    spawnSync('sleep', ['2']);
+    found = run('gh', ['run', 'list', '-R', repo, '--workflow', 'ota.yml', '--event', 'workflow_dispatch', '--branch', ref,
+      '--created', `>=${started}`, '--limit', '1', '--json', 'databaseId', '--jq', '.[0].databaseId // empty'], { allowFail: true }).text;
+  }
+  if (!found) { log(`Follow it at https://github.com/${repo}/actions/workflows/ota.yml`); return; }
+  const watched = spawnSync('gh', ['run', 'watch', found, '-R', repo, '--exit-status'], { stdio: 'inherit' });
+  if (watched.status !== 0) S.fail(`The run failed. See gh run view ${found} -R ${repo} --log-failed`);
+  // The workflow skips cleanly when setup is missing, which must not look like success here.
+  const outcome = run('gh', ['run', 'view', found, '-R', repo, '--json', 'jobs',
+    '--jq', `[.jobs[].steps[] | select(.name == "${ci.STEP}")][0].conclusion // empty`], { allowFail: true }).text;
+  if (outcome === 'skipped') {
+    S.fail(`GitHub Actions skipped this because setup is incomplete. See https://github.com/${repo}/actions/runs/${found} or run scripts/ota doctor.`);
+  }
+}
+
+function runtimeAt(ref) {
+  const shown = git('show', `${ref}:Mobile/runtime.json`);
+  if (!shown.ok) return null;
+  try { return S.parseRuntime(JSON.parse(shown.text).runtime); } catch { return null; }
 }
 
 async function confirm(question, opts) {
@@ -229,7 +274,7 @@ const short = (id) => id.slice(0, 8);
 function describe(e) {
   const when = new Date(e.time).toISOString().replace('T', ' ').slice(0, 16) + 'Z';
   const what = e.embedded ? 'embedded' : (e.info.kind || 'publish');
-  const commit = e.info.commit ? ` ${e.info.commit.slice(0, 7)}` : '';
+  const commit = (e.info.commit ? ` ${String(e.info.commit).slice(0, 7)}` : '') + (e.info.version ? ` v${e.info.version}` : '');
   return `${short(e.id)}  ${when}  ${what.padEnd(8)}${commit}  ${e.info.message || ''}`.trimEnd();
 }
 const targetRuntime = (opts) => (opts.runtime ? S.parseRuntime(opts.runtime) : S.readRuntime().runtime);
@@ -238,12 +283,14 @@ const targetRuntime = (opts) => (opts.runtime ? S.parseRuntime(opts.runtime) : S
 
 function writeRuntime(data) { fs.writeFileSync(S.layout().runtime, JSON.stringify(data, null, 2) + '\n'); }
 
-async function checkFingerprint({ strict }) {
+async function checkFingerprint({ strict, always = false }) {
   const recorded = S.readRuntime();
   if (!recorded.fingerprint) {
     const text = 'No native fingerprint is recorded in Mobile/runtime.json. Run scripts/ota fingerprint --record.';
     if (strict) S.fail(text);
     warn(text);
+    // Still compute it in CI, so a broken fingerprint setup shows up early.
+    if (always) log(`Current native fingerprint: ${(await build.fingerprint()).hash}`);
     return '';
   }
   const { hash } = await build.fingerprint();
@@ -256,11 +303,13 @@ async function checkFingerprint({ strict }) {
 }
 
 async function fingerprintCommand(opts) {
+  if (['check', 'record', 'bump'].filter((k) => opts[k]).length > 1) S.fail('Choose one of --check, --record and --bump');
   const recorded = S.readRuntime();
   if (opts.check) {
-    if (await checkFingerprint({ strict: false })) log(`Native fingerprint matches runtime ${recorded.runtime}`);
+    if (await checkFingerprint({ strict: false, always: true })) log(`Native fingerprint matches runtime ${recorded.runtime}`);
     return;
   }
+  if (opts.bump && !recorded.fingerprint) S.fail('No fingerprint is recorded yet. Use --record first.');
   const { hash, sources } = await build.fingerprint();
   if (opts.sources) for (const s of sources) log(`${s.hash.slice(0, 12)}  ${s.id}`);
   if (opts.bump) {
@@ -296,6 +345,7 @@ async function publishCommand(args, opts) {
   const here = S.readRuntime().runtime;
   if (runtime !== here) S.fail(`This checkout is runtime ${here}. Check out a branch for runtime ${runtime} to publish to it.`);
   const extra = extraInfo(opts.extra);
+  if (opts.version && !/^\d+\.\d+\.\d+(?:[-.][0-9A-Za-z.-]{1,40})?$/.test(opts.version)) S.fail('--version must look like 1.2.3');
   const trial = opts['dry-run'] || S.isTest();
   if (ch === 'release') log(CHECKLIST);
   if (useRemote(ch, opts)) {
@@ -316,16 +366,18 @@ async function publishCommand(args, opts) {
   const update = build.exportUpdate(ch);
   if (update.expoClient.runtimeVersion !== S.runtimeVersion(ch, runtime)) S.fail('app.config.ts reports a different runtime version');
   const target = new Channel(ctx, ch, runtime).load();
-  const { assetHash } = require('./lib/feed.cjs');
-  if (!opts.force && target.current && !target.current.embedded && target.current.json.launchAsset.hash === assetHash(update.bundle)) {
+  if (!opts.force && target.current && !target.current.embedded && target.current.json.launchAsset.hash === feed.assetHash(update.bundle)) {
     log(`${target.rv} already runs this bundle (${short(target.current.id)}). Nothing to publish.`);
     return;
   }
-  const info = { ...extra, message: (opts.message || git('log', '-1', '--format=%s').text).slice(0, 200), commit: git('rev-parse', 'HEAD').text };
+  // Feeds are public, so commit subjects stay private unless this is a rehearsal.
+  const message = (opts.message || (trial ? git('log', '-1', '--format=%s').text : '')).slice(0, 200);
+  const info = { ...extra, message, commit: git('rev-parse', 'HEAD').text };
   if (fingerprint) info.fingerprint = fingerprint;
   if (isDirty && !S.isTest()) info.dirty = true;
   if (opts.version) info.version = opts.version;
   const entry = target.publish(update, info);
+  if (update.promotion?.blocked) warn(`This update can't be promoted: ${update.promotion.blocked}`);
   report(opts['dry-run'] ? `Dry run written to ${ctx.dir}` : `Published to ${target.rv}`, entry, target);
 }
 
@@ -340,6 +392,12 @@ async function promoteCommand(args, opts) {
   if (args[0] && args[0] !== 'release') S.fail('Promotion goes from lab to release: scripts/ota promote');
   const runtime = targetRuntime(opts);
   log(CHECKLIST);
+  if (opts['dry-run'] && !S.isTest()) {
+    return preview(['lab', 'release'], runtime, (ctx) => {
+      const to = new Channel(ctx, 'release', runtime).load();
+      report(`Would promote to ${to.rv}`, promote(new Channel(ctx, 'lab', runtime).load(), to, { id: opts.id, message: opts.message }), to);
+    });
+  }
   if (useRemote('release', opts)) {
     await confirm('Promote the lab update to every iPhone?', opts);
     return dispatch('promote', 'release', opts);
@@ -361,6 +419,12 @@ async function rollbackCommand(args, opts) {
   const ch = S.channel(args[0] || S.fail('Name a channel: scripts/ota rollback lab|release'));
   if (opts.embedded && opts.to) S.fail('Choose --embedded or --to');
   const runtime = targetRuntime(opts);
+  if (opts['dry-run'] && !S.isTest()) {
+    return preview([ch], runtime, (ctx) => {
+      const target = new Channel(ctx, ch, runtime).load();
+      report(`Would roll back ${target.rv}`, target.rollback({ embedded: opts.embedded, to: opts.to, message: opts.message }).entry, target);
+    });
+  }
   if (useRemote(ch, opts)) {
     if (ch === 'release') await confirm('Roll back the release update?', opts);
     return dispatch('rollback', ch, opts);
@@ -382,49 +446,75 @@ async function statusCommand(args, opts) {
     if (!S.isTest() && !fs.existsSync(S.certPath(ch))) { log(`${rv}: off (no certificate)`); continue; }
     try {
       const target = new Channel(context(), ch, runtime).load();
-      log(`${rv}: ${target.current ? '' : 'nothing published'}`);
+      log(target.current ? `${rv}:` : `${rv}: nothing published`);
       for (const e of target.history) log(`  ${e.id === target.current.id ? '*' : ' '} ${describe(e)}`);
     } catch (e) {
       if (S.isTest() || !(e instanceof S.Failure)) throw e;
       // Without gh access, read the public feed.
-      const res = await fetch(`${S.githubBase(S.releasesRepo(), ch)}/${S.feedName(rv)}`);
+      const res = await fetch(`${S.githubBase(S.releasesRepo(), ch)}/${S.feedName(rv)}`).catch(() => { throw e; });
       if (res.status === 404) { log(`${rv}: nothing published`); continue; }
       if (!res.ok) throw e;
-      const entry = require('./lib/feed.cjs').expect(require('./lib/feed.cjs').decode(Buffer.from(await res.arrayBuffer()), requireCert(ch)), ch, rv);
+      const entry = feed.expect(feed.decode(Buffer.from(await res.arrayBuffer()), requireCert(ch)), ch, rv);
       log(`${rv}:\n  * ${describe(entry)}`);
     }
   }
 }
 
-function missing(ch, action) {
-  const need = [];
+/** Separates setup that hasn't happened yet from setup that is wrong. */
+function inspect(ch, action) {
+  const need = [], wrong = [];
+  const attempt = (fn) => { try { fn(); } catch (e) { (e instanceof Unreachable ? need : wrong).push(e.message); } };
   for (const c of action === 'promote' ? ['release', 'lab'] : [ch]) {
-    try { requireCert(c); } catch (e) { need.push(e.message); }
+    if (!fs.existsSync(S.certPath(c))) need.push(`Mobile/certs/${c}.crt (scripts/ota keygen)`);
+    else attempt(() => requireCert(c));
   }
-  try { S.assertDistinct(); } catch (e) { need.push(e.message); }
+  attempt(() => S.assertDistinct());
   if (!process.env[S.SECRETS[ch]]) need.push(`secret ${S.SECRETS[ch]}`);
-  else { try { loadSigner(ch); } catch (e) { if (fs.existsSync(S.certPath(ch))) need.push(e.message); } }
+  else if (fs.existsSync(S.certPath(ch))) attempt(() => loadSigner(ch));
   if (!process.env.RELEASES_TOKEN) need.push('secret RELEASES_TOKEN');
-  else { try { new GitHubStore(S.releasesRepo()).check(); } catch (e) { need.push(e.message); } }
+  else attempt(() => new GitHubStore(S.releasesRepo()).check());
   if (action === 'publish' && !S.readRuntime().fingerprint) need.push('a recorded fingerprint (scripts/ota fingerprint --record)');
-  return need;
+  return { need, wrong: [...new Set(wrong)] };
 }
 
-/** For CI: decides whether publishing can go ahead. */
+/** For CI: decides whether publishing can go ahead. --soft skips when setup is absent. */
 function preflight(args, opts) {
   const ch = S.channel(args[0]);
-  const need = missing(ch, opts.action || 'publish');
-  if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `ready=${need.length ? 'false' : 'true'}\n`);
-  if (!need.length) { log(`Ready to publish ${ch} updates.`); return 0; }
-  const title = `${opts.soft ? 'Skipping' : 'Cannot run'} ${ch} ${opts.action || 'publish'}`;
-  console.log(`::${opts.soft ? 'warning' : 'error'}::${title}: ${need.join('; ')}. See docs/ota.md.`);
+  const action = opts.action || 'publish';
+  if (!ci.ACTIONS.includes(action)) S.fail(`Unknown action "${action}"`);
+  if (action === 'promote' && ch !== 'release') S.fail('Promotion goes to release');
+  const { need, wrong } = inspect(ch, action);
+  const all = [...wrong, ...need];
+  if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `ready=${all.length ? 'false' : 'true'}\n`);
+  if (!all.length) { log(`Ready for ${action} on ${ch}.`); return 0; }
+  const soft = opts.soft && !wrong.length;
+  const title = `${soft ? 'Skipping' : 'Cannot run'} ${ch} ${action}`;
+  console.log(`::${soft ? 'warning' : 'error'}::${annotate(`${title}: ${all.join('; ')}. See docs/ota.md.`)}`);
   if (process.env.GITHUB_STEP_SUMMARY) {
-    fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### ${title}\n\n${need.map((n) => `- ${n}`).join('\n')}\n\nSee \`docs/ota.md\`.\n`);
+    fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### ${title}\n\n${all.map((n) => `- ${n}`).join('\n')}\n\nSee \`docs/ota.md\`.\n`);
   }
-  return opts.soft ? 0 : 1;
+  return soft ? 0 : 1;
 }
 
-function doctor() {
+const planFile = () => path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'lipsync-ota-plan.json');
+
+/** For CI: validates the event and remembers the command to run. */
+function ciPlan() {
+  const env = process.env;
+  const event = env.GITHUB_EVENT_PATH ? JSON.parse(fs.readFileSync(env.GITHUB_EVENT_PATH, 'utf8')) : {};
+  const planned = ci.plan({ name: env.GITHUB_EVENT_NAME, ref: env.GITHUB_REF || '', refName: env.GITHUB_REF_NAME || '', inputs: event.inputs }, {
+    runtime: S.readRuntime().runtime,
+    onMain: () => git('merge-base', '--is-ancestor', 'HEAD', 'refs/remotes/origin/main').ok,
+    mainRuntime: () => runtimeAt('refs/remotes/origin/main'),
+  });
+  fs.writeFileSync(planFile(), JSON.stringify(planned));
+  if (env.GITHUB_OUTPUT) {
+    fs.appendFileSync(env.GITHUB_OUTPUT, `action=${planned.action}\nchannel=${planned.channel}\npublish=${planned.publish}\n`);
+  }
+  log(`scripts/ota ${planned.args.join(' ')}`);
+}
+
+async function doctor() {
   let ok = true;
   const check = (label, fn) => {
     try { log(`ok    ${label}${fn() || ''}`); } catch (e) { ok = false; log(`todo  ${label}: ${e.message}`); }
@@ -437,6 +527,9 @@ function doctor() {
   check('separate keys', () => { S.assertDistinct(); });
   check('expo-updates patch', () => { S.assertPatched(); });
   check('fingerprint', () => { const r = S.readRuntime(); if (!r.fingerprint) S.fail('run scripts/ota fingerprint --record'); return ` (runtime ${r.runtime})`; });
+  if (S.readRuntime().fingerprint && fs.existsSync(path.join(S.layout().mobile, 'node_modules/expo/bin/cli'))) {
+    try { await checkFingerprint({ strict: true }); log('ok    native code matches the fingerprint'); } catch (e) { ok = false; log(`todo  native code: ${e.message}`); }
+  }
   check(S.releasesRepo(), () => { new GitHubStore(S.releasesRepo()).check(); });
   check('GitHub workflow', () => { if (!workflowAvailable()) S.fail('ota.yml is not on the default branch, or gh is signed out'); });
   return ok ? 0 : 1;
@@ -488,6 +581,13 @@ for (const name of ['embedded', 'dry-run', 'local', 'remote', 'test', 'upload', 
 const COMMANDS = {
   publish: publishCommand, promote: promoteCommand, rollback: rollbackCommand, status: statusCommand,
   keygen, doctor, lint, serve, preflight,
+  'self-test': () => {
+    const dir = path.join(__dirname, 'test');
+    const files = fs.readdirSync(dir).filter((f) => f.endsWith('.test.cjs')).sort().map((f) => path.join(dir, f));
+    return spawnSync(process.execPath, ['--test', '--test-reporter=dot', ...files], { stdio: 'inherit' }).status ?? 1;
+  },
+  'ci-plan': ciPlan,
+  'ci-run': () => main(JSON.parse(fs.readFileSync(planFile(), 'utf8')).args),
   fingerprint: (_, o) => fingerprintCommand(o),
   fault: (a) => { if (a[0]) server.setFault(a[0]); log(`fault: ${server.getFault()}`); },
 };
@@ -499,14 +599,15 @@ async function main(argv) {
   if (!name || name === 'help' || opts.help) { log(HELP); return 0; }
   if (!Object.hasOwn(COMMANDS, name)) S.fail(`Unknown command "${name}"\n\n${HELP}`);
   if (opts.test) process.env.LIPSYNC_OTA_TEST = '1';
-  if (opts['dry-run'] && name !== 'publish') S.fail('--dry-run only applies to publish');
+  if (opts['dry-run'] && !ci.ACTIONS.includes(name)) S.fail('--dry-run only applies to publish, promote and rollback');
+  if (opts['dry-run'] && S.isTest() && name !== 'publish') S.fail('--dry-run for promote and rollback reads the public feed. Leave out --test.');
   return (await COMMANDS[name](args, opts)) || 0;
 }
 
 if (require.main === module) {
   main(process.argv.slice(2)).then((code) => { process.exitCode = code; }, (e) => {
     const text = e instanceof S.Failure ? e.message : (e.stack || String(e));
-    console.error(inActions() ? `::error::${text}` : `error: ${text}`);
+    console.error(inActions() ? `::error::${annotate(text)}` : `error: ${text}`);
     process.exitCode = 1;
   });
 }
