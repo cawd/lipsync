@@ -144,6 +144,8 @@ A published version is never replaced. To fix a bad release, tag a higher versio
 
 Run `gh workflow run mac.yml --ref main -f publish=true`, or set `LIPSYNC_PUBLISH_LAB=true`. Lab builds go to a prerelease tagged `lab`, which never becomes the latest release. The three newest archives are kept.
 
+iPhone updates use `ota-vX.Y.Z` tags here and the `ota-release` and `ota-lab` prereleases in the same public repository. The Mac workflows ignore both. See [ota.md](ota.md).
+
 ### Release from your own Mac
 
 ```sh

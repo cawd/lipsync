@@ -33,6 +33,11 @@ def releases(repo):
     return [json.loads(line) for line in text.splitlines() if line]
 
 
+def is_ota(tag):
+    """iPhone over-the-air feeds share the repository. See docs/ota.md."""
+    return tag.startswith("ota-")
+
+
 def find(repo, tag):
     return next((r for r in releases(repo) if r["tag_name"] == tag), None)
 
@@ -57,6 +62,8 @@ def version_key(tag):
 
 
 def check(repo, channel, tag):
+    if is_ota(tag):
+        raise Failure(f"{tag} is reserved for iPhone updates. Choose another LIPSYNC_LAB_TAG.")
     info = json.loads(gh("repo", "view", repo, "--json", "visibility,viewerPermission,isEmpty").stdout)
     if info["visibility"] != "PUBLIC":
         raise Failure(f"{repo} must be public so installed apps can download updates")
@@ -64,7 +71,7 @@ def check(repo, channel, tag):
         raise Failure(f"The token cannot write to {repo}")
     if info["isEmpty"]:
         raise Failure(f"{repo} has no commits. Add a README so releases can be tagged.")
-    existing = releases(repo)
+    existing = [r for r in releases(repo) if not is_ota(r["tag_name"])]
     current = next((r for r in existing if r["tag_name"] == tag), None)
     if channel == "lab":
         return current, published_build(repo, tag) if current else 0
@@ -81,7 +88,22 @@ def check(repo, channel, tag):
     latest = gh("api", f"repos/{repo}/releases/latest", "--jq", ".tag_name", check=False)
     if latest.returncode and "404" not in latest.stderr:
         raise Failure(f"Could not read the latest release: {latest.stderr.strip()}")
-    return current, published_build(repo, latest.stdout.strip()) if not latest.returncode else 0
+    if latest.returncode:
+        return current, 0
+    newest = latest.stdout.strip()
+    if is_ota(newest):
+        # Someone marked an OTA feed latest. Compare with the newest Mac release instead.
+        versions = []
+        for other in stable:
+            try:
+                parse_version(other)
+            except Failure:
+                continue
+            versions.append(other)
+        if not versions:
+            return current, 0
+        newest = max(versions, key=version_key)
+    return current, published_build(repo, newest)
 
 
 def load(folder):

@@ -1,0 +1,21 @@
+#!/bin/bash
+# Publish, promote and roll back iPhone updates. See docs/ota.md.
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+
+usable() { "$1" -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&b>=13)?0:1)' 2>/dev/null; }
+
+node_bin="${LIPSYNC_NODE:-$(command -v node || true)}"
+if [ -z "$node_bin" ] || ! usable "$node_bin"; then
+    # Expo needs a newer Node than some shells default to.
+    for candidate in $(ls -d "${NVM_DIR:-$HOME/.nvm}"/versions/node/v*/bin/node 2>/dev/null | sort -t v -k 2 -V -r) /opt/homebrew/bin/node /usr/local/bin/node; do
+        if [ -x "$candidate" ] && usable "$candidate"; then node_bin="$candidate"; break; fi
+    done
+fi
+if [ -z "$node_bin" ]; then
+    echo "error: scripts/ota needs Node 22.13 or newer" >&2
+    exit 1
+fi
+PATH="$(dirname "$node_bin"):$PATH"
+export PATH
+exec "$node_bin" "$root/Mobile/ota/cli.cjs" "$@"

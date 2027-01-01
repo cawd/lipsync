@@ -1,0 +1,531 @@
+diff --git a/node_modules/expo-updates/ios/EXUpdates.podspec b/node_modules/expo-updates/ios/EXUpdates.podspec
+index 1d03cb0..7940a08 100644
+--- a/node_modules/expo-updates/ios/EXUpdates.podspec
++++ b/node_modules/expo-updates/ios/EXUpdates.podspec
+@@ -126,7 +126,8 @@ Pod::Spec.new do |s|
+   }
+   s.vendor_bsdiff_src!
+ 
+-  if !ex_updates_native_debug && !$ExpoUseSources&.include?(package['name']) && ENV['EXPO_USE_SOURCE'].to_i == 0 && File.exist?("#{s.name}.xcframework") && Gem::Version.new(Pod::VERSION) >= Gem::Version.new('1.10.0')
++  # LipSync patches this pod, so always build it from source.
++  if false && !ex_updates_native_debug && !$ExpoUseSources&.include?(package['name']) && ENV['EXPO_USE_SOURCE'].to_i == 0 && File.exist?("#{s.name}.xcframework") && Gem::Version.new(Pod::VERSION) >= Gem::Version.new('1.10.0')
+     s.source_files = "#{s.name}/**/*.h", "EXUpdates/BSPatch/*.{c,h}"
+     s.vendored_frameworks = "#{s.name}.xcframework"
+   else
+@@ -141,7 +142,7 @@ Pod::Spec.new do |s|
+     force_bundling_flag = ex_updates_native_debug ? "export FORCE_BUNDLING=1\n" : ""
+     script_phase = {
+       :name => 'Generate updates resources for expo-updates',
+-      :script => project_root_env_var + force_bundling_flag + 'bash -l -c "\"$PODS_TARGET_SRCROOT/../scripts/create-updates-resources-ios.sh\""',
++      :script => project_root_env_var + force_bundling_flag + 'bash "$PODS_TARGET_SRCROOT/lipsync-check.sh" || exit 1' + "\n" + 'bash -l -c "\"$PODS_TARGET_SRCROOT/../scripts/create-updates-resources-ios.sh\""',
+       :execution_position => :before_compile
+     }
+     # :always_out_of_date is only available in CocoaPods 1.13.0 and later
+diff --git a/node_modules/expo-updates/ios/EXUpdates/AppLoader/FileDownloader.swift b/node_modules/expo-updates/ios/EXUpdates/AppLoader/FileDownloader.swift
+index 00684d5..d4bfa87 100644
+--- a/node_modules/expo-updates/ios/EXUpdates/AppLoader/FileDownloader.swift
++++ b/node_modules/expo-updates/ios/EXUpdates/AppLoader/FileDownloader.swift
+@@ -336,6 +336,12 @@ public final class FileDownloader {
+     successBlock: @escaping RemoteUpdateDownloadSuccessBlock,
+     errorBlock: @escaping RemoteUpdateDownloadErrorBlock
+   ) {
++    do {
++      try LipSyncOTA.checkRequest(url, config: config)
++    } catch {
++      errorBlock(UpdatesError.fileDownloaderUnknownError(cause: error))
++      return
++    }
+     let request = createManifestRequest(withURL: url, extraHeaders: extraHeaders)
+     downloadData(
+       withRequest: request,
+@@ -347,8 +353,26 @@ public final class FileDownloader {
+         errorBlock(error)
+         return
+       }
+-      self.parseManifestResponse(response, withData: data, database: database, successBlock: successBlock, errorBlock: errorBlock)
++      do {
++        let feed = try LipSyncOTA.feedResponse(response, data: data, url: url)
++        self.parseManifestResponse(feed, withData: data, database: database, successBlock: { update in
++          if let id = update.manifestUpdateResponsePart?.updateManifest.updateId, LipSyncOTA.isQuarantined(id) {
++            successBlock(LipSyncOTA.noUpdate())
++          } else {
++            successBlock(update)
++          }
++        }, errorBlock: errorBlock)
++      } catch {
++        let cause = UpdatesError.fileDownloaderUnknownError(cause: error)
++        self.logger.error(cause: cause, code: UpdatesErrorCode.unknown)
++        errorBlock(cause)
++      }
+     } errorBlock: { error in
++      // Nothing has been published for this runtime yet.
++      if case .fileDownloaderHTTPResponseError(statusCode: 404, body: _) = error {
++        successBlock(LipSyncOTA.noUpdate())
++        return
++      }
+       errorBlock(error)
+     }
+   }
+@@ -461,7 +485,6 @@ public final class FileDownloader {
+     request.setValue("1", forHTTPHeaderField: "Expo-Protocol-Version")
+     request.setValue("1", forHTTPHeaderField: "Expo-API-Version")
+     request.setValue("BARE", forHTTPHeaderField: "Expo-Updates-Environment")
+-    request.setValue(EASClientID.uuid().uuidString, forHTTPHeaderField: "EAS-Client-ID")
+     request.setValue(config.runtimeVersion, forHTTPHeaderField: "Expo-Runtime-Version")
+ 
+     for (key, value) in config.requestHeaders {
+@@ -478,16 +501,11 @@ public final class FileDownloader {
+     request.setValue("1", forHTTPHeaderField: "Expo-Protocol-Version")
+     request.setValue("1", forHTTPHeaderField: "Expo-API-Version")
+     request.setValue("BARE", forHTTPHeaderField: "Expo-Updates-Environment")
+-    request.setValue(EASClientID.uuid().uuidString, forHTTPHeaderField: "EAS-Client-ID")
+     request.setValue("true", forHTTPHeaderField: "Expo-JSON-Error")
+     request.setValue(config.runtimeVersion, forHTTPHeaderField: "Expo-Runtime-Version")
+ 
+-    if let previousFatalError = ErrorRecovery.consumeErrorLog(logger: logger) {
+-      // some servers can have max length restrictions for headers,
+-      // so we restrict the length of the string to 1024 characters --
+-      // this should satisfy the requirements of most servers
+-      request.setValue(previousFatalError.truncate(toMaxLength: 1024), forHTTPHeaderField: "Expo-Fatal-Error")
+-    }
++    // Fatal errors can hold private text, so they never leave the device.
++    _ = ErrorRecovery.consumeErrorLog(logger: logger)
+ 
+     for (key, value) in config.requestHeaders {
+       request.setValue(value, forHTTPHeaderField: key)
+@@ -501,7 +519,7 @@ public final class FileDownloader {
+   func createManifestRequest(withURL url: URL, extraHeaders: [String: Any?]?) -> URLRequest {
+     var request = URLRequest(
+       url: url,
+-      cachePolicy: self.sessionConfiguration.requestCachePolicy,
++      cachePolicy: .reloadIgnoringLocalCacheData,
+       timeoutInterval: FileDownloader.DefaultTimeoutInterval
+     )
+     setManifestHTTPHeaderFields(request: &request, extraHeaders: extraHeaders)
+@@ -868,6 +886,14 @@ public final class FileDownloader {
+       return
+     }
+ 
++    guard (manifestPartHeadersAndData == nil) != (directivePartHeadersAndData == nil),
++      extensionsData == nil, certificateChainStringData == nil else {
++      let cause = UpdatesError.fileDownloaderUnknownError(cause: LipSyncOTARejection("expected one manifest or directive"))
++      logger.error(cause: cause, code: .unknown)
++      errorBlock(cause)
++      return
++    }
++
+     var extensions: [String: Any] = [:]
+     if let extensionsData = extensionsData {
+       let parsedExtensions: Any
+@@ -1047,6 +1073,7 @@ public final class FileDownloader {
+ 
+     let directive: UpdateDirective
+     do {
++      try LipSyncOTA.checkDirective(responsePartInfo.body, config: config)
+       directive = try UpdateDirective.fromJSONData(responsePartInfo.body)
+     } catch {
+       let cause = UpdatesError.fileDownloaderDirectiveParseFailed(cause: error)
+@@ -1183,6 +1210,7 @@ public final class FileDownloader {
+ 
+     let update: Update
+     do {
++      try LipSyncOTA.checkManifest(manifest, config: config)
+       update = try Update.update(
+         withManifest: mutableManifest,
+         responseHeaderData: responsePartInfo.responseHeaderData,
+diff --git a/node_modules/expo-updates/ios/EXUpdates/Database/UpdatesDatabase.swift b/node_modules/expo-updates/ios/EXUpdates/Database/UpdatesDatabase.swift
+index 7e5fb88..131f3a7 100644
+--- a/node_modules/expo-updates/ios/EXUpdates/Database/UpdatesDatabase.swift
++++ b/node_modules/expo-updates/ios/EXUpdates/Database/UpdatesDatabase.swift
+@@ -334,6 +334,9 @@ public final class UpdatesDatabase: NSObject {
+   }
+ 
+   public func incrementSuccessfulLaunchCountForUpdate(_ update: Update) throws {
++    if LipSyncOTA.isQuarantined(update.updateId) {
++      return
++    }
+     update.successfulLaunchCount += 1
+     let updateSql = "UPDATE updates SET successful_launch_count = ?1 WHERE id = ?2;"
+     _ = try execute(sql: updateSql, withArgs: [update.successfulLaunchCount, update.updateId])
+diff --git a/node_modules/expo-updates/ios/EXUpdates/EnabledAppController.swift b/node_modules/expo-updates/ios/EXUpdates/EnabledAppController.swift
+index 572b198..216f86d 100644
+--- a/node_modules/expo-updates/ios/EXUpdates/EnabledAppController.swift
++++ b/node_modules/expo-updates/ios/EXUpdates/EnabledAppController.swift
+@@ -82,6 +82,7 @@ public class EnabledAppController: InternalAppControllerInterface, UpdatesInterf
+     self.database = database
+     self.updatesDirectoryInternal = updatesDirectory
+     self.updatesDirectory = updatesDirectory
++    LipSyncOTA.attach(database: database, config: config)
+     self.logger.info(message: "AppController sharedInstance created")
+     self.eventManager = QueueUpdatesEventManager(logger: logger)
+     self.stateMachine = UpdatesStateMachine(logger: self.logger, eventManager: self.eventManager, validUpdatesStateValues: Set(UpdatesStateValue.allCases))
+diff --git a/node_modules/expo-updates/ios/EXUpdates/ErrorRecovery.swift b/node_modules/expo-updates/ios/EXUpdates/ErrorRecovery.swift
+index c554369..3844e1b 100644
+--- a/node_modules/expo-updates/ios/EXUpdates/ErrorRecovery.swift
++++ b/node_modules/expo-updates/ios/EXUpdates/ErrorRecovery.swift
+@@ -123,6 +123,9 @@ public final class ErrorRecovery: NSObject {
+   }
+ 
+   public func startMonitoring() {
++    if LipSyncOTA.takeOverFatalErrors() {
++      return
++    }
+     setRCTErrorHandlers()
+   }
+ 
+diff --git a/node_modules/expo-updates/ios/EXUpdates/LipSyncOTA.swift b/node_modules/expo-updates/ios/EXUpdates/LipSyncOTA.swift
+new file mode 100644
+index 0000000..5d5f45e
+--- /dev/null
++++ b/node_modules/expo-updates/ios/EXUpdates/LipSyncOTA.swift
+@@ -0,0 +1,295 @@
++// LipSync additions to expo-updates. See docs/ota.md in the LipSync repository.
++
++import Foundation
++import React
++import ExpoModulesCore
++import EXManifests
++import EXUpdatesInterface
++
++public struct LipSyncLaunchedUpdate: Sendable {
++  public let id: String
++  public let embedded: Bool
++  public let createdAt: Date
++  /// JSON object from manifest extra.lipsync.
++  public let extra: Data
++}
++
++public struct LipSyncOTAState: Sendable {
++  public let phase: String
++  public let pending: Bool
++}
++
++struct LipSyncOTARejection: LocalizedError {
++  let reason: String
++  init(_ reason: String) { self.reason = reason }
++  var errorDescription: String? { "LipSync rejected the update: \(reason)" }
++}
++
++/// Rules for static feeds and the hooks the LipSync launch guard uses.
++public final class LipSyncOTA: NSObject, UpdatesStateChangeListener, @unchecked Sendable {
++  static let boundary = "lipsync-ota"
++  static let maxFeedBytes = 1024 * 1024
++  public static let shared = LipSyncOTA()
++
++  private let lock = NSLock()
++  private var database: UpdatesDatabase?
++  private var config: UpdatesConfig?
++  private var quarantined = Set<String>()
++  private var willLaunch: (@Sendable (LipSyncLaunchedUpdate) -> Void)?
++  private var fatal: (@Sendable (String) -> Void)?
++  private var changed: (@Sendable () -> Void)?
++  private var subscription: UpdatesStateChangeSubscription?
++
++  private func locked<T>(_ body: () -> T) -> T {
++    lock.lock()
++    defer { lock.unlock() }
++    return body()
++  }
++
++  // MARK: - Hooks
++
++  /// Call before expo-updates starts. Returns false when updates are off.
++  public func install(
++    quarantined ids: [String],
++    willLaunch: @escaping @Sendable (LipSyncLaunchedUpdate) -> Void,
++    fatal: @escaping @Sendable (String) -> Void,
++    changed: @escaping @Sendable () -> Void
++  ) -> Bool {
++    locked {
++      quarantined.formUnion(ids)
++      self.willLaunch = willLaunch
++      self.fatal = fatal
++      self.changed = changed
++    }
++    AppController.initializeWithoutStarting()
++    guard let controller = AppController.sharedInstance as? EnabledAppController else {
++      return false
++    }
++    for id in ids { markQuarantined(id) }
++    subscription = controller.subscribeToUpdatesStateChanges(self)
++    return true
++  }
++
++  public var runtimeVersion: String? { locked { config?.runtimeVersion } }
++
++  public func updatesStateDidChange(_ event: [String: Any]) {
++    locked { changed }?()
++  }
++
++  static func attach(database: UpdatesDatabase, config: UpdatesConfig) {
++    shared.locked {
++      shared.database = database
++      shared.config = config
++    }
++  }
++
++  static func describe(_ update: Update?, embeddedId: UUID?) -> LipSyncLaunchedUpdate {
++    guard let update else {
++      return LipSyncLaunchedUpdate(id: "", embedded: true, createdAt: Date(timeIntervalSince1970: 0), extra: Data("{}".utf8))
++    }
++    let embedded = update.status == .StatusEmbedded || update.updateId == embeddedId
++    var extra = Data("{}".utf8)
++    if !embedded,
++      let root = update.manifest.rawManifestJSON()["extra"] as? [String: Any],
++      let info = root["lipsync"] as? [String: Any],
++      JSONSerialization.isValidJSONObject(info),
++      let data = try? JSONSerialization.data(withJSONObject: info) {
++      extra = data
++    }
++    return LipSyncLaunchedUpdate(id: update.loggingId(), embedded: embedded, createdAt: update.commitTime, extra: extra)
++  }
++
++  static func launching(_ update: Update?) {
++    guard let hook = shared.locked({ shared.willLaunch }) else { return }
++    let embeddedId = (AppController.sharedInstance as? EnabledAppController)?.embeddedUpdateId
++    hook(describe(update, embeddedId: embeddedId))
++  }
++
++  /// Takes over fatal React Native errors while the launch guard is installed.
++  static func takeOverFatalErrors() -> Bool {
++    guard let hook = shared.locked({ shared.fatal }) else { return false }
++    RCTSetFatalHandler { error in
++      hook(error?.localizedDescription ?? "Fatal JavaScript error")
++    }
++    RCTSetFatalExceptionHandler { exception in
++      hook(exception?.reason ?? "Fatal JavaScript exception")
++    }
++    return true
++  }
++
++  static func isQuarantined(_ id: UUID) -> Bool {
++    shared.locked { shared.quarantined.contains(id.uuidString.lowercased()) }
++  }
++
++  @discardableResult
++  public func quarantine(_ id: String) -> Bool {
++    locked { _ = quarantined.insert(id.lowercased()) }
++    return markQuarantined(id)
++  }
++
++  @discardableResult
++  private func markQuarantined(_ id: String) -> Bool {
++    guard let uuid = UUID(uuidString: id), let (database, config) = store() else { return false }
++    return database.databaseQueue.sync {
++      do {
++        guard let update = try database.update(withId: uuid, config: config), update.status != .StatusEmbedded else {
++          return false
++        }
++        _ = try database.execute(
++          sql: "UPDATE updates SET successful_launch_count = 0, failed_launch_count = 1 WHERE id = ?1;",
++          withArgs: [uuid]
++        )
++        return true
++      } catch {
++        return false
++      }
++    }
++  }
++
++  private func store() -> (UpdatesDatabase, UpdatesConfig)? {
++    locked {
++      guard let database, let config else { return nil }
++      return (database, config)
++    }
++  }
++
++  // MARK: - Operations
++
++  public func state() -> LipSyncOTAState {
++    guard let controller = AppController.sharedInstance as? EnabledAppController, let (database, config) = store() else {
++      return LipSyncOTAState(phase: "idle", pending: false)
++    }
++    let context = controller.getNativeInterfaceContext()
++    let embeddedId = controller.embeddedUpdateId
++    let launched = controller.launchedUpdateId
++    let next: UUID? = database.databaseQueue.sync {
++      let updates = ((try? database.launchableUpdates(withConfig: config)) ?? [])
++        .filter { $0.status != .StatusEmbedded || $0.updateId == embeddedId }
++      let policy = SelectionPolicyFactory.filterAwarePolicy(withRuntimeVersion: config.runtimeVersion, config: config, embeddedUpdateId: embeddedId)
++      return policy.launchableUpdate(fromUpdates: updates, filters: nil)?.updateId
++    }
++    let pending = launched != nil && next != nil && next != launched
++    let phase: String
++    if context.isDownloading { phase = "downloading" }
++    else if context.isChecking { phase = "checking" }
++    else if pending { phase = "ready" }
++    else if context.checkError != nil || context.downloadError != nil { phase = "error" }
++    else { phase = "idle" }
++    return LipSyncOTAState(phase: phase, pending: pending)
++  }
++
++  public func check(_ done: @escaping @Sendable () -> Void) {
++    let controller = AppController.sharedInstance
++    controller.checkForUpdate(success: { result in
++      switch result {
++      case .updateAvailable, .rollBackToEmbedded:
++        controller.fetchUpdate(success: { _ in done() }, error: { _ in done() })
++      default:
++        done()
++      }
++    }, error: { _ in done() })
++  }
++
++  public func relaunch(_ done: @escaping @Sendable (Bool) -> Void) {
++    AppController.sharedInstance.requestRelaunch(success: { done(true) }, error: { _ in done(false) })
++  }
++
++  // MARK: - Feed rules
++
++  static func channel(of config: UpdatesConfig) -> String {
++    if let channel = Bundle.main.object(forInfoDictionaryKey: "LipSyncChannel") as? String, !channel.isEmpty {
++      return channel
++    }
++    return String(config.runtimeVersion.split(separator: "-").first ?? "")
++  }
++
++  static func allowed(_ url: URL) -> Bool {
++    if url.scheme == "https" { return true }
++    #if targetEnvironment(simulator)
++    return url.scheme == "http" && (url.host == "127.0.0.1" || url.host == "localhost")
++    #else
++    return false
++    #endif
++  }
++
++  static func checkRequest(_ url: URL, config: UpdatesConfig) throws {
++    guard config.codeSigningConfiguration != nil else { throw LipSyncOTARejection("no signing certificate") }
++    guard allowed(url) else { throw LipSyncOTARejection("feed must use https") }
++  }
++
++  static func noUpdate() -> UpdateResponse {
++    UpdateResponse(
++      responseHeaderData: ResponseHeaderData(protocolVersionRaw: "1", serverDefinedHeadersRaw: nil, manifestFiltersRaw: nil),
++      manifestUpdateResponsePart: nil,
++      directiveUpdateResponsePart: nil
++    )
++  }
++
++  /// Static hosts serve feeds as application/octet-stream.
++  static func feedResponse(_ response: HTTPURLResponse, data: Data?, url: URL) throws -> HTTPURLResponse {
++    guard response.statusCode == 200, let data, !data.isEmpty, data.count <= maxFeedBytes else {
++      throw LipSyncOTARejection("unexpected feed response")
++    }
++    guard let rewritten = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [
++      "Content-Type": "multipart/mixed; boundary=\(boundary)",
++      "expo-protocol-version": "1"
++    ]) else { throw LipSyncOTARejection("unexpected feed response") }
++    return rewritten
++  }
++
++  private static func checkBinding(runtime: Any?, channel: Any?, config: UpdatesConfig) throws {
++    guard let runtime = runtime as? String, runtime == config.runtimeVersion else {
++      throw LipSyncOTARejection("wrong runtime version")
++    }
++    let expected = self.channel(of: config)
++    guard let channel = channel as? String, !expected.isEmpty, channel == expected, runtime.hasPrefix(expected + "-") else {
++      throw LipSyncOTARejection("wrong channel")
++    }
++  }
++
++  private static func checkAsset(_ value: Any?, config: UpdatesConfig, launch: Bool) throws {
++    guard let asset = value as? [String: Any] else { throw LipSyncOTARejection("missing asset") }
++    guard let hash = asset["hash"] as? String, hash.count == 43,
++      hash.unicodeScalars.allSatisfy({ CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_").contains($0) }) else {
++      throw LipSyncOTARejection("asset without a SHA-256 hash")
++    }
++    guard let key = asset["key"] as? String, UpdatesUtils.isSafeFilename(key) else { throw LipSyncOTARejection("bad asset key") }
++    if !launch, !(asset["fileExtension"] is String) { throw LipSyncOTARejection("asset without an extension") }
++    let feed = config.updateUrl
++    guard let text = asset["url"] as? String, let url = URL(string: text, relativeTo: feed)?.absoluteURL,
++      allowed(url), url.scheme == feed.scheme, url.host == feed.host, url.port == feed.port,
++      url.deletingLastPathComponent().path == feed.deletingLastPathComponent().path,
++      !url.path.contains("..") else {
++      throw LipSyncOTARejection("asset outside the feed")
++    }
++  }
++
++  static func checkManifest(_ manifest: [String: Any], config: UpdatesConfig) throws {
++    try checkBinding(runtime: manifest["runtimeVersion"], channel: (manifest["metadata"] as? [String: Any])?["channel"], config: config)
++    guard let id = manifest["id"] as? String, UUID(uuidString: id) != nil,
++      let created = manifest["createdAt"] as? String, RCTConvert.nsDate(created) != nil else {
++      throw LipSyncOTARejection("bad id or time")
++    }
++    try checkAsset(manifest["launchAsset"], config: config, launch: true)
++    if let assets = manifest["assets"] {
++      guard let list = assets as? [Any] else { throw LipSyncOTARejection("bad asset list") }
++      for asset in list { try checkAsset(asset, config: config, launch: false) }
++    }
++    if let extra = manifest["extra"] {
++      guard let extra = extra as? [String: Any], extra["expoGo"] == nil else { throw LipSyncOTARejection("bad extra") }
++      for key in ["expoClient", "eas"] where extra[key] != nil && !(extra[key] is [String: Any]) {
++        throw LipSyncOTARejection("bad extra")
++      }
++    }
++  }
++
++  static func checkDirective(_ data: Data, config: UpdatesConfig) throws {
++    guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
++      json["type"] as? String == "rollBackToEmbedded",
++      let parameters = json["parameters"] as? [String: Any], parameters["commitTime"] is String,
++      let extra = json["extra"] as? [String: Any], extra["signingInfo"] == nil else {
++      throw LipSyncOTARejection("unsupported directive")
++    }
++    try checkBinding(runtime: extra["runtimeVersion"], channel: extra["channel"], config: config)
++  }
++}
+diff --git a/node_modules/expo-updates/ios/EXUpdates/Procedures/StartupProcedure.swift b/node_modules/expo-updates/ios/EXUpdates/Procedures/StartupProcedure.swift
+index ca52648..4a9439d 100644
+--- a/node_modules/expo-updates/ios/EXUpdates/Procedures/StartupProcedure.swift
++++ b/node_modules/expo-updates/ios/EXUpdates/Procedures/StartupProcedure.swift
+@@ -54,6 +54,7 @@ final class StartupProcedure: StateMachineProcedure, AppLoaderTaskDelegate, AppL
+   }
+   internal func setLauncher(_ launcher: AppLauncher) {
+     self.launcher = launcher
++    LipSyncOTA.launching(launcher.launchedUpdate)
+   }
+ 
+   private let errorRecovery: ErrorRecovery
+@@ -110,6 +111,7 @@ final class StartupProcedure: StateMachineProcedure, AppLoaderTaskDelegate, AppL
+     let launcherNoDatabase = AppLauncherNoDatabase()
+     launcher = launcherNoDatabase
+     launcherNoDatabase.launchUpdate()
++    LipSyncOTA.launching(nil)
+ 
+     delegate?.startupProcedureDidLaunch(self)
+ 
+@@ -160,6 +162,7 @@ final class StartupProcedure: StateMachineProcedure, AppLoaderTaskDelegate, AppL
+     }
+ 
+     self.launcher = launcher
++    LipSyncOTA.launching(launcher.launchedUpdate)
+ 
+     delegate?.startupProcedureDidLaunch(self)
+   }
+diff --git a/node_modules/expo-updates/ios/lipsync-check.sh b/node_modules/expo-updates/ios/lipsync-check.sh
+new file mode 100644
+index 0000000..ff4ebe1
+--- /dev/null
++++ b/node_modules/expo-updates/ios/lipsync-check.sh
+@@ -0,0 +1,21 @@
++#!/bin/bash
++# Fails a LipSync build that enables updates without a signing certificate.
++for plist in "$PROJECT_DIR"/../*/Supporting/Expo.plist; do
++  [ -f "$plist" ] || continue
++  read_key() { /usr/libexec/PlistBuddy -c "Print :$1" "$plist" 2>/dev/null; }
++  [ "$(read_key EXUpdatesEnabled)" = "false" ] && continue
++  if [ -z "$(read_key EXUpdatesCodeSigningCertificate)" ]; then
++    echo "error: expo-updates is enabled without a code signing certificate in $plist"
++    exit 1
++  fi
++  case "$(read_key EXUpdatesURL)" in
++    https://*) ;;
++    http://127.0.0.1:*|http://localhost:*)
++      if [ "$PLATFORM_NAME" != "iphonesimulator" ]; then
++        echo "error: the local OTA test server only works in simulator builds"
++        exit 1
++      fi ;;
++    *) echo "error: the OTA feed must use https"; exit 1 ;;
++  esac
++done
++exit 0
