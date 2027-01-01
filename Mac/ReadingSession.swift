@@ -145,6 +145,23 @@ final class ReadingSession {
         var backlogFrames = 1500
     }
     @ObservationIgnored var timing = Timing()
+
+    // Negotiation. `agreement` stays nil with phones from before it.
+    @ObservationIgnored var protocolOffer = ProtocolOffer.current
+    @ObservationIgnored private(set) var agreement: ProtocolAgreement?
+    @ObservationIgnored private var negotiatedReady = true
+    private var capture: CaptureFormat { agreement?.capture ?? .v1 }
+    private(set) var updateRequired: UpdateRequirement?
+    /// Tunables and notice text for the connected iPhone.
+    @ObservationIgnored var phoneSettings = PhoneSettings() {
+        didSet {
+            guard phoneSettings != oldValue else { return }
+            switch phase {
+            case .ready, .recording, .finishing, .decoding: _ = sendSettings()
+            default: break
+            }
+        }
+    }
     // `frames` holds the run being decoded. Once a gap closes that run,
     // later runs wait here so no decoder window spans a gap.
     @ObservationIgnored private var laterRuns = [Data]()
@@ -256,6 +273,7 @@ final class ReadingSession {
         guard phase == .off else { return }
         pairingAllowed = enrollment == nil
         message = nil
+        clearUpdateRequired()
     }
 
     #if LIPSYNC_CLIP_PREVIEW
@@ -297,7 +315,7 @@ final class ReadingSession {
     private func beginHandshake() {
         approvedOnMac = false
         approvedOnPhone = false
-        let connection = ReadingChannel(role: .mac)
+        let connection = ReadingChannel(role: .mac, offer: protocolOffer)
         channel = connection
         phoneRequestedPairing = false
         phase = .connecting
@@ -326,10 +344,7 @@ final class ReadingSession {
                     channel = resumed
                     phoneRequestedPairing = false
                     phoneControls = true
-                    if send(.ready) {
-                        if approvedOnPhone && approvedOnMac { remember(resumed) }
-                        becomeReady()
-                    }
+                    negotiate(resumed, sendsReady: true)
                     return
                 }
                 beginHandshake()
@@ -340,6 +355,53 @@ final class ReadingSession {
                 }
             }
         }
+    }
+
+    private func negotiate(_ connection: ReadingChannel, sendsReady: Bool) {
+        guard connection.captions else { return open(connection, sendsReady: sendsReady) }
+        negotiatedReady = sendsReady
+        if connection.negotiates {
+            guard let data = try? connection.negotiate(), receiver?.sendControl(data) == true else {
+                return failConnection()
+            }
+            schedule(.seconds(10)) { $0.failConnection() }
+        } else if case .updateRequired(let refusal) = ProtocolOutcome.negotiate(mac: protocolOffer, phone: .legacy) {
+            refuse(refusal)
+        } else {
+            open(connection, sendsReady: sendsReady)
+        }
+    }
+
+    private func open(_ connection: ReadingChannel, sendsReady: Bool = true) {
+        clearUpdateRequired()
+        if phoneSettings != PhoneSettings(), !sendSettings() { return }
+        if sendsReady {
+            guard send(.ready) else { return }
+            if approvedOnPhone && approvedOnMac { remember(connection) }
+        } else {
+            // Older wired phones are ready as soon as they approve.
+            if connection.negotiates, !send(.ready) { return }
+            remember(connection)
+        }
+        becomeReady()
+    }
+
+    private func sendSettings() -> Bool {
+        agreement?.supports(.settings) == true ? send(.settings(phoneSettings)) : true
+    }
+
+    private func refuse(_ refusal: UpdateRequirement) {
+        // Closing tells the phone its reply arrived.
+        phoneRequestedPairing = false
+        disable(refusal.message)
+        updateRequired = refusal
+        insertionIssue = refusal.message
+    }
+
+    private func clearUpdateRequired() {
+        guard let updateRequired else { return }
+        if insertionIssue == updateRequired.message { insertionIssue = savedNotice }
+        self.updateRequired = nil
     }
 
     // A nearby phone is also an input device. A new relationship requires
@@ -412,6 +474,7 @@ final class ReadingSession {
         message = reason
         transcript = ""
         channel = nil
+        agreement = nil
         work?.cancel()
         work = nil
         if salvage == nil { inFlight?.task.cancel() }
@@ -461,6 +524,7 @@ final class ReadingSession {
             endPairingSearch()
             remembersPhone = false
             pairingIssue = nil
+            updateRequired = nil
             disable()
         } catch {
             pairingIssue = "Couldn’t remove the pairing from Keychain. Try again."
@@ -503,7 +567,7 @@ final class ReadingSession {
 
     func receive(_ payload: Data, arrival: ContinuousClock.Instant = .now) {
         if phase == .off, ReadingWire.isResumeOffer(payload) {
-            let candidate = ReadingChannel(role: .mac)
+            let candidate = ReadingChannel(role: .mac, offer: protocolOffer)
             pendingResume = nil
             guard let credential = resumeCredential(),
                   let reply = try? candidate.resumeReply(to: payload, using: credential, enrolling: enrollment != nil),
@@ -596,9 +660,19 @@ final class ReadingSession {
                     if approvedOnMac { prepareApprovedPair(channel) }
                 } else {
                     timer?.cancel()
-                    remember(channel)
-                    becomeReady()
+                    negotiate(channel, sendsReady: false)
                 }
+            case .negotiate:
+                timer?.cancel()
+                switch channel.outcome {
+                case .agreed(let agreed):
+                    agreement = agreed
+                    open(channel, sendsReady: negotiatedReady)
+                case .updateRequired(let refusal): refuse(refusal)
+                case nil: failConnection()
+                }
+            case .unknown:
+                break
             case .requestStart:
                 phoneControls = true
                 switch phase {
@@ -616,7 +690,7 @@ final class ReadingSession {
                 if awaitingAcceptance { declineContinuous() }
                 let bridges = bridgesGaps
                 guard sequence == UInt64(frameCount), bridges || fit == generation,
-                      continuous || frameCount < 200, pair.count == ReadingWire.cropBytes,
+                      continuous || frameCount < 200, pair.count == capture.sampleBytes,
                       timestamp.isFinite, timestamp >= 0 else {
                     return interrupt("The video was incomplete.", otherwise: "Incomplete phrase. Please try again.",
                                      ignoreRest: true)
@@ -630,11 +704,11 @@ final class ReadingSession {
                 }
                 if let lastTimestamp {
                     let gap = timestamp - lastTimestamp
-                    if gap <= 0 || (!bridges && gap > ReadingWire.maxSampleGap) {
+                    if gap <= 0 || (!bridges && gap > capture.maxGap) {
                         return interrupt("Video skipped frames.", otherwise: "Video skipped frames. Please try again.",
                                          ignoreRest: true)
                     }
-                    if gap > ReadingWire.maxSampleGap || fit != runFit { closeRun() }
+                    if gap > capture.maxGap || fit != runFit { closeRun() }
                 }
                 runFit = fit
                 lastTimestamp = timestamp
@@ -715,13 +789,15 @@ final class ReadingSession {
         }
         // Moving on keeps the phrase that was already typed.
         dropReview()
-        let offers = channel?.captions == true
+        let agreed = agreement?.supports(.continuous)
+        let offers = agreed ?? (channel?.captions == true)
         var id = ReadingWire.continuousHoldID()
-        while !offers && ReadingWire.offersContinuous(id) { id = UInt64.random(in: 1...UInt64.max) }
+        while (!offers || agreed != nil) && ReadingWire.offersContinuous(id) { id = UInt64.random(in: 1...UInt64.max) }
         guard send(.begin(id, studyMode: false)) else { return }
         learning = selfImprovement
         holdID = id
-        awaitingAcceptance = offers
+        bridgesGaps = agreed == true
+        awaitingAcceptance = offers && agreed == nil
         offeredContinuous = offers
         self.origin = origin
         message = nil

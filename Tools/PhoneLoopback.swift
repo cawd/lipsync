@@ -11,9 +11,10 @@ private struct Failure: Error, CustomStringConvertible {
 
 private final class Viewer {
     private let fd = socket(AF_INET, SOCK_STREAM, 0)
-    let channel = ReadingChannel(role: .mac)
+    let channel: ReadingChannel
 
-    init() throws {
+    init(offer: ProtocolOffer? = nil) throws {
+        channel = ReadingChannel(role: .mac, offer: offer)
         var timeout = timeval(tv_sec: 3, tv_usec: 0)
         guard fd >= 0, setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout,
                                   socklen_t(MemoryLayout<timeval>.size)) == 0 else {
@@ -32,6 +33,7 @@ private final class Viewer {
     }
 
     deinit { close(fd) }
+    func hangUp() { shutdown(fd, SHUT_RDWR) }
 
     func read(_ length: Int) throws -> Data {
         var data = Data(count: length)
@@ -82,6 +84,7 @@ private enum PhoneLoopback {
             _ = try run(phone, staleRequest: previous, pairFromPhone: true, stopTracking: true)
             try checkContinuous(phone)
             try checkRememberedMac()
+            try checkNegotiation()
             print("Phone stream passed mesh, pairing, early release, long hold, caption and revocation checks.")
         } catch {
             print("Phone loopback failed. \(error)")
@@ -198,6 +201,64 @@ private enum PhoneLoopback {
         phone.stop()
         try wait(for: .stopped)
         print("Negotiated continuous holds, gaps, bursts, locking and rolling cadence passed")
+    }
+
+    private static func checkNegotiation() throws {
+        let notices = Mutex([String?]())
+        let phone = PhoneStream(onNotice: { text in notices.withLock { $0.append(text) } }) { update in
+            state.withLock { $0 = update }
+        } onCaption: { _ in }
+        func connect(_ offer: ProtocolOffer) throws -> Viewer {
+            phone.start()
+            try wait(for: .listening)
+            let mac = try Viewer(offer: offer)
+            try wait(for: .connected)
+            try mac.write(mac.channel.hello())
+            try mac.expect(.hello(studyMode: false))
+            guard case .confirm(_, let request) = state.withLock({ $0 }) else { throw Failure("Missing approval") }
+            try mac.channel.confirmPairing()
+            phone.allowReading(request)
+            try mac.expect(.allowCaptions)
+            try wait(for: .restoring(request))
+            try mac.write(mac.channel.negotiate())
+            try mac.expect(.negotiate(.current))
+            return mac
+        }
+
+        let mac = try connect(.current)
+        precondition(mac.channel.agreement?.supports(.continuous) == true)
+        var settings = PhoneSettings(notice: "Hello from the Mac")
+        settings[.minimumFramesPerSecond] = 15
+        try mac.send(.settings(settings))
+        try mac.send(.unknown(tag: 250, body: Data("later".utf8)))
+        try mac.send(.ready)
+        try wait(for: .reading(sharing: false))
+        precondition(notices.withLock { $0 == ["Hello from the Mac"] })
+
+        // An unmarked ID is continuous, and the lowered cadence floor applies.
+        try mac.send(.begin(77, studyMode: false))
+        try wait(for: .reading(sharing: true))
+        guard let token = phone.visualRequest() else { throw Failure("Missing active hold.") }
+        precondition(phone.lostFace())
+        for i in UInt64(0)..<150 {
+            let time = 1 + Double(i) * 0.06
+            phone.sendVisual(token, time, 2, pair)
+            try mac.expect(.sample(holdID: 77, sequence: i, timestamp: time, fitGeneration: 2, cropPair: pair))
+        }
+        try mac.send(.settings(PhoneSettings()))
+        try mac.send(.stop(77))
+        try mac.expect(.end(77))
+        precondition(notices.withLock { $0 == ["Hello from the Mac", nil] })
+        phone.stop()
+        try wait(for: .stopped)
+
+        let link = "https://apps.apple.com/app/id1"
+        let newer = try connect(ProtocolOffer(version: 99, minimumVersion: 99, updateURL: link))
+        let refusal = UpdateRequirement(device: .phone, appStore: URL(string: link))
+        precondition(newer.channel.outcome == .updateRequired(refusal))
+        newer.hangUp()
+        try wait(for: .updateRequired(refusal))
+        print("Negotiation, settings, unknown messages and the update requirement passed")
     }
 
     private static func checkRememberedMac() throws {

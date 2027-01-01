@@ -20,6 +20,7 @@ final class Camera {
     private(set) var link = StreamState.stopped {
         didSet {
             if !paired || link == .starting || sharing { caption = "" }
+            if !link.hasPeer { notice = nil }
             if sharing {
                 // A Mac-initiated phrase is hands-free from the outset.
                 if oldValue != .starting { light = .locked }
@@ -32,6 +33,7 @@ final class Camera {
     private(set) var motion = LipMotion.Response()
     private(set) var checkMac = false
     private(set) var caption = ""
+    private(set) var notice: String?
     private(set) var light = ReadingLight.Phase.idle
     private(set) var remembersMac: Bool
     private(set) var nearby: Bool
@@ -82,6 +84,11 @@ final class Camera {
     private func makeStream(id: UUID) -> PhoneStream {
         PhoneStream(pairingStore: pairingStore, onStorageError: { [weak self] in
             DispatchQueue.main.async { self?.storageIssue = "Couldn’t save this pairing. You may need to pair again." }
+        }, onNotice: { [weak self] text in
+            DispatchQueue.main.async {
+                guard let self, self.connectionID == id else { return }
+                self.notice = text
+            }
         }) { [weak self] event in
             DispatchQueue.main.async {
                 guard let self, self.connectionID == id, !self.paused,
@@ -99,6 +106,12 @@ final class Camera {
     private func receive(_ event: StreamState) {
         if state == .idle, case .confirm = event {
             endReading()
+            return
+        }
+        if case .updateRequired = event {
+            if state != .idle { stop() }
+            needsPairingCode = false
+            link = event
             return
         }
         if case .failed = event {
@@ -219,6 +232,7 @@ final class Camera {
 
     func listen() {
         guard !needsScan else { return }
+        if case .updateRequired = link { return }
         // Never request wireless discovery on first launch or after Disconnect.
         guard !paused, !nearby || remembersMac || searching else { return }
         if scannedSetup && link == .failed(StreamState.setupFailed) { return }
@@ -254,7 +268,10 @@ final class Camera {
         needsPairingCode = true
         if state == .idle {
             // Keep the camera off until a Mac has responded.
-            if case .failed = link { link = .stopped }
+            switch link {
+            case .failed, .updateRequired: link = .stopped
+            default: break
+            }
             listen()
         } else {
             beginCapture()
@@ -571,6 +588,7 @@ private struct CaptureView: View {
 
     private var connectionTitle: String {
         if camera.paired { return "Connected" }
+        if case .updateRequired = camera.link { return "Update required" }
         if camera.waitingForSavedMac { return "Waiting for Mac" }
         if camera.scannedSetup {
             if case .failed = camera.link { return "Connection unavailable" }
@@ -745,7 +763,19 @@ private struct CaptureView: View {
     }
 
     @ViewBuilder private var connectionControls: some View {
-        if case .failed(let message) = camera.link {
+        if case .updateRequired(let refusal) = camera.link {
+            Text(refusal.message)
+            if refusal.device == .phone {
+                primary("Open App Store") {
+                    UIApplication.shared.open(refusal.appStore ?? URL(string: "itms-apps://apps.apple.com")!)
+                }
+                Button("Try Again", action: camera.start)
+                    .buttonStyle(.plain)
+                    .frame(minHeight: 44)
+            } else {
+                primary("Try Again", action: camera.start)
+            }
+        } else if case .failed(let message) = camera.link {
             Text(message)
             if camera.nearby && message == StreamState.localNetworkDenied {
                 primary("Open Settings", action: openSettings)
@@ -765,6 +795,8 @@ private struct CaptureView: View {
         switch camera.link {
         case .stopped, .listening:
             primary("Cancel", action: camera.disconnect)
+        case .updateRequired(let refusal):
+            Text(refusal.message)
         case .failed(let error):
             Text(error)
             primary("Try Again", action: camera.listen)
