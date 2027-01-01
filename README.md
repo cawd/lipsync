@@ -170,7 +170,7 @@ This build supports visual-only English transcription. It has no voice mode and 
 
 ## Builds and releases
 
-Run `scripts/lab` to build **LipSync Lab**, a development copy that installs beside the public app. Run `scripts/check` for the fast checks CI uses. Pushing a `vX.Y.Z` tag publishes a signed and notarized release. [Building and releasing](docs/releasing.md) covers setup and the details.
+Run `scripts/lab` to build **LipSync Lab**, a development copy that installs beside the public app. Run `scripts/check` for the fast checks CI uses. Pushing a `vX.Y.Z` tag publishes a signed and notarized release. [Building and releasing](docs/releasing.md) covers setup and the details. [iPhone updates](docs/ota.md) covers over-the-air updates for the iPhone app.
 
 ## Website
 

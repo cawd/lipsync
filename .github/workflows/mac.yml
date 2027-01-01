@@ -16,6 +16,7 @@ on:
       - ".github/workflows/mac.yml"
       - ".github/actions/**"
       - "!Engine/test_*.py"
+      - "!scripts/ota"
   pull_request:
     types: [labeled, synchronize, reopened]
   schedule:

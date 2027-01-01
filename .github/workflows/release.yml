@@ -29,6 +29,8 @@ env:
 jobs:
   preflight:
     name: Check release setup
+    # ota-* tags belong to iPhone updates (ota.yml).
+    if: github.event_name != 'push' || (startsWith(github.ref, 'refs/tags/v') && !startsWith(github.ref_name, 'ota-'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

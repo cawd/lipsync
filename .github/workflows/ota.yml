@@ -1,0 +1,100 @@
+name: iPhone updates
+
+# Over-the-air updates for the iPhone app. See docs/ota.md.
+on:
+  push:
+    branches: [main]
+    paths: ["Mobile/**"]
+    tags: ["ota-v*"]
+  workflow_dispatch:
+    inputs:
+      action:
+        description: What to do
+        type: choice
+        options: [publish, promote, rollback]
+        default: publish
+      channel:
+        description: Channel (promote always goes to release)
+        type: choice
+        options: [lab, release]
+        default: lab
+      publish:
+        description: Upload for real. Leave off for a dry run.
+        type: boolean
+        default: false
+      message:
+        description: Optional public note stored with the update
+        type: string
+        default: ""
+      runtime:
+        description: Runtime number (default is this ref's runtime)
+        type: string
+        default: ""
+      target:
+        description: Update id, or "embedded" for rollback (optional)
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  ota:
+    name: iPhone update
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.ref_type == 'tag' ||
+      vars.LIPSYNC_PUBLISH_OTA_LAB == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # One change to the feeds at a time. Dry runs queue separately.
+    concurrency:
+      group: ${{ github.event_name == 'workflow_dispatch' && !inputs.publish && 'ota-dry-run' || 'ota' }}
+      cancel-in-progress: false
+    env:
+      LIPSYNC_RELEASES_REPO: ${{ vars.LIPSYNC_RELEASES_REPO }}
+      LIPSYNC_BUNDLE_ID_PREFIX: ${{ vars.LIPSYNC_BUNDLE_ID_PREFIX }}
+      LIPSYNC_APP_STORE_URL: ${{ vars.LIPSYNC_APP_STORE_URL }}
+      LIPSYNC_LAB_APP_STORE_URL: ${{ vars.LIPSYNC_LAB_APP_STORE_URL }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: Mobile/package-lock.json
+      - name: Plan
+        id: plan
+        run: scripts/ota ci-plan
+      - name: Check setup
+        id: preflight
+        if: steps.plan.outputs.publish == 'true'
+        env:
+          ACTION: ${{ steps.plan.outputs.action }}
+          CHANNEL: ${{ steps.plan.outputs.channel }}
+          OTA_PRIVATE_KEY: ${{ steps.plan.outputs.channel == 'release' && secrets.OTA_PRIVATE_KEY || '' }}
+          OTA_LAB_PRIVATE_KEY: ${{ steps.plan.outputs.channel == 'lab' && secrets.OTA_LAB_PRIVATE_KEY || '' }}
+          RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: scripts/ota preflight "$CHANNEL" --action "$ACTION" --soft
+      - name: Install and test
+        if: >-
+          steps.plan.outputs.action == 'publish' &&
+          (steps.plan.outputs.publish != 'true' || steps.preflight.outputs.ready == 'true')
+        working-directory: Mobile
+        run: |
+          npm ci --no-audit --no-fund
+          npm run typecheck
+          npm test -- --ci
+      - name: Dry run
+        if: steps.plan.outputs.publish != 'true'
+        run: scripts/ota ci-run
+      - name: Run scripts/ota
+        if: steps.preflight.outputs.ready == 'true'
+        env:
+          OTA_PRIVATE_KEY: ${{ steps.plan.outputs.channel == 'release' && secrets.OTA_PRIVATE_KEY || '' }}
+          OTA_LAB_PRIVATE_KEY: ${{ steps.plan.outputs.channel == 'lab' && secrets.OTA_LAB_PRIVATE_KEY || '' }}
+          RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: scripts/ota ci-run
