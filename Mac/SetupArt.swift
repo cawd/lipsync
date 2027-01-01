@@ -277,7 +277,7 @@ struct SetupIcon: View {
 
 // MARK: Screens
 
-enum SetupTone: Equatable { case vivid, calm, deep, muted, black }
+enum SetupTone: Equatable { case vivid, calm, deep, muted }
 
 /// A soft wallpaper in the colors of the app icon.
 struct SetupWallpaper: View {
@@ -296,7 +296,6 @@ struct SetupWallpaper: View {
         case .vivid: palette.dark ? 0.7 : 0.78
         case .calm: palette.strong ? 0 : palette.dark ? 0.22 : 0.2
         case .muted: palette.dark ? 0.3 : 0.24
-        case .black: 0
         }
         TimelineView(.animation(minimumInterval: 1 / 30, paused: !drifts || reduceMotion)) { clock in
             let t = drifts && !reduceMotion ? clock.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3600) : 0
@@ -312,7 +311,7 @@ struct SetupWallpaper: View {
                 [0, 0], [0.5, 0], [1, 0],
                 [0, (wide ? 0.5 : 0.3) + b], [0.5 + a, (wide ? 0.5 : 0.36) + b], [1, (wide ? 0.5 : 0.42) - b],
                 [0, 1], [0.5, 1], [1, 1]
-            ], colors: colors.map { tone == .black ? .black : base.mix(with: $0, by: strength) })
+            ], colors: colors.map { base.mix(with: $0, by: strength) })
         }
         .saturation(tone == .muted ? 0 : 1)
         .accessibilityHidden(true)
@@ -379,73 +378,6 @@ struct SetupSwarm: View {
     }
 }
 
-/// The iPhone app's consent screen, mirrored for the illustrated iPhone.
-/// Measurements are in iPhone points and follow `ConsentScreen`.
-struct ConsentArt: View {
-    let macName: String
-    let code: String
-    let scale: CGFloat
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    /// Height of the content in iPhone points, without the empty touch
-    /// area under the last row.
-    static let height: CGFloat = 240
-
-    var body: some View {
-        let k = scale
-        let secondary = Color(red: 235 / 255, green: 235 / 255, blue: 245 / 255)
-            .opacity(contrast == .increased ? 0.8 : 0.6)
-        VStack(spacing: 18 * k) {
-            VStack(spacing: 12 * k) {
-                Text(verbatim: macName)
-                    .font(.system(size: 20 * k, weight: .semibold))
-                    .lineLimit(1)
-                    .frame(maxWidth: 280 * k)
-                    .frame(height: 25 * k)
-                    .accessibilityHidden(true)
-                Text(verbatim: "\(code.prefix(code.count / 2)) \(code.suffix(code.count / 2))")
-                    .font(.system(size: 40 * k, weight: .medium, design: .rounded))
-                    .monospacedDigit()
-                    .tracking(1.5 * k)
-                    .fixedSize()
-                    .frame(height: 48 * k)
-                    .accessibilityLabel("Pairing code \(code.map(String.init).joined(separator: " "))")
-            }
-            .foregroundStyle(.white)
-            Group {
-                Text(verbatim: "Share face motion and images\nwhile reading or previewing.")
-                    .font(.system(size: 13 * k))
-                    .lineSpacing(2 * k)
-                    .multilineTextAlignment(.center)
-                    .fixedSize()
-                    .frame(height: 36 * k)
-                VStack(spacing: 4 * k) {
-                    Text(verbatim: "Allow Lip Reading")
-                        .font(.system(size: 17 * k, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .fixedSize()
-                        .frame(width: 176 * k, height: 48 * k)
-                        .background(Color(white: 0.125), in: Capsule())
-                        .overlay(Capsule().strokeBorder(
-                            LinearGradient(colors: [.white.opacity(0.2), .white.opacity(0.03), .white.opacity(0.1)],
-                                           startPoint: .top, endPoint: .bottom), lineWidth: 1))
-                    HStack(spacing: 28 * k) {
-                        Text(verbatim: "Not My Mac")
-                        Text(verbatim: "Cancel")
-                    }
-                    .font(.system(size: 15 * k))
-                    .fixedSize()
-                    .frame(height: 44 * k)
-                }
-            }
-            .foregroundStyle(secondary)
-            .accessibilityHidden(true)
-        }
-        .frame(height: Self.height * k, alignment: .top)
-        .allowsHitTesting(false)
-    }
-}
-
 // MARK: Devices
 
 struct PhonePose: Equatable {
@@ -502,8 +434,6 @@ struct PhoneArt<Content: View>: View, Animatable {
             outer.strokeBorder(palette.rim, lineWidth: 1.2)
             ZStack(alignment: .top) {
                 SetupWallpaper(tone: tone, drifts: drifts)
-                    // Darken ahead of the white digits on the consent screen.
-                    .transaction(value: tone) { if tone == .black { $0.animation = .easeOut(duration: 0.15) } }
                 LinearGradient(colors: [Color(red: 0.2, green: 0.2, blue: 0.28), SetupPalette.night],
                                startPoint: .top, endPoint: .bottom).opacity(min(1, tile * 1.6))
                 content(w, visible)

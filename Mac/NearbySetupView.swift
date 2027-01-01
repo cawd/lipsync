@@ -169,8 +169,6 @@ struct NearbySetupView: View {
         min(156, m.stage - downloadTop(m) - m.codeInset + 4 - 52)
     }
 
-    private func consentTop(_ m: SetupMetrics) -> CGFloat { m.compact ? 12 : 16 }
-
     private func arrange(_ m: SetupMetrics) -> Arrangement {
         let mid = m.size.width / 2, s = m.scale
         func pair(mac: CGFloat, phone: CGFloat, gap: CGFloat, y: CGFloat) -> Arrangement {
@@ -197,7 +195,7 @@ struct NearbySetupView: View {
         a.macCenter.x -= 160
         switch step {
         case .searching: a.phone = PhonePose(width: m.codeWidth, x: mid, top: m.codeTop)
-        case .code, .preparing: a.phone = PhonePose(width: 276 * max(0.86, s), x: mid, top: consentTop(m))
+        case .code, .preparing: a.phone = PhonePose(width: 276 * max(0.86, s), x: mid, top: m.compact ? 12 : 20)
         case .connected: a.phone = .centered(width: iconSize(m), x: mid, y: m.middle + 14, tile: 1)
         case .another: a.phone = .centered(width: 96 * s, x: mid, y: m.middle)
         default: a.phone = .centered(width: 88 * s, x: mid, y: m.middle)
@@ -207,7 +205,7 @@ struct NearbySetupView: View {
 
     private var tone: SetupTone {
         switch step {
-        case .code: .black
+        case .code: .calm
         case .failed: .muted
         case .searching, .models: store == nil ? .vivid : .calm
         default: .vivid
@@ -341,14 +339,31 @@ struct NearbySetupView: View {
                 .transition(SetupMotion.screen(reduceMotion, delay: 0.2))
             }
         case .code(let code):
-            // Sized for the settled pose, so it holds still as the iPhone arrives.
-            let room = m.stage - consentTop(m) - 6 - 30
-            ConsentArt(macName: macName, code: code, scale: min(1, max(0.4, (room - 40) / ConsentArt.height)))
-                .padding(.bottom, 12)
-                .frame(height: max(0, room))
-                .padding(.top, 30)
+            // Mirrors what the iPhone shows: this Mac's name over the digits.
+            VStack(spacing: m.compact ? 6 : 10) {
+                VStack(spacing: 8) {
+                    if !m.compact {
+                        Image(systemName: "laptopcomputer")
+                            .font(.system(size: 26, weight: .light))
+                    }
+                    Text(verbatim: macName)
+                        .font(.system(size: 14, weight: .medium))
+                        .lineLimit(1)
+                        .frame(maxWidth: 200)
+                }
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+                Text(verbatim: "\(code.prefix(code.count / 2)) \(code.suffix(code.count / 2))")
+                    .font(.system(size: m.compact ? 36 : 42, weight: .medium, design: .rounded))
+                    .monospacedDigit()
+                    .tracking(1)
+                    .fixedSize()
+                    .accessibilityLabel("Pairing code \(code.map(String.init).joined(separator: " "))")
+            }
+            .frame(maxHeight: .infinity)
+            .padding(.top, 16)
             .transition(reduceMotion ? SetupMotion.text(true)
-                : .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.06)),
+                : .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.04)),
                               removal: .opacity.animation(.easeIn(duration: 0.15))))
         case .preparing, .connected:
             // The same wave rides along as the iPhone folds into the icon.
