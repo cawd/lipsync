@@ -692,6 +692,8 @@ final class ReadingSession {
         switch phase {
         case .recording, .finishing, .decoding, .pairing: return true
         case .off, .preparing, .connecting, .ready:
+            // A new pairing isn't saved until the reader has loaded.
+            if seeksPhone && exchange != nil { return true }
             return typing != nil || salvage != nil || review != nil || revision != nil
         }
     }

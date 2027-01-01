@@ -173,7 +173,7 @@ final class RawMac: Sendable {
         viewer.launch()
         precondition(viewer.wantsSearch)
         viewer.connect()
-        precondition(!session.pairingAllowed)
+        precondition(!session.pairingAllowed && !session.hasUnfinishedReading)
         camera.listen()
         precondition(camera.discovering)
         try await wait { camera.prompt != nil }
@@ -270,6 +270,7 @@ final class RawMac: Sendable {
         try await wait { camera.prompt?.approved == true }
         allow(prompt)
         try await wait { session.phase == .preparing }
+        precondition(session.hasUnfinishedReading)
         camera.stop()
         try await wait { session.phase == .off && session.message != nil }
         precondition(macStore.load() == nil && phoneStore.load() == nil)
@@ -284,6 +285,7 @@ final class RawMac: Sendable {
         try await wait { camera.paired && session.phase == .ready }
         precondition(macStore.load() != nil && macStore.load() == phoneStore.load())
         precondition(session.agreement != nil && !viewer.showingSetup && !camera.discovering)
+        precondition(!session.hasUnfinishedReading)
         print("Paired with approval in either order and negotiated")
 
         viewer.presentSetup()
