@@ -32,6 +32,16 @@ On an M3 Max, replaying the 40 clips below as growing holds gave the same 187 dr
 uv run --project Engine --frozen --offline Engine/prepare.py --check
 ```
 
+## First-run setup in packaged builds
+
+Packaged builds carry this engine in `Contents/Resources/Engine` and keep the weights in `~/Library/Application Support/LipSync/Models`, shared by the release and lab channels. [models.json](models.json) pins each file's Hugging Face revision, size and SHA-256. After changing a pin in `prepare.py`, update the sizes in [manifest.py](manifest.py) and run `uv run --project Engine --frozen Engine/manifest.py`.
+
+Before pairing, the Mac asks to download about 10.8 GB. Downloads resume from `.downloads/` after a pause, a dropped connection or a relaunch, and transient failures are retried with backoff. A file reaches its final name only after its digest matches. [install.py](install.py) converts the FLARE archive with NumPy alone, producing the same bytes as `prepare.py`, and the archive is then deleted. The result takes about 6.8 GB.
+
+Setup reuses verified files already in that folder, in the Hugging Face cache, in LM Studio's model folders, or in a folder chosen with **Use Existing Files**. Originals are never changed. Later launches compare file sizes and modification times with `.installed.json` and verify again after any change. [MODEL-LICENSES.txt](MODEL-LICENSES.txt) holds the MIT and Apache-2.0 notices. Plain Xcode builds, and lab builds given `LIPSYNC_MODELS` or `LIPSYNC_ENGINE`, skip this setup.
+
+Run `sh Tools/test-model-setup.sh` to check the flow against a local test server.
+
 ## Self improvement
 
 Self improvement is off by default, and ordinary requests never touch it. A final request with `"learn": true` gets three extra reply fields: `confidence` from 0 to 1, `low`, and an opaque `reading` id. The worker keeps the text and visual features of the last 16 such readings in memory only.

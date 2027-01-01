@@ -62,7 +62,9 @@ final class DesktopController: NSObject, NSApplicationDelegate {
         }
         DistributedNotificationCenter.default().addObserver(
             self, selector: #selector(leaveDesktop), name: .init("com.apple.screenIsLocked"), object: nil)
-        viewer.launch(offerClip: ConnectPage.hasClip)
+        // Pairing loads the reader, so the models come first.
+        if !ModelSetup.shared.isReady { setupVisible = true }
+        ModelSetup.shared.begin { [viewer] in viewer.launch(offerClip: ConnectPage.hasClip) }
         #if LIPSYNC_CLIP_PREVIEW
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(resumePhone), name: NSWorkspace.didWakeNotification, object: nil
