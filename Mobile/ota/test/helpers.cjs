@@ -75,13 +75,19 @@ if (args[0] === 'config') {
   console.log(JSON.stringify({ name: ch, runtimeVersion: ch + '-' + runtime, ios: { infoPlist: { LipSyncChannel: ch } } }));
 } else {
   const dir = args[args.indexOf('--output-dir') + 1];
-  fs.writeFileSync(path.join(dir, 'main.hbc'), Buffer.concat([Buffer.from('c61fbc03c103191f', 'hex'), fs.readFileSync('src/App.tsx')]));
+  fs.mkdirSync(dir, { recursive: true });
+  const t = fs.mkdtempSync(path.join(require('os').tmpdir(), 'expo-bundler-'));
+  fs.writeFileSync(path.join(t, 'index.js'), fs.readFileSync('src/App.tsx'));
+  require('child_process').execFileSync(path.join(process.env.REACT_NATIVE_OVERRIDE_HERMES_DIR, 'build/bin/hermesc'), ['-emit-binary', '-out', path.join(t, 'index.hbc'), path.join(t, 'index.js'), '-O']);
+  fs.copyFileSync(path.join(t, 'index.hbc'), path.join(dir, 'main.hbc'));
+  fs.rmSync(t, { recursive: true });
   fs.writeFileSync(path.join(dir, 'abc123'), 'image');
   fs.writeFileSync(path.join(dir, 'metadata.json'), JSON.stringify({ fileMetadata: { ios: { bundle: 'main.hbc', assets: [{ path: 'abc123', ext: 'png' }] } } }));
 }`;
 
 const FAKE_FINGERPRINT = `
 const crypto = require('crypto');
+exports.SourceSkips = {};
 exports.createFingerprintAsync = async (root, o) => {
   const h = (v) => crypto.createHash('sha256').update(v).digest('hex');
   const sources = o.extraSources.map((s) => ({ ...s, hash: h(s.contents) }));
@@ -108,6 +114,13 @@ function project({ certs = true, fingerprint = '' } = {}) {
   file('Mobile/src/App.tsx', 'export default 1;');
   file('Mobile/node_modules/expo/bin/cli', FAKE_EXPO);
   file('Mobile/node_modules/@expo/fingerprint/index.js', FAKE_FINGERPRINT);
+  file('Mobile/node_modules/react-native/package.json', '{}');
+  for (const b of ['osx-bin', 'linux64-bin']) {
+    const h = `Mobile/node_modules/react-native/sdks/hermesc/${b}/hermesc`;
+    // Like the real compiler, the output includes the input path as given.
+    file(h, `#!/bin/sh\n{ printf '\\306\\037\\274\\003\\301\\003\\031\\037%s' "$4"; cat "$4"; } > "$3"\n`);
+    fs.chmodSync(path.join(root, h), 0o755);
+  }
   file('Mobile/node_modules/expo-updates/ios/EXUpdates/LipSyncOTA.swift', '');
   fs.mkdirSync(path.join(root, 'Mobile/certs'), { recursive: true });
   if (certs) for (const ch of S.CHANNELS) {
@@ -123,7 +136,10 @@ function project({ certs = true, fingerprint = '' } = {}) {
     if (r.status !== 0) throw new Error(r.stderr);
     return r.stdout.trim();
   };
-  const commit = (msg = 'private subject') => { git('add', '-A'); git('commit', '-q', '--allow-empty', '-m', msg); };
+  const commit = (msg = 'private subject') => {
+    git('add', '-A'); git('commit', '-q', '--allow-empty', '-m', msg);
+    if (git('symbolic-ref', '--short', 'HEAD') === 'main') git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  };
   git('init', '-q', '-b', 'main');
   commit();
 
@@ -141,6 +157,7 @@ function project({ certs = true, fingerprint = '' } = {}) {
     state: () => JSON.parse(fs.readFileSync(path.join(ghDir, 'state.json'), 'utf8')),
     set: (patch) => fs.writeFileSync(path.join(ghDir, 'state.json'), JSON.stringify({ ...gh.state(), ...patch })),
     calls: () => (fs.existsSync(path.join(ghDir, 'calls')) ? fs.readFileSync(path.join(ghDir, 'calls'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []),
+    drop: (tag, name) => { const st = gh.state(); const r = st.releases.find((x) => x.tag === tag); r.assets = r.assets.filter((a) => a.name !== name); gh.set(st); },
     asset: (tag, name) => {
       const a = gh.state().releases.find((r) => r.tag === tag)?.assets.find((x) => x.name === name);
       return a ? fs.readFileSync(path.join(ghDir, `blob-${a.id}`)) : null;

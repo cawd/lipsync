@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const build = require('../lib/build.cjs');
+const source = require('../lib/source.cjs');
 const { temp, write, project, REPO } = require('./helpers.cjs');
 
 function tree(files) {
@@ -72,7 +73,10 @@ test('the fingerprint ignores machine-specific settings', async () => {
   assert.equal((await build.fingerprint(noisy)).hash, base);
   p.file('Mobile/src/App.tsx', 'changed js');
   assert.equal((await build.fingerprint(p.env)).hash, base);
-  p.file('Shared/Core.swift', 'changed');
+  p.file('Shared/Core.swift', '// a comment\n\nstruct Core {}  /* another */\n');
+  p.file('Mobile/modules/lipsync/ios/Stray.swift', 'struct Stray {}');
+  assert.equal((await build.fingerprint(p.env)).hash, base);
+  p.file('Shared/Core.swift', 'struct Core { let a = 1 }');
   const native = (await build.fingerprint(p.env)).hash;
   assert.notEqual(native, base);
   p.file('Mobile/patches/expo-updates+1.0.0.patch', 'changed');
@@ -81,4 +85,42 @@ test('the fingerprint ignores machine-specific settings', async () => {
 
 test('missing dependencies are explained', () => {
   assert.throws(() => build.requireDeps(tree({})), /npm ci/);
+});
+
+test('comments and layout are ignored, strings are kept', () => {
+  const n = (t, k) => source.normalize(t, k);
+  assert.equal(n('// x\nstruct A {\n    /* a /* b */ c */ let u = "http://x" // y\n\n}\n'), n('struct A {\n  let u = "http://x"\n}'));
+  assert.notEqual(n('let u = "http://x"'), n('let u = "http://y"'));
+  assert.notEqual(n('let u = #"a"//b"#'), n('let u = #"a"//c"#'));
+  assert.equal(n("a('//'); // c", 'js'), "a('//');");
+  assert.equal(source.essence('x.sh', Buffer.from('# c\n  cp a b\n')), 'cp a b');
+});
+
+test('only shared Swift the phone reaches is fingerprinted', () => {
+  const env = tree({
+    'Mobile/modules/lipsync/ios/Core/M.swift': 'let f = Frame()',
+    'Shared/Frame.swift': 'struct Frame { var w: Wire }',
+    'Shared/Wire.swift': '@MainActor final class Wire {}',
+    'Shared/Ext.swift': 'extension Frame {\n    var unused: Int { 1 }\n}',
+    'Shared/Mac.swift': 'enum MacOnly {}',
+    'Shared/Odd.swift': 'import Foundation',
+  });
+  assert.deepEqual(build.fingerprintFiles(env).filter((f) => f.startsWith('Shared')), ['Shared/Frame.swift', 'Shared/Odd.swift', 'Shared/Wire.swift']);
+});
+
+test('exports are deterministic and survive the handoff', () => {
+  const p = project({ certs: false });
+  const a = build.exportUpdate('lab', p.env), b = build.exportUpdate('lab', p.env);
+  assert.deepEqual(a.bundle, b.bundle);
+  assert.equal(a.content, b.content);
+  assert.notEqual(build.contentHash('x', a.assets), build.contentHash('x', []));
+  const dir = path.join(p.base, 'out');
+  build.saveExport(dir, a, { channel: 'lab', fingerprint: 'a'.repeat(64) });
+  const back = build.loadExport(dir, 'lab');
+  assert.deepEqual(back.bundle, a.bundle);
+  assert.deepEqual(back.assets, a.assets);
+  assert.throws(() => build.loadExport(dir, 'release'), /not for release/);
+  fs.rmSync(path.join(dir, 'asset-0'));
+  fs.symlinkSync('/etc/hosts', path.join(dir, 'asset-0'));
+  assert.throws(() => build.loadExport(dir, 'lab'), /no asset-0/);
 });

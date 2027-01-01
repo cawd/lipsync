@@ -75,7 +75,36 @@ function readRuntime(env = process.env) {
   if (typeof data.fingerprint !== 'string' || !/^([0-9a-f]{40,64})?$/.test(data.fingerprint)) {
     fail(`${file}: "fingerprint" must be a hex hash, or empty before the first one is recorded`);
   }
+  const hex = (h) => typeof h === 'string' && /^[0-9a-f]{40,64}$/.test(h);
+  if (data.accepted !== undefined && !(Array.isArray(data.accepted) && data.accepted.every((a) => a && hex(a.fingerprint) && typeof a.reason === 'string'))) {
+    fail(`${file}: "accepted" must list { fingerprint, reason } entries`);
+  }
+  for (const k of ['keys', 'sources']) {
+    if (data[k] !== undefined && (!data[k] || typeof data[k] !== 'object' || Array.isArray(data[k]))) fail(`${file}: "${k}" must be an object`);
+  }
   return data;
+}
+
+/** Every fingerprint that may be published under this runtime. */
+const compatible = (data) => [data.fingerprint, ...(data.accepted || []).map((a) => a.fingerprint)].filter(Boolean);
+
+/** True once any channel has a real certificate, which is when updates can ship. */
+const hasCertificates = (env = process.env) => CHANNELS.some((ch) => fs.existsSync(path.join(layout(env).certs, `${ch}.crt`)));
+
+/** Short identifiers of the committed public keys. */
+function keyIds(env = process.env) {
+  const out = {};
+  for (const ch of CHANNELS) {
+    const found = readCertificate(ch, { ...env, LIPSYNC_OTA_TEST: '' });
+    if (found) out[ch] = crypto.createHash('sha256').update(found.cert.publicKey.export({ type: 'spki', format: 'der' })).digest('hex').slice(0, 16);
+  }
+  return out;
+}
+
+/** Channels whose key differs from the one this runtime was recorded with. */
+function rotatedKeys(data, env = process.env) {
+  const now = keyIds(env);
+  return Object.keys(data.keys || {}).filter((ch) => now[ch] !== data.keys[ch]);
 }
 
 const runtimeVersion = (ch, n) => `${channel(ch)}-${parseRuntime(n)}`;
@@ -149,6 +178,9 @@ function updatesConfig(ch, options = {}, env = process.env) {
   }
   assertDistinct(env);
   assertPatched(env);
+  if (!isTest(env) && rotatedKeys(readRuntime(env), env).includes(ch)) {
+    fail(`The ${ch} signing key changed on runtime ${readRuntime(env).runtime}. Run scripts/ota fingerprint --bump so phones start with a clean update cache.`);
+  }
   const base = isTest(env) ? testBase(ch, env) : githubBase(releasesRepo(env), ch);
   return {
     runtimeVersion: rv,
@@ -171,6 +203,6 @@ function updatesConfig(ch, options = {}, env = process.env) {
 
 module.exports = {
   CHANNELS, BOUNDARY, KEY_ID, ALGORITHM, SECRETS, TEST_PORT, Failure, fail, layout, channel, setting, committedSetting,
-  releasesRepo, parseRuntime, readRuntime, runtimeVersion, tag, feedName, githubBase, testPort, testBase,
+  releasesRepo, parseRuntime, readRuntime, compatible, hasCertificates, keyIds, rotatedKeys, runtimeVersion, tag, feedName, githubBase, testPort, testBase,
   isTest, parseCertificate, certPath, readCertificate, sameKey, assertDistinct, assertPatched, updatesConfig,
 };

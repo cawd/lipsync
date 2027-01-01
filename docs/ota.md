@@ -24,6 +24,8 @@ scripts/phone --preview ready              # show a fixed interface state in a s
 scripts/phone --release --archive          # App Store archive in .build/phone/release/
 ```
 
+`--archive` stops if the native fingerprint doesn't match `Mobile/runtime.json`.
+
 Signing and the bundle ID prefix come from `Config/Local.xcconfig` and `Config/release.env`. Interface states are listed in `Mobile/modules/lipsync/src/mock/fixtures.ts`. `--preview native-consent`, `native-paused` and `native-ready` drive the real native views and touch checks instead.
 
 The interface lives in `Mobile/src/`. `Mobile/modules/lipsync/src/contract.ts` describes what native code offers. Run `npm run typecheck` and `npm test` in `Mobile/`.
@@ -40,12 +42,19 @@ Until setup is done, builds run their embedded bundle with updates off, CI stays
    ```
 
    This makes one RSA key per channel in `~/.config/lipsync/ota/`, stores them as `OTA_PRIVATE_KEY` and `OTA_LAB_PRIVATE_KEY`, and writes the public certificates to `Mobile/certs/`. It never prints a key and never replaces an existing one. Choose another folder with `--dir`.
-3. Back up that folder offline, for example in a password manager. Installed apps accept only updates signed by the key that matches their certificate. If a key is lost or leaked, replace it and ship a new App Store build. Older installs keep what they have.
-4. Record the native fingerprint once: `scripts/ota fingerprint --record`.
+3. Back up that folder offline, for example in a password manager, then delete `release.key` from your computer. Any dependency you build with could otherwise read it. Installed apps accept only updates signed by the key that matches their certificate.
+4. Record the native fingerprint: `scripts/ota fingerprint --record`.
 5. Commit `Mobile/certs/*.crt` and `Mobile/runtime.json`, then ship an App Store build from that commit. Build it with `LIPSYNC_OTA=require` to fail if the certificate is missing. `LIPSYNC_OTA=off` builds without updates.
 6. Run `scripts/ota doctor` to confirm everything is in place.
 
 Certificates last ten years. `scripts/ota lint` warns in the last year.
+
+### Replacing a key
+
+1. Delete the old key file and `Mobile/certs/<channel>.crt`.
+2. Run `scripts/ota keygen <channel> --upload` and back up the new key.
+3. Run `scripts/ota fingerprint --bump`. Builds and publishing refuse a changed key on the same runtime, because phones would keep updates cached under the old one.
+4. Commit and ship a new App Store build. Older installs keep what they have.
 
 ## Commands
 
@@ -54,24 +63,33 @@ Certificates last ten years. `scripts/ota lint` warns in the last year.
 | Command | Effect |
 | --- | --- |
 | `publish lab\|release [-m "note"]` | Builds, signs and publishes the current commit. Skips an unchanged bundle. |
-| `promote [--id ID]` | Copies the live lab update, or an earlier one, to release byte for byte and signs it with the release key. |
+| `promote [--id ID]` | Shows the live lab update, or an earlier one, then copies exactly that update to release and signs it with the release key. |
 | `rollback lab\|release` | Returns to the previous good update. |
 | `rollback lab\|release --to ID` | Returns to a chosen update from `status`. |
 | `rollback lab\|release --embedded` | Returns to the bundle inside the installed app. |
 | `status [lab\|release]` | Lists the live update and recent history. |
-| `fingerprint [--check\|--record\|--bump]` | Shows or maintains the native fingerprint. |
+| `fingerprint` | Shows or maintains the native fingerprint. See below. |
 | `keygen`, `doctor` | Setup. |
 
-By default, publish, promote and rollback start `.github/workflows/ota.yml` on GitHub Actions through `gh` and wait for it. Publishing needs a pushed, clean branch. Commands that affect release ask for confirmation in a terminal; `--yes` skips it.
+By default, publish, promote and rollback start `.github/workflows/ota.yml` on GitHub Actions through `gh` and wait for it. Publishing needs a pushed, clean branch. Commands that affect release ask for confirmation. `--yes` skips it and is required when there is no terminal.
 
 - `--dry-run` shows what would happen and uploads nothing. A publish dry run builds and signs with a throwaway key into `.build/ota-dry-run/`. Promote and rollback dry runs read the public feed.
-- `--local` signs on this machine with the keys from `keygen`. `--remote` forces GitHub Actions. Without the workflow on `main`, a machine that holds the keys signs locally.
+- `--local` signs on this machine with the keys from `keygen`. `--remote` forces GitHub Actions. Without the workflow on `main`, a machine that holds the lab key signs lab updates locally.
 - `--runtime N` targets another runtime. Promote, rollback and status work from any checkout. Publishing needs a checkout of that runtime.
-- Local only: `--allow-dirty` (lab), `--force` (republish an unchanged bundle), `--extra '{"key": "value"}'` (values the app reads in `UpdateStatus.extra`) and `--version X.Y.Z`.
+- `--force` overrides the refusals listed below, except those about `main` and native code.
+- Local only: `--allow-dirty` (lab), `--extra '{"key": "value"}'` (values the app reads in `UpdateStatus.extra`) and `--version X.Y.Z`.
 
 **Everything in an update is public**, including lab updates and the note given with `-m`. Commit messages are not copied.
 
-Promotion refuses updates built from uncommitted changes. Because the same bundle runs on both channels, read the channel at run time from `core.info.channel`. The publisher removes every `EXPO_PUBLIC_*` variable before building.
+### Safeguards
+
+- Release updates must be built from a commit on `main`, or on the branch `ota-runtime-N` for an older runtime N. This holds for promotion and for local signing too.
+- `promote` prints the update's id, commit and note before asking, and then ships exactly that update even if lab moves on.
+- An update is refused when its native fingerprint doesn't belong to the runtime.
+- Unless forced, an update is refused when its commit is older than the last one published, its version isn't higher, or the same bundle was rolled back before. Automatic lab runs skip these with a warning.
+- Promotion also refuses updates built from uncommitted changes.
+
+Because the same bundle runs on both channels, read the channel at run time from `core.info.channel`. The publisher removes every `EXPO_PUBLIC_*` variable before building.
 
 ## Continuous integration
 
@@ -85,14 +103,15 @@ Promotion refuses updates built from uncommitted changes. Because the same bundl
 
 ```sh
 gh workflow run ota.yml                                              # lab dry run
-gh workflow run ota.yml -f action=promote -f publish=true
+gh workflow run ota.yml -f action=promote -f publish=true -f target=FULL_UPDATE_ID
 gh workflow run ota.yml -f action=rollback -f channel=release -f publish=true -f target=embedded
 ```
 
-- Changes run one at a time and are never cancelled midway. GitHub keeps one waiting run, so a newer request replaces an older one that hasn't started.
-- Release changes must come from `main`. The exception is publishing for an older runtime from its own branch with `runtime` set; `scripts/ota` sets it for you. Lab updates can come from any branch.
-- Each run receives only the key for its channel and `RELEASES_TOKEN`, and only in the steps that use them. Dependencies install and tests run without secrets.
-- If a certificate, secret, recorded fingerprint or the releases repository is missing, the run ends green with a warning that lists what is missing. `scripts/ota` reports that as a failure. A key that doesn't match its certificate, or a repository that is private or read-only, fails the run.
+- One job builds and tests without secrets. Another signs and uploads without installing dependencies. Each run receives only the key for its channel and `RELEASES_TOKEN`.
+- Each channel applies one change at a time and never cancels one midway. GitHub keeps one waiting run per channel, so a newer request replaces an older one that hasn't started.
+- Release changes must come from `main`, apart from the `ota-runtime-N` branches. Lab updates can come from any branch.
+- While a channel has no certificate or no signing key secret, runs end green with a warning that lists what is missing, and `scripts/ota` reports that as a failure. After that, an expired token or any other setup problem fails the run. Automatic lab runs only warn.
+- Anyone who can push to this repository can read its Actions secrets. To rule that out, keep `OTA_PRIVATE_KEY` out of GitHub and publish releases with `--local` from a trusted machine.
 - The Mac workflows ignore `ota-*` tags and releases.
 
 `ci.yml` needs no secrets. `scripts/check` validates the update configuration and runs the publisher tests. A separate job installs `Mobile/`, checks the fingerprint, typechecks and runs Jest.
@@ -101,19 +120,22 @@ gh workflow run ota.yml -f action=rollback -f channel=release -f publish=true -f
 
 `Mobile/runtime.json` holds a runtime number and a fingerprint of the native code. Apps only accept updates for their own runtime, named `release-1`, `lab-1` and so on.
 
-The fingerprint covers native dependencies and their versions, `Mobile/modules/lipsync/ios/`, the module config and contract, config plugins, the Expo config, the app icon, `Mobile/patches/`, and every file `Mobile/scripts/prepare-native.sh` copies from outside `Mobile/`. Name those files by their repository path in that script so they are picked up.
+The fingerprint covers native dependencies and their versions, `Mobile/modules/lipsync/ios/`, the module config, config plugins, the functional parts of the Expo config, `Mobile/patches/`, and the files `Mobile/scripts/prepare-native.sh` copies. From `Shared/` it takes only the files the phone code refers to. Name other inputs by their repository path in that script.
 
-When CI reports that native code changed:
+It ignores comments and formatting, untracked files, `.gitignore`, npm scripts, `contract.ts`, the icon, colors, names, versions, the bundle ID, the App Store link and the wording of permission prompts. It is computed with a fixed environment, so macOS and Linux agree.
+
+Until a certificate exists, `scripts/ota fingerprint --check` only warns and `--record` simply updates the hash. Afterwards a mismatch or a missing fingerprint fails CI and lists what changed. Publishing always requires a match. Before archiving an App Store build, run `scripts/ota fingerprint --check --strict`.
+
+When native code changes:
 
 ```sh
-scripts/ota fingerprint --bump    # then commit Mobile/runtime.json and ship an App Store build
+scripts/ota fingerprint --bump                              # new runtime; ship a new App Store build
+scripts/ota fingerprint --accept-compatible "reason"        # same runtime; installed apps can run this
 ```
 
-Use `--record --force` only if that runtime has never shipped. `scripts/ota fingerprint --sources` lists each input to help find a change.
+Accept a change only when every installed build of that runtime can run the new JavaScript, for example a fix inside native code or an addition the app checks for in `info.capabilities`. The reason and the earlier hash are kept in `runtime.json`. Commit that file either way.
 
-The fingerprint is the same on macOS and Linux. It is computed with a fixed environment, ignores `Config/release.local.env`, generated and Git-ignored files, the channel, versions and the App Store link, and hashes third-party native modules by name and version.
-
-To keep serving older installs, branch from the last commit of that runtime and publish there. An app ignores updates published before its own binary was built, so publish again after shipping a new build on the same runtime.
+To keep serving older installs, create a branch named `ota-runtime-N` from the last commit of runtime N and publish there. An app ignores updates published before its own binary was built, so run `scripts/ota publish release --force` after shipping a new build on the same runtime.
 
 When upgrading `expo-updates`, recreate `Mobile/patches/expo-updates+<version>.patch`. `scripts/ota lint` fails if the versions differ.
 
@@ -126,7 +148,7 @@ When upgrading `expo-updates`, recreate `Mobile/patches/expo-updates+<version>.p
 
 ## Rollback
 
-**By hand.** `scripts/ota rollback` signs the previous good update again with a new id and time, so phones take it as a normal update. Running it again steps further back and skips every update that was rolled back. With nothing earlier left, phones return to the embedded bundle. The ten newest entries per runtime are kept.
+**By hand.** `scripts/ota rollback` signs the previous good update again with a new id and time, so phones take it as a normal update. Running it again steps further back and skips every update that was rolled back. Updates whose files are missing or damaged are skipped. With nothing earlier left, phones return to the embedded bundle. The ten newest distinct updates per runtime are kept. If a rollback was interrupted, running it again finishes that one.
 
 **On the phone.** Every launch of a downloaded update is on trial. The trial passes when the app has called `useMarkHealthy()` and then stayed alive for 5 seconds, or gone to the background cleanly. An update is quarantined when:
 
@@ -154,7 +176,7 @@ What app code must do:
 - [ ] It never evaluates remote or Mac-supplied strings as code.
 - [ ] It has no hidden switches that change behavior for App Review.
 - [ ] Data it stores can still be read by older versions.
-- [ ] It sends face data only to the paired Mac, and keeps transcripts and face data out of network requests.
+- [ ] It sends face data only to the paired Mac, stays within the consent text on the script channel (see [Protocol](protocol.md)), and keeps transcripts and face data out of network requests.
 
 ## Network limits
 
@@ -164,7 +186,7 @@ App code can see transcripts and face geometry, so release builds allow JavaScri
 
 - Every URL session in the process refuses other hosts, including redirects. This covers `fetch`, `expo/fetch`, `XMLHttpRequest`, worklet networking, `expo-file-system` transfers, `expo-asset`, React Native and `expo-image` images, Skia data and Lottie. Background transfers run in the foreground so the same filter applies.
 - WebSockets and Skia video follow the same host list.
-- `Linking.openURL`, `openURL`, `Share.share` and `share` need a touch within the last second. Links must use HTTPS.
+- `Linking.openURL`, `openURL`, `Share.share` and `share` need a touch within the last second, or assistive technology such as VoiceOver. Links must use HTTPS.
 - The updater may make plain GET requests, without a query string, inside its own `ota-<channel>` release folder and follow GitHub's redirect to its asset hosts. It sends no client id or error text.
 
 **Known gaps.**
@@ -177,7 +199,7 @@ App code can see transcripts and face geometry, so release builds allow JavaScri
 
 ## Format
 
-Each channel is a fixed prerelease in `cawd/lipsync-releases` (`LIPSYNC_RELEASES_REPO`), tagged `ota-release` or `ota-lab` and never marked latest.
+Each channel is a fixed prerelease in `cawd/lipsync-releases` (`LIPSYNC_RELEASES_REPO` in `Config/release.env`), tagged `ota-release` or `ota-lab` and never marked latest. Leave immutable releases off in that repository.
 
 | File | Contents |
 | --- | --- |
@@ -198,11 +220,13 @@ expo-signature: sig="<base64 RSA PKCS#1 v1.5 SHA-256>", keyid="main"
 --lipsync-ota--
 ```
 
-Returning to the embedded bundle uses a `directive` part of type `rollBackToEmbedded`, with `id`, `channel`, `runtimeVersion` and `lipsync` in its `extra`. Lab manifests also carry `extra.promotion`, the release config used by `promote`.
+Returning to the embedded bundle uses a `directive` part of type `rollBackToEmbedded`, with `id`, `channel`, `runtimeVersion` and `lipsync` in its `extra`. Lab manifests also carry `extra.promotion`, the release config used by `promote`. `extra.lipsync` records the commit, the fingerprint, a hash of the bundle's source (`content`) and the updates withdrawn so far (`revoked`).
 
 GitHub serves these files as `application/octet-stream`. The patch in `Mobile/patches/` makes `expo-updates` read them as multipart, treat a 404 as no update, and drop the `EAS-Client-ID` and `Expo-Fatal-Error` headers. It rejects a feed for another channel or runtime and any asset without a SHA-256 hash or outside the feed's folder. Expo verifies signatures and hashes. A build step fails if updates are on without a certificate.
 
 Replacing a feed removes the old file just before renaming the new one. A phone that checks in that instant tries again later, and the publisher recovers from the history copy.
+
+GitHub allows 1,000 files per release. Near that limit the publisher trims history, including that of other runtimes, and keeps room for a rollback. Someone with write access to the releases repository could serve an older signed feed from history to a fresh install, so guard `RELEASES_TOKEN`.
 
 ## Local testing
 

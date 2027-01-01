@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const feed = require('../lib/feed.cjs');
-const { Channel, promote, KEEP } = require('../lib/release.cjs');
+const { Channel, promote, guard, compareVersions, KEEP } = require('../lib/release.cjs');
 const { context, update, keypair } = require('./helpers.cjs');
 
 const open = (ctx, ch = 'lab', rt = 1) => new Channel(ctx, ch, rt).load();
@@ -95,16 +95,18 @@ test('an update restored with --to counts as good again', () => {
   runs(ctx, 'b');
 });
 
-test('rollback refuses missing or corrupt assets', () => {
+test('rollback refuses or skips missing and corrupt assets', () => {
   const ctx = context();
   const c = open(ctx);
   const a = c.publish(update('a'), {});
   const b = c.publish(update('b'), {});
   ctx.store.replace('lab', a.assets[0].name, Buffer.from('evil'));
-  assert.throws(() => open(ctx).rollback(), /corrupt/);
+  assert.throws(() => open(ctx).rollback({ to: a.id }), /corrupt/);
   ctx.store.remove('lab', [a.assets[0].name]);
-  assert.throws(() => open(ctx).rollback(), /missing/);
+  assert.throws(() => open(ctx).rollback({ to: a.id }), /missing/);
   assert.equal(live(ctx).id, b.id);
+  assert.ok(open(ctx).rollback().entry.embedded);
+  assert.match(ctx.logs.join(), /skipping/);
 });
 
 test('only the newest updates are kept, with shared and other runtimes\' assets', () => {
@@ -142,6 +144,7 @@ test('a full release prunes early and then gives up', () => {
   const list = ctx.store.list.bind(ctx.store);
   ctx.store.list = (ch) => [...list(ch), ...Array.from({ length: 1000 }, (_, i) => `filler-${i}`)];
   assert.throws(() => c.publish(update('b'), {}), /no room/);
+  ctx.store.list = list;
 });
 
 test('history recovers from an interrupted swap and ignores bad copies', () => {
@@ -163,7 +166,7 @@ test('a tampered live feed or a concurrent change stops publishing', () => {
   assert.throws(() => stale.publish(update('c'), {}), /changed while/);
   const forged = feed.encode('directive', feed.directive({ id: live(ctx).id, time: Date.now(), channel: 'lab', runtimeVersion: 'lab-1', info: {} }), keypair('other'));
   ctx.store.replace('lab', 'manifest-lab-1.multipart', forged);
-  assert.throws(() => open(ctx), /signature is invalid/);
+  assert.throws(() => open(ctx), /signature is invalid.*--bump/);
 });
 
 test('promote ships the exact lab bytes with the release config and key', () => {
@@ -217,4 +220,98 @@ test('promote refusals', () => {
   assert.equal(live(ctx, 'release').info.promotedFrom, e.id);
   c.rollback({ embedded: true });
   assert.throws(go, /embedded bundle/);
+});
+
+test('rollbacks do not use up history', () => {
+  const ctx = context();
+  const c = open(ctx);
+  for (let i = 0; i < 8; i++) c.publish(update(`u${i}`), {});
+  for (let i = 6; i >= 0; i--) { c.rollback(); runs(ctx, `u${i}`); }
+});
+
+test('withdrawn updates are remembered in every later feed', () => {
+  const ctx = context();
+  const c = open(ctx);
+  const a = c.publish(update('a'), {});
+  const b = c.publish(update('b'), {});
+  assert.deepEqual(c.rollback().entry.info.revoked, [b.id]);
+  for (let i = 0; i < KEEP + 1; i++) c.publish(update(`n${i}`), {});
+  assert.deepEqual(open(ctx).revoked(), [b.id]);
+  const d = c.publish(update('d'), {});
+  c.rollback();
+  assert.deepEqual(c.revoked(), [d.id, b.id]);
+  const left = c.current.origin;
+  assert.deepEqual(c.rollback({ to: d.id }).entry.info.revoked, [left, b.id]);
+  assert.ok(!c.revoked().includes(a.id));
+});
+
+test('an interrupted swap is finished', () => {
+  const ctx = context();
+  const a = open(ctx).publish(update('a'), {});
+  ctx.store.remove('lab', ['manifest-lab-1.multipart']);
+  const c = open(ctx);
+  assert.equal(c.repair(), true);
+  assert.equal(c.repair(), false);
+  assert.equal(feed.decode(ctx.store.get('lab', 'manifest-lab-1.multipart')).id, a.id);
+});
+
+test('a corrupt stored asset is uploaded again', () => {
+  const ctx = context();
+  const a = open(ctx).publish(update('a'), {});
+  ctx.store.replace('lab', a.assets[0].name, Buffer.from('bad'));
+  open(ctx).publish(update('a'), {});
+  assert.equal(String(ctx.store.get('lab', a.assets[0].name)), 'bundle a');
+});
+
+test('pressure trims other runtimes and leaves room for rollback', () => {
+  const ctx = context();
+  const o = open(ctx, 'lab', 2);
+  o.publish(update('o1'), {});
+  const o2 = o.publish(update('o2'), {});
+  const c = open(ctx);
+  c.publish(update('a'), {});
+  const list = ctx.store.list.bind(ctx.store);
+  const fill = (n) => { ctx.store.list = (ch) => [...list(ch), ...Array.from({ length: n }, (_, i) => `filler-${i}`)]; };
+  fill(985);
+  assert.throws(() => open(ctx).publish(update('b'), {}), /no room/);
+  assert.ok(list('lab').includes('manifest-lab-2.multipart'));
+  assert.ok(list('lab').includes(o2.assets[0].name));
+  assert.ok(!list('lab').some((n) => n.startsWith('history-lab-2')));
+  assert.ok(open(ctx).rollback({ embedded: true }).entry.embedded);
+});
+
+test('guards refuse older, withdrawn and mismatched updates', () => {
+  const ctx = context();
+  const c = open(ctx);
+  c.publish({ ...update('a'), content: 'A' }, { commit: 'c1', version: '1.0.0', fingerprint: 'f1' });
+  c.publish({ ...update('b'), content: 'B' }, { commit: 'c2', version: '2.0.0', fingerprint: 'f1' });
+  c.rollback();
+  const isOlder = (x, y) => x < y;
+  const g = (o, r = {}) => guard(c, { content: 'C', commit: 'c3', fingerprint: 'f1', ...o }, { isOlder, fingerprints: ['f1'], ...r });
+  g({ version: '2.0.1' });
+  assert.throws(() => g({ content: 'B' }), /rolled back/);
+  assert.throws(() => g({ commit: 'c1' }), /older than/);
+  assert.throws(() => g({ version: '2.0.0' }), /not higher/);
+  g({ content: 'B', commit: 'c1', version: '1.0.0' }, { force: true });
+  assert.throws(() => g({ fingerprint: 'f2' }, { force: true }), /different native code/);
+  assert.throws(() => g({ fingerprint: 'f2' }, { fingerprints: ['f2'] }), /already has updates/);
+  g({ fingerprint: 'f2' }, { fingerprints: ['f2', 'f1'] });
+  assert.ok(compareVersions('1.10.0', '1.9.0') > 0);
+  assert.ok(compareVersions('1.0.0-beta', '1.0.0') < 0);
+});
+
+test('promote refuses withdrawn updates unless forced', () => {
+  const ctx = context();
+  const lab = open(ctx), rel = open(ctx, 'release');
+  const a = lab.publish({ ...update('a'), content: 'A' }, {});
+  const b = lab.publish({ ...update('b'), content: 'B' }, {});
+  promote(lab, rel);
+  rel.rollback();
+  assert.throws(() => promote(lab, rel), /rolled back on release-1/);
+  lab.rollback();
+  assert.throws(() => promote(lab, rel, { id: b.id }), /rolled back on lab-1/);
+  assert.throws(() => promote(lab, rel, { id: a.id, allowed: () => { throw new Error('not on main'); } }), /not on main/);
+  promote(lab, rel, { id: b.id, force: true });
+  lab.publish({ ...update('recompiled'), content: 'B' }, {});
+  assert.throws(() => promote(lab, rel), /already runs/);
 });

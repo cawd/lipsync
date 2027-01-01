@@ -93,6 +93,7 @@ if [ ! -f node_modules/.package-lock.json ] || [ package-lock.json -nt node_modu
     touch node_modules/.package-lock.json
 fi
 if [ "$metro" = 1 ]; then exec npx expo start; fi
+if [ "$archive" = 1 ]; then ../scripts/ota fingerprint --check --strict; fi
 command -v pod >/dev/null || fail "CocoaPods is required (gem install --user-install cocoapods)"
 
 sh scripts/prepare-native.sh
