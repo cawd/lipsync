@@ -1,5 +1,5 @@
 import bindings, { mocked, type Caption, type LipSyncBindings, type Snapshot } from 'lipsync';
-import { createMockBindings, fixtures, mockEngine, type Fixture } from 'lipsync/mock';
+import { createMockBindings, findFixture, mockEngine, type Fixture } from 'lipsync/mock';
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from 'react';
 import { Dimensions } from 'react-native';
 import { ReadingController, type ReadingState } from '../gestures/readingController';
@@ -21,7 +21,7 @@ export interface Source { bindings: LipSyncBindings; fixture?: Fixture | null }
 export function defaultSource(): Source {
   if (mocked.core) return { bindings, fixture: mockEngine.fixture };
   const { simulator, preview, channel, appName } = bindings.core.info;
-  if (simulator && preview && fixtures[preview]) {
+  if (simulator && findFixture(preview)) {
     const { engine, bindings: previewed } = createMockBindings({ fixture: preview, info: { channel, appName } });
     // Keep the real swarm when it exists; it is driven explicitly.
     return { bindings: { ...previewed, SwarmView: bindings.SwarmView, updates: bindings.updates }, fixture: engine.fixture };

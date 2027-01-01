@@ -42,14 +42,14 @@ export const leading: Record<TextStyleName, readonly number[]> = {
 };
 
 export type Weight = 'regular' | 'medium' | 'semibold' | 'bold';
-const weights: Record<Weight, TextStyle['fontWeight']> = {
+export const weights: Record<Weight, TextStyle['fontWeight']> = {
   regular: '400', medium: '500', semibold: '600', bold: '700',
 };
 
 export interface FontSpec {
   style: TextStyleName;
   weight: Weight;
-  /** Extra points between lines. */
+  /** Extra points between lines, in place of the style's standard leading. */
   lineSpacing?: number;
   /** Multiplies the Dynamic Type size. */
   factor?: number;
@@ -73,15 +73,24 @@ export function fontSize(spec: FontSpec, index: number): number {
   return scale[spec.style][index] * (spec.factor ?? 1);
 }
 
+/** Height of one line of the system font, as a multiple of its size. */
+const naturalLine = 1.1934;
+
+/** Height of a single line of text in layout. */
+export function lineBox(spec: FontSpec, index: number): number {
+  return fontSize(spec, index) * naturalLine;
+}
+
 export function fontStyle(spec: FontSpec, index: number): TextStyle {
-  const lineHeight = leading[spec.style][index] * (spec.factor ?? 1);
-  const extra = spec.lineSpacing ?? 0;
+  const box = lineBox(spec, index);
+  const pitch = spec.lineSpacing !== undefined ? box + spec.lineSpacing : Math.max(box, leading[spec.style][index] * (spec.factor ?? 1));
   return {
     fontSize: fontSize(spec, index),
     fontWeight: weights[spec.weight],
-    lineHeight: lineHeight + extra,
-    // React Native spreads extra leading above and below every line.
-    ...(extra ? { marginVertical: -extra / 2 } : null),
+    lineHeight: pitch,
+    // SwiftUI adds leading only between lines. React Native spreads it above
+    // and below every line, so pull the outer halves back in.
+    marginVertical: (box - pitch) / 2,
     ...(spec.family ? { fontFamily: spec.family } : null),
     ...(spec.letterSpacing !== undefined ? { letterSpacing: spec.letterSpacing } : null),
   };

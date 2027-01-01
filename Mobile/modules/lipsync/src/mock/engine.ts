@@ -2,7 +2,7 @@ import type {
   AppInfo, Caption, ChannelMessage, Json, LipSyncDataModule, LipSyncModule, LipSyncUpdatesModule,
   MeshFrame, MotionFrame, MotionOptions, RawMessage, Snapshot, Subscription, UpdateStatus,
 } from '../contract';
-import { blank, fixtures, noReading, prompt, sampleText, session, toSnapshot, type Fixture, type MockState } from './fixtures';
+import { blank, findFixture, noReading, prompt, sampleText, session, toSnapshot, type Fixture, type MockState } from './fixtures';
 
 type Haptic = Parameters<LipSyncModule['haptic']>[0];
 
@@ -86,7 +86,7 @@ function makeIndices(): Uint16Array {
 }
 
 export function createMock(options: MockOptions = {}): MockEngine {
-  let fixture: Fixture | null = (options.fixture && fixtures[options.fixture]) || null;
+  let fixture: Fixture | null = findFixture(options.fixture);
   const autoplay = options.autoplay ?? !fixture;
   const pace = options.pace ?? 1;
   const calls: MockCall[] = [];
@@ -394,7 +394,7 @@ export function createMock(options: MockOptions = {}): MockEngine {
     core, data, updates, calls,
     get fixture() { return fixture; },
     load(name) {
-      const next = fixtures[name];
+      const next = findFixture(name);
       if (!next) return false;
       cancelTimers();
       fixture = next;

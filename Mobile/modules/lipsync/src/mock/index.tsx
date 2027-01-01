@@ -4,7 +4,7 @@ import { createMock, type MockEngine, type MockOptions } from './engine';
 import { makeViews } from './views';
 
 export { createMock, type MockEngine, type MockOptions } from './engine';
-export { fixtures, type Fixture } from './fixtures';
+export { findFixture, fixtures, type Fixture } from './fixtures';
 
 function confirmForget(): Promise<boolean> {
   return new Promise((resolve) => {

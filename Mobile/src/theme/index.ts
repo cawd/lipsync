@@ -1,16 +1,16 @@
 import type { ConsentViewProps, LipSyncModule, SwarmViewProps } from 'lipsync/contract';
-import type { SymbolViewProps, SymbolWeight } from 'expo-symbols';
-import type { FontSpec, TypeSize } from './typography';
+import type { ImageProps } from 'expo-image';
+import type { FontSpec, TypeSize, Weight } from './typography';
 
 export * from './typography';
 
 type Haptic = Parameters<LipSyncModule['haptic']>[0];
-type SymbolName = Extract<SymbolViewProps['name'], string>;
+type SymbolName = Extract<ImageProps['source'], `sf:${string}`>;
 
 export interface SymbolSpec {
   name: SymbolName;
-  weight: SymbolWeight;
-  /** The glyph's natural box, as multiples of the font size. */
+  weight: Weight;
+  /** The box the glyph takes in layout, as multiples of the font size. The glyph itself draws at its natural size. */
   width: number;
   height: number;
   /** Fixed point size. Omit to follow the surrounding text. */
@@ -53,11 +53,11 @@ export const theme = {
   maxFixedTypeSize: 'accessibility2' as TypeSize,
 
   symbols: {
-    mac: { name: 'laptopcomputer', weight: 'medium', width: 1.6, height: 1.0 },
-    menu: { name: 'chevron.down', weight: 'semibold', width: 1.1, height: 0.7, size: 12 },
-    privacy: { name: 'lock.fill', weight: 'regular', width: 0.9, height: 1.15 },
-    slideUp: { name: 'chevron.up', weight: 'semibold', width: 1.1, height: 0.7 },
-    locked: { name: 'lock.fill', weight: 'semibold', width: 0.95, height: 1.15 },
+    mac: { name: 'sf:laptopcomputer', weight: 'medium', width: 1.55, height: 1.0 },
+    menu: { name: 'sf:chevron.down', weight: 'semibold', width: 1.05, height: 0.7, size: 12 },
+    privacy: { name: 'sf:lock.fill', weight: 'regular', width: 0.9, height: 1.15 },
+    slideUp: { name: 'sf:chevron.up', weight: 'semibold', width: 1.1, height: 0.7 },
+    locked: { name: 'sf:lock.fill', weight: 'semibold', width: 0.95, height: 1.15 },
   } satisfies Record<string, SymbolSpec>,
 
   layout: {
@@ -95,7 +95,7 @@ export const theme = {
     consentGap: 4,
     consentActionGap: 28,
     consentMinWidth: 240,
-    consentInitialHeight: 290,
+    consentInitialHeight: 294,
   },
 
   button: {
@@ -105,12 +105,13 @@ export const theme = {
     innerPadding: 5,
     paddingHorizontal: 12,
     paddingVertical: 7,
-    radius: 999,
+    /** Corner radius. Null draws a capsule. */
+    radius: null as number | null,
     pressedOpacity: 0.7,
     plainPressedOpacity: 0.4,
   },
 
-  privacy: { padding: 20, iconGap: 8 },
+  privacy: { padding: 20, iconGap: 8.5 },
 
   artwork: {
     center: 0.34,

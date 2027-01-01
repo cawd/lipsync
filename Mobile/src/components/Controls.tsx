@@ -1,10 +1,10 @@
 import { useCallback, useState } from 'react';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
-import { useEnvironment } from '../state/environment';
+import { useEnvironment, useTypeSize } from '../state/environment';
 import { controls, type Action, type Control } from '../state/model';
 import { useSession, useSnapshot } from '../state/session';
 import { strings } from '../strings';
-import { theme } from '../theme';
+import { fontSize, lineBox, theme, type FontSpec, type SymbolSpec } from '../theme';
 import { PlainButton, PrimaryButton } from './Button';
 import { Icon, Label, Spinner } from './primitives';
 
@@ -51,9 +51,15 @@ export function Controls({ style }: { style?: StyleProp<ViewStyle> }) {
 }
 
 export function PrivacyNote({ style }: { style?: StyleProp<ViewStyle> }) {
+  const size = useTypeSize();
+  const font: FontSpec = theme.fonts.privacy;
+  const spec: SymbolSpec = theme.symbols.privacy;
+  const line = lineBox(font, size);
+  const icon = spec.size ?? fontSize(font, size);
   return (
     <View style={[styles.privacy, style]} accessible accessibilityRole="text" accessibilityLabel={strings.messages.privacy}>
-      <Icon name="privacy" font="privacy" />
+      {/* Sits beside the first line when the note wraps. */}
+      <Icon name="privacy" font="privacy" style={{ marginTop: (line - icon * spec.height) / 2 }} />
       <Label font="privacy" style={{ flexShrink: 1 }}>{strings.messages.privacy}</Label>
     </View>
   );
@@ -64,5 +70,5 @@ const styles = StyleSheet.create({
   stack: { width: '100%', alignItems: 'center', gap: c.gap },
   consent: { alignSelf: 'stretch', alignItems: 'center', gap: c.consentGap },
   consentActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', columnGap: c.consentActionGap },
-  privacy: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', alignSelf: 'center', gap: theme.privacy.iconGap, paddingHorizontal: theme.privacy.padding },
+  privacy: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'center', alignSelf: 'center', gap: theme.privacy.iconGap, paddingHorizontal: theme.privacy.padding },
 });

@@ -202,3 +202,7 @@ export const fixtures: Record<string, Fixture> = {
   finished: make(ready, { caption: { text: `${sampleText}.`, final: true } }),
   legacy: make({ ...ready, session: { ...session, protocolVersion: 1, features: [], legacy: true } }),
 };
+
+export function findFixture(name: string | null | undefined): Fixture | null {
+  return name && Object.prototype.hasOwnProperty.call(fixtures, name) ? fixtures[name] : null;
+}

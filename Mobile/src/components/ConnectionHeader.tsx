@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
-import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { StyleSheet, useWindowDimensions, View, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { easeInOut } from '../motion/animation';
 import { useEnvironment } from '../state/environment';
@@ -15,6 +15,10 @@ export function ConnectionHeader({ style }: { style?: StyleProp<ViewStyle> }) {
   const { run } = useSession();
   const { reduceMotion } = useEnvironment();
   const model = header(snapshot, mode);
+  const window = useWindowDimensions();
+  const [available, setAvailable] = useState<number | null>(null);
+  // Content hosted in a native menu only honors a numeric width limit.
+  const maxWidth = Math.max(0, (available ?? window.width) - 2 * theme.status.outerPadding);
   const color = model.emphasized ? theme.colors.primary : theme.colors.secondary;
 
   const opacity = useSharedValue(1);
@@ -31,7 +35,7 @@ export function ConnectionHeader({ style }: { style?: StyleProp<ViewStyle> }) {
 
   const connect = model.kind === 'connect';
   const label = (
-    <View style={styles.label} collapsable={false}>
+    <View style={[styles.label, { maxWidth }]} collapsable={false}>
       <View style={[styles.row, { gap: connect ? theme.status.connectIconGap : theme.status.iconGap }]}>
         {model.icon && <Icon name="mac" font="status" color={color} />}
         <Label font="status" color={color} style={styles.text}>{model.title}</Label>
@@ -43,7 +47,11 @@ export function ConnectionHeader({ style }: { style?: StyleProp<ViewStyle> }) {
   );
 
   return (
-    <View style={[styles.outer, style]} pointerEvents={model.kind === 'label' ? 'none' : 'box-none'}>
+    <View
+      style={[styles.outer, style]}
+      pointerEvents={model.kind === 'label' ? 'none' : 'box-none'}
+      onLayout={({ nativeEvent }) => setAvailable(nativeEvent.layout.width)}
+    >
       <Animated.View style={[styles.inner, fade]}>
         {model.kind === 'label' ? (
           <View accessible accessibilityRole="text" accessibilityLabel={model.accessibilityLabel} testID="status">{label}</View>
@@ -54,10 +62,11 @@ export function ConnectionHeader({ style }: { style?: StyleProp<ViewStyle> }) {
               accessible: true,
               accessibilityRole: 'button' as const,
               accessibilityLabel: model.accessibilityLabel,
-              accessibilityActions: [{ name: 'activate' }, ...model.actions.map((a) => ({ name: a.command, label: a.label }))],
+              onAccessibilityTap: () => run('resume'),
+              accessibilityActions: model.actions.map((a) => ({ name: a.command, label: a.label })),
               onAccessibilityAction: ({ nativeEvent }: { nativeEvent: { actionName: string } }) => {
                 const action = model.actions.find((a) => a.command === nativeEvent.actionName);
-                run(action ? action.command : 'resume');
+                if (action) run(action.command);
               },
             } : null)}
           >

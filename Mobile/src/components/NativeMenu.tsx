@@ -13,12 +13,13 @@ interface Props {
   children: ReactElement;
 }
 
-/** A system pull-down menu anchored to its child. */
+/** A system pull-down menu anchored to its child. Give the child a numeric `maxWidth` so long text wraps. */
 export function NativeMenu({ actions, onSelect, onPress, label, hint, children }: Props) {
   return (
-    <Host matchContents colorScheme="dark" ignoreSafeArea="all" alignment="center" style={{ maxWidth: '100%' }}>
+    // Sized by Yoga like a plain view, the same way `@expo/ui/community/menu` does it.
+    <Host colorScheme="dark" ignoreSafeArea="all" alignment="center">
       <Menu
-        label={<RNHostView matchContents>{children}</RNHostView>}
+        label={<RNHostView matchContents boundedByHost>{children}</RNHostView>}
         onPrimaryAction={onPress}
         modifiers={[buttonStyle('plain'), menuIndicator('hidden'), accessibilityLabel(label), ...(hint ? [accessibilityHint(hint)] : [])]}
       >

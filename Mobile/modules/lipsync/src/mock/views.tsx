@@ -7,6 +7,30 @@ import type { ConsentViewProps, FaceMeshPreviewProps, Snapshot, SwarmViewProps }
 import type { MockEngine } from './engine';
 import { swarmShader } from './swarmShader';
 
+// Dynamic Type sizes for the styles the consent view uses, mirroring `src/theme/typography.ts`.
+const fontScales = [0.823, 0.882, 0.941, 1, 1.118, 1.235, 1.353, 1.786, 2.143, 2.643, 3.143, 3.571];
+const type = {
+  title3: [[17, 18, 19, 20, 22, 24, 26, 31, 37, 43, 49, 55], [22, 23, 24, 25, 28, 30, 32, 38, 44, 51, 58, 65]],
+  body: [[14, 15, 16, 17, 19, 21, 23, 28, 33, 40, 47, 53], [19, 20, 21, 22, 24, 26, 29, 34, 40, 48, 56, 62]],
+  subheadline: [[12, 13, 14, 15, 17, 19, 21, 25, 30, 36, 42, 49], [16, 18, 19, 20, 22, 24, 28, 31, 37, 43, 50, 58]],
+  footnote: [[12, 12, 12, 13, 15, 17, 19, 23, 27, 33, 38, 44], [16, 16, 16, 18, 20, 22, 24, 29, 33, 40, 46, 52]],
+};
+
+const largeTitle = [31, 32, 33, 34, 36, 38, 40, 44, 48, 52, 56, 60];
+
+function typeIndex(fontScale: number): number {
+  let best = 3;
+  fontScales.forEach((v, i) => { if (Math.abs(v - fontScale) < Math.abs(fontScales[best] - fontScale)) best = i; });
+  return best;
+}
+
+function font(style: keyof typeof type, index: number, k: number) {
+  const fontSize = type[style][0][index] * k;
+  const box = fontSize * 1.1934;
+  const lineHeight = Math.max(box, type[style][1][index] * k);
+  return { fontSize, lineHeight, marginVertical: (box - lineHeight) / 2 };
+}
+
 function useMockSnapshot(engine: MockEngine): Snapshot {
   const [snapshot, setSnapshot] = useState(engine.core.getSnapshot);
   useEffect(() => {
@@ -35,14 +59,16 @@ export function makeViews(engine: MockEngine) {
     const prompt = pairing.prompt;
     if (!prompt || prompt.id !== promptId) return <View style={style} />;
     const k = theme.scale ?? 1;
+    const index = typeIndex(fontScale);
     const text = theme.textColor ?? '#FFFFFF';
     const dim = theme.secondaryColor ?? 'rgba(235, 235, 245, 0.6)';
     const leading = theme.align === 'leading';
     const align = { textAlign: leading ? 'left' : 'center' } as const;
-    const body = [align, { color: dim, fontSize: 15 * k, lineHeight: 20 * k }];
+    const body = [align, font('subheadline', index, k), { color: dim }];
+    const codeSize = Math.min(64, (40 * largeTitle[index]) / 34) * k;
     const glass = (theme.buttonStyle ?? 'glass') === 'glass' && isLiquidGlassAvailable();
-    const radius = { borderRadius: theme.cornerRadius ?? 999 };
-    const label = <Text style={[styles.buttonLabel, { color: text, fontSize: 17 * k }]}>Allow Lip Reading</Text>;
+    const radius = { borderRadius: theme.cornerRadius ?? Math.max(48, font('body', index, k).fontSize * 1.1934 + 14) / 2 };
+    const label = <Text allowFontScaling={false} style={[styles.buttonLabel, font('body', index, k), { color: text }]}>Allow Lip Reading</Text>;
     return (
       <View style={style}>
         <View
@@ -50,26 +76,26 @@ export function makeViews(engine: MockEngine) {
           onLayout={(e) => onHeight?.({ height: e.nativeEvent.layout.height })}
         >
           <View style={{ gap: 12, alignItems: leading ? 'flex-start' : 'center' }}>
-            <Text accessibilityRole="header" numberOfLines={3} style={[align, { color: text, fontSize: 20 * k, lineHeight: 25 * k, fontWeight: '600' }]}>
+            <Text allowFontScaling={false} accessibilityRole="header" numberOfLines={3} style={[align, font('title3', index, k), { color: text, fontWeight: '600' }]}>
               {`Connect to ${prompt.macName}?`}
             </Text>
             <Text
               allowFontScaling={false} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.35}
               accessibilityLabel={`Code ${prompt.code.split('').join(' ')}`}
-              style={[styles.code, { color: text, fontSize: Math.min(64, 40 * (1 + (fontScale - 1) * 0.5)) * k }]}
+              style={[styles.code, { color: text, fontSize: codeSize, lineHeight: codeSize * 1.1934 }]}
             >
               {`${prompt.code.slice(0, 3)} ${prompt.code.slice(-3)}`}
             </Text>
           </View>
           {prompt.approvedHere ? (
             <>
-              <Text style={body}>Click Pair on your Mac to finish.</Text>
+              <Text allowFontScaling={false} style={body}>Click Pair on your Mac to finish.</Text>
               <View style={{ minHeight: 44, justifyContent: 'center' }}><ActivityIndicator color="#EBEBF5" /></View>
             </>
           ) : (
             <>
-              <Text style={[body, { color: theme.textColor ?? 'rgba(255, 255, 255, 0.85)' }]}>Check that this code matches the one on your Mac.</Text>
-              <Text style={[align, { color: dim, fontSize: 13 * k, lineHeight: 18 * k }]}>
+              <Text allowFontScaling={false} style={[body, { color: theme.textColor ?? 'rgba(255, 255, 255, 0.85)' }]}>Check that this code matches the one on your Mac.</Text>
+              <Text allowFontScaling={false} style={[align, font('footnote', index, k), { color: dim }]}>
                 {disclosure + (prompt.replacesSavedMac ? ' This replaces the Mac you paired before.' : '')}
               </Text>
               <Pressable accessibilityRole="button" onPress={() => { if (engine.approve(promptId)) onApproved?.(); }}>

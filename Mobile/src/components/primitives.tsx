@@ -1,8 +1,8 @@
-import { SymbolView } from 'expo-symbols';
+import { Image } from 'expo-image';
 import { ActivityIndicator, Text, View, type StyleProp, type TextProps, type ViewStyle } from 'react-native';
 import { useTypeSize } from '../state/environment';
 import { strings } from '../strings';
-import { fontSize, fontStyle, theme } from '../theme';
+import { fontSize, fontStyle, theme, weights, type SymbolSpec } from '../theme';
 
 export type FontName = keyof typeof theme.fonts;
 export type SymbolName = keyof typeof theme.symbols;
@@ -21,21 +21,28 @@ export function Label({ font = 'body', color = theme.colors.secondary, style, ..
   );
 }
 
-/** A decorative SF Symbol sized like text in `font`. */
+/** A decorative SF Symbol drawn at the point size of text in `font`. */
 export function Icon({ name, font = 'body', color = theme.colors.secondary, style }: { name: SymbolName; font?: FontName; color?: string; style?: StyleProp<ViewStyle> }) {
   const index = useTypeSize();
-  const spec: { size?: number } & (typeof theme.symbols)[SymbolName] = theme.symbols[name];
+  const spec: SymbolSpec = theme.symbols[name];
   const size = spec.size ?? fontSize(theme.fonts[font], index);
+  const width = size * spec.width;
+  const height = size * spec.height;
+  // The image view clips, so draw into a roomier canvas centered on the layout box.
+  const canvas = Math.ceil(size * 2.5);
   return (
-    <SymbolView
-      name={spec.name}
-      weight={spec.weight}
-      tintColor={color}
-      resizeMode="scaleAspectFit"
-      accessible={false}
-      {...hidden}
-      style={[{ width: size * spec.width, height: size * spec.height }, style]}
-    />
+    <View style={[{ width, height }, style]} accessible={false} pointerEvents="none" {...hidden}>
+      <Image
+        source={spec.name}
+        tintColor={color}
+        contentFit="none"
+        accessible={false}
+        style={{
+          position: 'absolute', left: (width - canvas) / 2, top: (height - canvas) / 2, width: canvas, height: canvas,
+          fontSize: size, fontWeight: weights[spec.weight],
+        }}
+      />
+    </View>
   );
 }
 

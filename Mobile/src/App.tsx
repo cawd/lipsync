@@ -1,18 +1,32 @@
-import { StyleSheet, Text, View } from 'react-native';
-import { core } from 'lipsync';
+import { StatusBar } from 'expo-status-bar';
+import { useState } from 'react';
+import { useReducedMotion } from 'react-native-reanimated';
+import { initialWindowMetrics, SafeAreaProvider, type Metrics } from 'react-native-safe-area-context';
+import { CaptureScreen } from './screens/CaptureScreen';
+import { EnvironmentContext, useSystemEnvironment, type Environment } from './state/environment';
+import { defaultSource, SessionContext, useCreateSession, type Source } from './state/session';
 import { useMarkHealthy } from './updates';
 
-// Placeholder. The real interface replaces this file.
-export default function App() {
-  useMarkHealthy();
-  return (
-    <View style={styles.root}>
-      <Text style={styles.text}>{core.info.appName}</Text>
-    </View>
-  );
+interface Props {
+  /** Overrides for previews and tests. */
+  source?: Source;
+  environment?: Partial<Environment>;
+  metrics?: Metrics;
 }
 
-const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center' },
-  text: { color: '#fff' },
-});
+export default function App({ source, environment, metrics }: Props) {
+  useMarkHealthy();
+  const [chosen] = useState(() => source ?? defaultSource());
+  const session = useCreateSession(chosen);
+  const system = useSystemEnvironment(useReducedMotion());
+  return (
+    <SafeAreaProvider initialMetrics={metrics ?? initialWindowMetrics}>
+      <StatusBar style="light" />
+      <SessionContext.Provider value={session}>
+        <EnvironmentContext.Provider value={environment ? { ...system, ...environment } : system}>
+          <CaptureScreen />
+        </EnvironmentContext.Provider>
+      </SessionContext.Provider>
+    </SafeAreaProvider>
+  );
+}
