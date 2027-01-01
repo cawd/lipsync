@@ -120,7 +120,6 @@ jobs:
     runs-on: ${{ vars.LIPSYNC_MAC_RUNNER || 'xcode-27' }}
     timeout-minutes: 90
     env:
-      LIPSYNC_ALLOW_NO_GPU: "1"
       PUBLISH: ${{ needs.plan.outputs.publish }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

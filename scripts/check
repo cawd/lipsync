@@ -25,8 +25,10 @@ fi
 step "Build scripts"
 uv run --no-project --python 3.12 python -m unittest discover -s scripts/tests
 
-step "Clip preview"
-uv run --no-project --python 3.12 python Tools/test-clip-preview.py
+if [ -f Tools/test-clip-preview.py ]; then
+    step "Clip preview"
+    uv run --no-project --python 3.12 python Tools/test-clip-preview.py
+fi
 
 step "Engine tests that need no GPU"
 PYTHONPATH="$PWD/scripts/ci" uv run --no-project --python 3.12 \

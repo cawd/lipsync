@@ -138,7 +138,7 @@ class SigningTests(unittest.TestCase):
 
     def test_engine_files(self):
         names = {str(p) for p in lb.engine_files()}
-        self.assertTrue({"runner.py", "prepare.py"} <= names)
+        self.assertTrue({"runner.py", *lb.SETUP_FILES[:4]} <= names)
         self.assertFalse(any(n.startswith(("test_", "models/", ".venv")) for n in names))
 
     def test_distributable_needs_sparkle_and_setup(self):

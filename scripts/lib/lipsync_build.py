@@ -389,17 +389,10 @@ import os
 import runner, confidence, corrections, timing
 if os.path.exists(os.path.join(sys.argv[1], "install.py")):
     importlib.import_module("install")
-try:
-    import mlx.core as mx
-except Exception as exc:
-    if sys.argv[2] == "1":
-        print("MLX unavailable:", exc); sys.exit(3)
-    raise
+import mlx.core as mx
 for name in ("visual", "plain", "rerank"):
     importlib.import_module(name)
 if not mx.metal.is_available():
-    if sys.argv[2] == "1":
-        print("Metal unavailable"); sys.exit(3)
     raise SystemExit("Metal is unavailable")
 value = mx.compile(lambda x: (x * 2 + 1).sum())(mx.ones((64, 64)))
 assert value.item() == 64 * 64 * 3, value
@@ -410,17 +403,14 @@ print("MLX", mx.__version__, "ok")
 def smoke_test(app):
     engine = app / "Contents/Resources/Engine"
     python = engine / ".venv/bin/python"
-    optional = "1" if os.environ.get("LIPSYNC_ALLOW_NO_GPU") == "1" else "0"
     log("Checking the bundled engine")
     with tempfile.TemporaryDirectory() as home:
         env = {"HOME": home, "TMPDIR": home, "PATH": "/usr/bin:/bin", "HF_HUB_OFFLINE": "1",
                "TRANSFORMERS_OFFLINE": "1", "TOKENIZERS_PARALLELISM": "false"}
         base = [python, "-B", "-E", "-s", "-u"]
-        result = run(*base, "-c", SMOKE, engine, optional, capture=True, check=False,
+        result = run(*base, "-c", SMOKE, engine, capture=True, check=False,
                      env=env, cwd=engine, timeout=300)
-        if result.returncode == 3:
-            warn("This machine has no usable GPU, so the MLX check was skipped. " + result.stdout.strip())
-        elif result.returncode:
+        if result.returncode:
             raise Failure("Bundled engine check failed:\n" + result.stdout + result.stderr)
         reply = output(*base, engine / "runner.py", "--memory-only", "--corrections",
                        Path(home) / "c.json", input='{"memory": "list"}\n', env=env, cwd=engine, timeout=120)
@@ -832,7 +822,7 @@ def assemble(config, args, channel, version, build, updates, dev_models=""):
 
 
 def package(config, app, signer, channel, version, build, credentials=None, private_key="",
-            base_url=""):
+            base_url="", dmg_only=False):
     out = BUILD / channel / "dist"
     remove(out)
     out.mkdir(parents=True)
@@ -846,8 +836,9 @@ def package(config, app, signer, channel, version, build, credentials=None, priv
             notarize(upload, credentials)
         staple(app)
         run("spctl", "--assess", "--type", "execute", app, capture=True)
-    log(f"Creating {archive.name}")
-    make_zip(app, archive)
+    if not dmg_only:
+        log(f"Creating {archive.name}")
+        make_zip(app, archive)
     make_dmg(app, dmg, CHANNELS[channel])
     if not signer.adhoc:
         signer.sign_dmg(dmg)
@@ -855,7 +846,7 @@ def package(config, app, signer, channel, version, build, credentials=None, priv
         notarize(dmg, credentials)
         staple(dmg)
         run("spctl", "--assess", "--type", "open", "--context", "context:primary-signature", dmg, capture=True)
-    files = [dmg, archive]
+    files = [dmg] if dmg_only else [dmg, archive]
     notes = release_notes(channel, version)
     if private_key:
         signature = sign_update(config, archive, private_key, config.public_key(channel))
@@ -898,7 +889,8 @@ def cmd_lab(args):
         smoke_test(app)
         run("codesign", "--verify", "--deep", "--strict", app, capture=True)
     if args.package:
-        package(config, app, signer, "lab", version, build, private_key=private_key, base_url=args.base_url)
+        package(config, app, signer, "lab", version, build, private_key=private_key, base_url=args.base_url,
+                dmg_only=args.ci and not private_key)
     log(f"Built {app} ({version}, build {build})")
     if args.install:
         target = Path.home() / "Applications" / app.name
@@ -932,7 +924,7 @@ def cmd_release(args):
         verify_app(app, config, channel)
         smoke_test(app)
         package(config, app, signer, channel, version, build)
-        log("Dry run finished. These packages are unsigned and cannot be published.")
+        log("Dry run finished. These ad hoc packages cannot be published.")
         return
     private_key = sparkle_private_key(channel)
     if not config.public_key(channel) or not private_key:

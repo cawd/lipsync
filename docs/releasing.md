@@ -23,7 +23,7 @@ scripts/lab --install    # copy to ~/Applications
 scripts/lab --help
 ```
 
-The script compiles the app, bundles the Python and MLX engine, signs everything with the hardened runtime and checks that the engine starts. The first run takes a few minutes. Later runs reuse the cached runtime.
+The script compiles the app, bundles the Python and MLX engine, signs everything with the hardened runtime and checks that the engine starts. The first run takes a minute or two. Later runs reuse the cached runtime.
 
 - Signing uses your Apple Development identity, which keeps macOS permissions across rebuilds. Without exactly one such identity the build is ad hoc. Choose one with `--identity NAME` or force ad hoc with `--adhoc`.
 - If `Engine/models` in the checkout holds weights, the local build reads them there. Use `--models DIR` for another folder.
@@ -41,7 +41,7 @@ The script compiles the app, bundles the Python and MLX engine, signs everything
 
 `ci.yml` needs no secrets. It checks syntax, configuration, shell scripts, workflows, the website scripts, the build scripts and every engine test that runs without MLX.
 
-By default `mac.yml` runs the Swift tests and uploads an ad hoc signed DMG as a workflow artifact for seven days. Ad hoc downloads from CI are blocked by Gatekeeper until you allow them in System Settings. To get a Mac build for a pull request, add the `mac-build` label. To build any branch, run `gh workflow run mac.yml --ref BRANCH`.
+By default `mac.yml` runs the Swift and model setup tests and uploads an ad hoc signed DMG as a workflow artifact for seven days. Ad hoc downloads from CI are blocked by Gatekeeper until you allow them in System Settings. To get a Mac build for a pull request, add the `mac-build` label. To build any branch, run `gh workflow run mac.yml --ref BRANCH`.
 
 These repository variables adjust CI:
 
@@ -59,7 +59,7 @@ Until this is done, ordinary pushes keep working. Automatic lab publishing is sk
 
 ### 1. Choose the bundle ID
 
-Set `LIPSYNC_BUNDLE_ID_PREFIX` in `Config/release.env` or as a repository variable. The default `io.parkersmith` comes from the original prototype. Changing it after the first public release makes macOS treat the app as a different one, which loses permissions, pairing and settings. Local lab builds use `BUNDLE_ID_PREFIX` from `Config/Local.xcconfig` when that is set.
+Set `LIPSYNC_BUNDLE_ID_PREFIX` in `Config/release.env` or as a repository variable. The default is `com.jasonstock`, the prefix already used for local iPhone builds. Plain Xcode builds of the Mac app keep the project's `io.parkersmith.lipsync.viewer`. Changing it after the first public release makes macOS treat the app as a different one, which loses permissions, pairing and settings. Local lab builds use `BUNDLE_ID_PREFIX` from `Config/Local.xcconfig` when that is set.
 
 ### 2. Create the public releases repository
 
@@ -153,10 +153,9 @@ SPARKLE_PRIVATE_KEY_FILE=/path/to/sparkle.key scripts/release --version 1.0.0
 
 - `scripts/lib/lipsync_build.py` writes `LipSyncChannel`, `SUFeedURL`, `SUPublicEDKey`, the bundle ID, name and versions into the built `Info.plist`. Without a public key both Sparkle keys are left out and the updater stays off.
 - The engine lives in `Contents/Resources/Engine`. It holds a standalone Python in `.venv` with the runtime dependencies from `Engine/uv.lock`, installed from hash-checked wheels for macOS 15. Development dependencies such as PyTorch are excluded. Every engine source and data file is copied except tests, Markdown and lock files.
-- Python runs with `-B` so it never writes into the signed bundle. The build fails if a binary is unsigned, links outside the bundle, needs a newer macOS, or if model weights are inside.
+- Python runs with `-B` so it never writes into the signed bundle. The build fails if a binary is unsigned, links outside the bundle, needs a newer macOS, or if model weights such as the optional OroSense model are inside.
 - Each binary is signed individually, from the inside out, including Sparkle's helpers. `Config/Entitlements/` holds the entitlements for the app and for Python. Both are empty because everything is signed by the same team. Ad hoc builds add `disable-library-validation`, since ad hoc code has no team.
-- Public releases leave out `LipSyncClipURL`, refuse `LIPSYNC_CLIP_PREVIEW` and other development flags, and ignore the `LIPSYNC_ENGINE` and `LIPSYNC_MODELS` overrides.
+- Public releases use the default pairing flow. They leave out the legacy `LipSyncClipURL`, refuse `LIPSYNC_CLIP_PREVIEW` and other development flags, and ignore the `LIPSYNC_ENGINE` and `LIPSYNC_MODELS` overrides.
 - A distributable build must contain Sparkle and the first-run model setup files.
-- GitHub's Mac runners may have no usable GPU. CI then skips the MLX part of the engine check with a warning.
 
 To update the pinned Python, change `LIPSYNC_PYTHON_VERSION`. To update the Sparkle signing tools, change `LIPSYNC_SPARKLE_VERSION` and `LIPSYNC_SPARKLE_SHA256` together.
