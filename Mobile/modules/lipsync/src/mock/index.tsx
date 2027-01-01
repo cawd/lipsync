@@ -1,63 +1,28 @@
-import { View } from 'react-native';
-import type { LipSyncBindings, Policy, Snapshot, UpdateStatus } from '../contract';
+import { Alert } from 'react-native';
+import type { LipSyncBindings } from '../contract';
+import { createMock, type MockEngine, type MockOptions } from './engine';
+import { makeViews } from './views';
 
-// Minimal stub. The UI workstream replaces this folder and keeps the `mock` export.
+export { createMock, type MockEngine, type MockOptions } from './engine';
+export { findFixture, fixtures, type Fixture } from './fixtures';
 
-const subscription = { remove() {} };
-const no = async () => false;
-const yes = async () => true;
+function confirmForget(): Promise<boolean> {
+  return new Promise((resolve) => {
+    Alert.alert('Forget this Mac?', 'You’ll need to pair again.', [
+      { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
+      { text: 'Forget Mac', style: 'destructive', onPress: () => resolve(true) },
+    ]);
+  });
+}
 
-const policy: Policy = { autoDiscover: true, autoReconnect: true };
+export function createMockBindings(options: MockOptions = {}): { engine: MockEngine; bindings: LipSyncBindings } {
+  const engine = createMock({ confirmForget, ...options });
+  return { engine, bindings: { core: engine.core, data: engine.data, updates: engine.updates, ...makeViews(engine) } };
+}
 
-const snapshot: Snapshot = {
-  seq: 0,
-  app: 'active',
-  capture: { state: 'idle', error: null, tracked: false },
-  link: { state: 'listening', hasPeer: false, connected: false, reconnecting: false, failure: null, updateRequired: null },
-  pairing: {
-    remembersMac: false, paused: false, discovering: true, searching: true, skippedMac: false,
-    waitingForSavedMac: false, canResumeSavedMac: false, prompt: null, storageIssue: null,
-  },
-  reading: { phase: 'unavailable', mode: null, origin: null, id: null, continuous: false, canStart: false, startedAt: null },
-  session: null,
-  settings: { values: {}, notice: null },
-  policy,
-};
+const testing = process.env.NODE_ENV === 'test';
 
-const status: UpdateStatus = {
-  enabled: false, runtime: 'lab-1', updateId: null, embedded: true, createdAt: null,
-  state: 'idle', rolledBackFrom: null, extra: {},
-};
-
-const listen = () => subscription;
-
-export const mock: LipSyncBindings = {
-  core: {
-    info: {
-      apiVersion: 1, capabilities: [], channel: 'lab', appName: 'LipSync Lab', version: '1.0.0',
-      build: '1', bundleId: 'com.jasonstock.lipsync.capture.lab', simulator: true, preview: null,
-    },
-    getSnapshot: () => snapshot,
-    getCaption: () => ({ readingId: null, text: '', final: false }),
-    discover: yes, retry: yes, resume: no, disconnect: yes, declineMac: no, forgetMac: no,
-    dismissStorageIssue: async () => {},
-    startReading: no, lockReading: no, stopReading: no,
-    setPolicy: async (p) => Object.assign(policy, p),
-    openSettings: no, openAppStore: no, openURL: no, copyText: yes, share: no,
-    haptic: () => {},
-    addListener: listen,
-  },
-  data: {
-    subscribeMotion: yes, unsubscribeMotion: async () => {}, signalNames: () => [],
-    getMesh: () => null, getMeshIndices: () => null, getStats: () => null,
-    setFeatures: yes, send: no, sendRaw: no, pending: () => [],
-    addListener: listen,
-  },
-  updates: {
-    getStatus: () => status, markHealthy: () => {}, reportFatal: () => {},
-    check: async () => status, applyNow: no, addListener: listen,
-  },
-  ConsentView: ({ style }) => <View style={style} />,
-  SwarmView: ({ style }) => <View style={style} />,
-  FaceMeshPreview: ({ style }) => <View style={style} />,
-};
+/** Used when the native modules are absent. EXPO_PUBLIC_LIPSYNC_PREVIEW picks a fixture in development. */
+export const { engine: mockEngine, bindings: mock } = createMockBindings(
+  testing ? { autoplay: false, confirmForget: undefined } : { fixture: __DEV__ ? process.env.EXPO_PUBLIC_LIPSYNC_PREVIEW : null },
+);

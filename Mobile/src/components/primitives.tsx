@@ -1,0 +1,57 @@
+import { Image } from 'expo-image';
+import { ActivityIndicator, Text, View, type StyleProp, type TextProps, type ViewStyle } from 'react-native';
+import { useTypeSize } from '../state/environment';
+import { strings } from '../strings';
+import { fontSize, fontStyle, theme, weights, type SymbolSpec } from '../theme';
+
+export type FontName = keyof typeof theme.fonts;
+export type SymbolName = keyof typeof theme.symbols;
+
+export const hidden = { accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' } as const;
+
+export function Label({ font = 'body', color = theme.colors.secondary, style, ...rest }: TextProps & { font?: FontName; color?: string }) {
+  const size = useTypeSize();
+  return (
+    <Text
+      allowFontScaling={false}
+      lineBreakStrategyIOS="standard"
+      {...rest}
+      style={[{ color, textAlign: 'center' }, fontStyle(theme.fonts[font], size), style]}
+    />
+  );
+}
+
+/** A decorative SF Symbol drawn at the point size of text in `font`. */
+export function Icon({ name, font = 'body', color = theme.colors.secondary, style }: { name: SymbolName; font?: FontName; color?: string; style?: StyleProp<ViewStyle> }) {
+  const index = useTypeSize();
+  const spec: SymbolSpec = theme.symbols[name];
+  const size = spec.size ?? fontSize(theme.fonts[font], index);
+  const width = size * spec.width;
+  const height = size * spec.height;
+  // The image view clips, so draw into a roomier canvas centered on the layout box.
+  const canvas = Math.ceil(size * 2.5);
+  return (
+    <View style={[{ width, height }, style]} accessible={false} pointerEvents="none" {...hidden}>
+      <Image
+        source={spec.name}
+        pointerEvents="none"
+        tintColor={color}
+        contentFit="none"
+        accessible={false}
+        style={{
+          position: 'absolute', left: (width - canvas) / 2, top: (height - canvas) / 2, width: canvas, height: canvas,
+          fontSize: size, fontWeight: weights[spec.weight],
+        }}
+      />
+    </View>
+  );
+}
+
+export function Spinner() {
+  const side = theme.controls.spinnerSize;
+  return (
+    <View style={{ width: side, height: side, alignItems: 'center', justifyContent: 'center' }} accessible accessibilityRole="progressbar" accessibilityLabel={strings.accessibility.loading}>
+      <ActivityIndicator color={theme.colors.spinner} />
+    </View>
+  );
+}
