@@ -41,8 +41,9 @@ enum LipSyncCore {
         didSet { attach(to: camera.currentStream) }
     }
 
-    /// Stops the connection and keeps it off until the next script runtime starts.
+    /// Stops the connection and keeps it off until `unsuspend` or the next script runtime.
     static func suspend() { CoreController.shared.suspend() }
+    static func unsuspend() { if installed { CoreController.shared.unsuspend() } }
 
     private static var installed = false
     private static var generation = 0

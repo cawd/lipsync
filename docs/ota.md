@@ -144,21 +144,22 @@ When upgrading `expo-updates`, recreate `Mobile/patches/expo-updates+<version>.p
 - The app checks at launch without waiting, and again on returning to the foreground if 15 minutes have passed.
 - A downloaded update applies on the next cold start, or on return after 30 seconds or more in the background. If a reading or pairing is in progress, it waits for a later return or cold start.
 - If the Mac says the phone needs an update, the app checks at once and applies what it finds.
-- The phone keeps three working updates and leaves them out of backups.
+- The phone keeps three working updates and leaves them out of backups. A build with a different signing certificate discards them.
 
 ## Rollback
 
 **By hand.** `scripts/ota rollback` signs the previous good update again with a new id and time, so phones take it as a normal update. Running it again steps further back and skips every update that was rolled back. Updates whose files are missing or damaged are skipped. With nothing earlier left, phones return to the embedded bundle. The ten newest distinct updates per runtime are kept. If a rollback was interrupted, running it again finishes that one.
 
-**On the phone.** Every launch of a downloaded update is on trial. The trial passes when the app has called `useMarkHealthy()` and then stayed alive for 5 seconds, or gone to the background cleanly. An update is quarantined when:
+Every feed lists the updates withdrawn so far. Phones remember the newest list and never fall back to a withdrawn update. After a return to the embedded bundle, they never fall back to anything published before it.
 
-- it reports a fatal error at any time,
-- it doesn't call `useMarkHealthy()` within 10 seconds of foreground time, or
-- the app dies in the foreground during two trials.
+**On the phone.** Each launch of a downloaded update is on trial. The trial passes when the app has called `useMarkHealthy()` and then stayed alive for 5 seconds, or gone to the background cleanly. A failure is a fatal error, no `useMarkHealthy()` within 20 seconds of foreground time, or the app dying in the foreground during a trial.
 
-The app then relaunches into the previous update or the embedded bundle and never loads that id again. `UpdateStatus.rolledBackFrom` names it.
+- An update that has never passed is quarantined at its first fatal error. After a missed deadline the app tries it once more. Two missed deadlines or deaths in a row, within a day, quarantine it.
+- An update that has passed before is restarted after a failure. Only the third failure within 24 hours quarantines it, and there two deaths in a row count as one failure.
 
-The embedded bundle is not on trial. Only a fatal error there shows a native screen with **Try Again** and **Disconnect**. Try Again checks for a fix and relaunches.
+The app then relaunches into the previous update or the embedded bundle, without waiting for downloads, and never loads that id again. `UpdateStatus.rolledBackFrom` names it.
+
+The embedded bundle is not on trial. A fatal error after `useMarkHealthy()` restarts it. A fatal error before that, or the third within 24 hours, shows a native screen with **Try Again** and **Disconnect**. Try Again checks for a fix and relaunches. A fix that finishes downloading while the screen is up applies by itself.
 
 What app code must do:
 
@@ -176,7 +177,8 @@ What app code must do:
 - [ ] It never evaluates remote or Mac-supplied strings as code.
 - [ ] It has no hidden switches that change behavior for App Review.
 - [ ] Data it stores can still be read by older versions.
-- [ ] It sends face data only to the paired Mac, stays within the consent text on the script channel (see [Protocol](protocol.md)), and keeps transcripts and face data out of network requests.
+- [ ] Messages between the iPhone and the Mac stay within what the pairing consent text discloses (see [protocol.md](protocol.md)). Face data, transcripts and anything derived from them go to the Mac only when that text covers them.
+- [ ] It keeps transcripts and face data out of network requests.
 
 ## Network limits
 
@@ -222,7 +224,7 @@ expo-signature: sig="<base64 RSA PKCS#1 v1.5 SHA-256>", keyid="main"
 
 Returning to the embedded bundle uses a `directive` part of type `rollBackToEmbedded`, with `id`, `channel`, `runtimeVersion` and `lipsync` in its `extra`. Lab manifests also carry `extra.promotion`, the release config used by `promote`. `extra.lipsync` records the commit, the fingerprint, a hash of the bundle's source (`content`) and the updates withdrawn so far (`revoked`).
 
-GitHub serves these files as `application/octet-stream`. The patch in `Mobile/patches/` makes `expo-updates` read them as multipart, treat a 404 as no update, and drop the `EAS-Client-ID` and `Expo-Fatal-Error` headers. It rejects a feed for another channel or runtime and any asset without a SHA-256 hash or outside the feed's folder. Expo verifies signatures and hashes. A build step fails if updates are on without a certificate.
+GitHub serves these files as `application/octet-stream`. The patch in `Mobile/patches/` makes `expo-updates` read them as multipart, treat a 404 as no update, and drop the `EAS-Client-ID`, `Expo-Fatal-Error` and update id headers. It rejects a feed for another channel or runtime and any asset without a SHA-256 hash or outside the feed's folder. Expo verifies signatures and hashes. A build step fails if updates are on without a certificate.
 
 Replacing a feed removes the old file just before renaming the new one. A phone that checks in that instant tries again later, and the publisher recovers from the history copy.
 
@@ -243,7 +245,7 @@ Run `LIPSYNC_OTA_TEST=1 scripts/phone --simulator --standalone` to try it. Devic
 
 Faults: `bad-signature`, `unsigned`, `wrong-channel`, `wrong-runtime`, `no-hash`, `tampered-asset`. The server logs `LEAKED` if a request carries an identifying header.
 
-On the simulator, launch with `SIMCTL_CHILD_LIPSYNC_OTA_APPLY_AFTER=0` to skip the 30 second wait. Logs use subsystem `LipSync` and category `updates`:
+On the simulator, launch with `SIMCTL_CHILD_LIPSYNC_OTA_APPLY_AFTER=0` to skip the 30 second wait, and `SIMCTL_CHILD_LIPSYNC_OTA_DEADLINE=5` to shorten the 20 second deadline. Logs use subsystem `LipSync` and category `updates`:
 
 ```sh
 xcrun simctl spawn booted log stream --predicate 'subsystem == "LipSync" AND category == "updates"'
@@ -253,4 +255,4 @@ xcrun simctl spawn booted log stream --predicate 'subsystem == "LipSync" AND cat
 
 `sh Mobile/ota/native-test/run.sh` tests the launch guard rules on a Mac, and `scripts/ci/mac-tests.sh` includes it.
 
-`Mobile/ota/native-test/e2e.sh` builds a Release simulator app with a stand-in interface and runs the whole flow against a local server: applying updates, rejecting each fault, rolling back by hand and after crashes, and recovering from a broken embedded bundle. It replaces `Mobile/ios/` and keeps its files in `.build/ota-e2e/`.
+`Mobile/ota/native-test/e2e.sh` builds a Release simulator app with a stand-in interface and runs the whole flow against a local server: applying updates, rejecting each fault, rolling back by hand and after crashes, recovering from a broken embedded bundle, and a real `scripts/ota publish`. It replaces `Mobile/ios/` and keeps its files in `.build/ota-e2e/`.

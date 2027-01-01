@@ -22,22 +22,33 @@ index 1d03cb0..7940a08 100644
      }
      # :always_out_of_date is only available in CocoaPods 1.13.0 and later
 diff --git a/node_modules/expo-updates/ios/EXUpdates/AppLoader/FileDownloader.swift b/node_modules/expo-updates/ios/EXUpdates/AppLoader/FileDownloader.swift
-index 00684d5..d4bfa87 100644
+index 00684d5..2c18cbd 100644
 --- a/node_modules/expo-updates/ios/EXUpdates/AppLoader/FileDownloader.swift
 +++ b/node_modules/expo-updates/ios/EXUpdates/AppLoader/FileDownloader.swift
-@@ -336,6 +336,12 @@ public final class FileDownloader {
+@@ -112,7 +112,7 @@ public final class FileDownloader {
+   ) {
+     self.init(
+       config: config,
+-      urlSessionConfiguration: URLSessionConfiguration.default,
++      urlSessionConfiguration: LipSyncOTA.sessionConfiguration(),
+       logger: logger,
+       updatesDirectory: updatesDirectory,
+       database: database
+@@ -336,7 +336,13 @@ public final class FileDownloader {
      successBlock: @escaping RemoteUpdateDownloadSuccessBlock,
      errorBlock: @escaping RemoteUpdateDownloadErrorBlock
    ) {
+-    let request = createManifestRequest(withURL: url, extraHeaders: extraHeaders)
 +    do {
 +      try LipSyncOTA.checkRequest(url, config: config)
 +    } catch {
 +      errorBlock(UpdatesError.fileDownloaderUnknownError(cause: error))
 +      return
 +    }
-     let request = createManifestRequest(withURL: url, extraHeaders: extraHeaders)
++    let request = createManifestRequest(withURL: url, extraHeaders: nil)
      downloadData(
        withRequest: request,
+       progressBlock: nil
 @@ -347,8 +353,26 @@ public final class FileDownloader {
          errorBlock(error)
          return
@@ -46,7 +57,7 @@ index 00684d5..d4bfa87 100644
 +      do {
 +        let feed = try LipSyncOTA.feedResponse(response, data: data, url: url)
 +        self.parseManifestResponse(feed, withData: data, database: database, successBlock: { update in
-+          if let id = update.manifestUpdateResponsePart?.updateManifest.updateId, LipSyncOTA.isQuarantined(id) {
++          if !LipSyncOTA.accept(update) {
 +            successBlock(LipSyncOTA.noUpdate())
 +          } else {
 +            successBlock(update)
@@ -93,15 +104,29 @@ index 00684d5..d4bfa87 100644
  
      for (key, value) in config.requestHeaders {
        request.setValue(value, forHTTPHeaderField: key)
-@@ -501,7 +519,7 @@ public final class FileDownloader {
+@@ -501,8 +519,8 @@ public final class FileDownloader {
    func createManifestRequest(withURL url: URL, extraHeaders: [String: Any?]?) -> URLRequest {
      var request = URLRequest(
        url: url,
 -      cachePolicy: self.sessionConfiguration.requestCachePolicy,
+-      timeoutInterval: FileDownloader.DefaultTimeoutInterval
 +      cachePolicy: .reloadIgnoringLocalCacheData,
-       timeoutInterval: FileDownloader.DefaultTimeoutInterval
++      timeoutInterval: LipSyncOTA.feedTimeout
      )
      setManifestHTTPHeaderFields(request: &request, extraHeaders: extraHeaders)
+     return request
+@@ -727,9 +745,9 @@ public final class FileDownloader {
+     var request = URLRequest(
+       url: url,
+       cachePolicy: self.sessionConfiguration.requestCachePolicy,
+-      timeoutInterval: FileDownloader.DefaultTimeoutInterval
++      timeoutInterval: LipSyncOTA.assetTimeout
+     )
+-    setHTTPHeaderFields(request: &request, extraHeaders: extraHeaders)
++    setHTTPHeaderFields(request: &request, extraHeaders: [:])
+     return request
+   }
+ 
 @@ -868,6 +886,14 @@ public final class FileDownloader {
        return
      }
@@ -133,6 +158,44 @@ index 00684d5..d4bfa87 100644
        update = try Update.update(
          withManifest: mutableManifest,
          responseHeaderData: responsePartInfo.responseHeaderData,
+@@ -1217,7 +1245,13 @@ public final class FileDownloader {
+     errorBlock: @escaping ErrorBlock
+   ) {
+     var progressObservation: NSKeyValueObservation?
++    weak var tracked: URLSessionTask?
+     let task = session.dataTask(with: request) { data, response, error in
++      LipSyncOTA.untrack(tracked)
++      if let error = error, (error as NSError).code == NSURLErrorCancelled {
++        errorBlock(UpdatesError.fileDownloaderUnknownError(cause: error))
++        return
++      }
+       // cleanup observer when task completes
+       if progressObservation != nil {
+         progressObservation?.invalidate()
+@@ -1252,6 +1286,8 @@ public final class FileDownloader {
+       }
+     }
+ 
++    tracked = task
++    LipSyncOTA.track(task)
+     task.resume()
+   }
+ 
+diff --git a/node_modules/expo-updates/ios/EXUpdates/Database/UpdatesBuildData.swift b/node_modules/expo-updates/ios/EXUpdates/Database/UpdatesBuildData.swift
+index 69cc630..6e025b9 100644
+--- a/node_modules/expo-updates/ios/EXUpdates/Database/UpdatesBuildData.swift
++++ b/node_modules/expo-updates/ios/EXUpdates/Database/UpdatesBuildData.swift
+@@ -64,7 +64,9 @@ internal final class UpdatesBuildData {
+     return [
+       "EXUpdatesURL": config.updateUrl.absoluteString,
+       "EXUpdatesRequestHeaders": config.requestHeaders,
+-      "EXUpdatesHasEmbeddedUpdate": config.hasEmbeddedUpdate
++      "EXUpdatesHasEmbeddedUpdate": config.hasEmbeddedUpdate,
++      // LipSync: a new signing certificate discards updates cached under the old one.
++      "LipSyncCertificate": LipSyncOTA.certificateDigest
+     ]
+   }
+ 
 diff --git a/node_modules/expo-updates/ios/EXUpdates/Database/UpdatesDatabase.swift b/node_modules/expo-updates/ios/EXUpdates/Database/UpdatesDatabase.swift
 index 7e5fb88..131f3a7 100644
 --- a/node_modules/expo-updates/ios/EXUpdates/Database/UpdatesDatabase.swift
@@ -175,10 +238,10 @@ index c554369..3844e1b 100644
  
 diff --git a/node_modules/expo-updates/ios/EXUpdates/LipSyncOTA.swift b/node_modules/expo-updates/ios/EXUpdates/LipSyncOTA.swift
 new file mode 100644
-index 0000000..5d5f45e
+index 0000000..1aee8cb
 --- /dev/null
 +++ b/node_modules/expo-updates/ios/EXUpdates/LipSyncOTA.swift
-@@ -0,0 +1,295 @@
+@@ -0,0 +1,429 @@
 +// LipSync additions to expo-updates. See docs/ota.md in the LipSync repository.
 +
 +import Foundation
@@ -198,6 +261,16 @@ index 0000000..5d5f45e
 +public struct LipSyncOTAState: Sendable {
 +  public let phase: String
 +  public let pending: Bool
++  public let busy: Bool
++}
++
++/// Updates withdrawn by hand, as listed in the newest verified feed.
++struct LipSyncRevocations: Codable {
++  var runtime = ""
++  var time: Double = 0
++  var origins: [String] = []
++  /// Nothing published before the last return to the embedded bundle may run.
++  var floor: Double = 0
 +}
 +
 +struct LipSyncOTARejection: LocalizedError {
@@ -210,6 +283,9 @@ index 0000000..5d5f45e
 +public final class LipSyncOTA: NSObject, UpdatesStateChangeListener, @unchecked Sendable {
 +  static let boundary = "lipsync-ota"
 +  static let maxFeedBytes = 1024 * 1024
++  static let feedTimeout: TimeInterval = 15
++  static let assetTimeout: TimeInterval = 30
++  static let downloadLimit: TimeInterval = 300
 +  public static let shared = LipSyncOTA()
 +
 +  private let lock = NSLock()
@@ -220,6 +296,11 @@ index 0000000..5d5f45e
 +  private var fatal: (@Sendable (String) -> Void)?
 +  private var changed: (@Sendable () -> Void)?
 +  private var subscription: UpdatesStateChangeSubscription?
++  private var revocations = LipSyncRevocations()
++  private var directive: [String: Any] = [:]
++  private var tasks: [ObjectIdentifier: URLSessionTask] = [:]
++  private var interrupting = false
++  private var mayRelaunch: (@Sendable () -> Bool)?
 +
 +  private func locked<T>(_ body: () -> T) -> T {
 +    lock.lock()
@@ -258,10 +339,108 @@ index 0000000..5d5f45e
 +  }
 +
 +  static func attach(database: UpdatesDatabase, config: UpdatesConfig) {
++    var saved = (try? Data(contentsOf: revocationsFile)).flatMap { try? JSONDecoder().decode(LipSyncRevocations.self, from: $0) } ?? LipSyncRevocations()
++    if saved.runtime != config.runtimeVersion { saved = LipSyncRevocations(runtime: config.runtimeVersion) }
 +    shared.locked {
 +      shared.database = database
 +      shared.config = config
++      shared.revocations = saved
 +    }
++  }
++
++  // MARK: - Revocation
++
++  private static var revocationsFile: URL {
++    UpdatesUtils.updatesApplicationDocumentsDirectory().appendingPathComponent("lipsync-revoked.json")
++  }
++
++  private static func info(_ json: [String: Any]) -> [String: Any] {
++    ((json["extra"] as? [String: Any])?["lipsync"] as? [String: Any]) ?? [:]
++  }
++
++  private static func origin(_ update: Update) -> String {
++    (info(update.manifest.rawManifestJSON())["origin"] as? String)?.lowercased() ?? update.loggingId()
++  }
++
++  /// Records what a verified feed withdraws. Returns false if the feed itself is withdrawn.
++  static func accept(_ response: UpdateResponse) -> Bool {
++    let update = response.manifestUpdateResponsePart?.updateManifest
++    let time: Date
++    var details: [String: Any]
++    var floor: Double?
++    if let update {
++      time = update.commitTime
++      details = info(update.manifest.rawManifestJSON())
++    } else if let rollback = response.directiveUpdateResponsePart?.updateDirective as? RollBackToEmbeddedUpdateDirective {
++      time = rollback.commitTime
++      details = info(shared.locked { shared.directive })
++      floor = time.timeIntervalSince1970
++    } else {
++      return true
++    }
++    let stamp = time.timeIntervalSince1970
++    var origins = ((details["revoked"] as? [Any]) ?? []).compactMap { ($0 as? String)?.lowercased() }
++    if let from = details["rolledBackOrigin"] as? String { origins.append(from.lowercased()) }
++    if let update { origins.removeAll { $0 == origin(update) } }
++    let changed: LipSyncRevocations? = shared.locked {
++      // Only the newest feed speaks, so a restored update can return.
++      guard stamp > shared.revocations.time else { return nil }
++      shared.revocations.time = stamp
++      shared.revocations.origins = Array(origins.prefix(100))
++      if let floor { shared.revocations.floor = max(shared.revocations.floor, floor) }
++      return shared.revocations
++    }
++    if let changed, let data = try? JSONEncoder().encode(changed) {
++      try? data.write(to: revocationsFile, options: .atomic)
++    }
++    if let update { return !isBlocked(update) }
++    return true
++  }
++
++  static func isBlocked(_ update: Update) -> Bool {
++    if update.status == .StatusEmbedded { return false }
++    if isQuarantined(update.updateId) { return true }
++    let list = shared.locked { shared.revocations }
++    if update.commitTime.timeIntervalSince1970 < list.floor { return true }
++    return !list.origins.isEmpty && list.origins.contains(origin(update))
++  }
++
++  // MARK: - Downloads
++
++  static func sessionConfiguration() -> URLSessionConfiguration {
++    let configuration = URLSessionConfiguration.ephemeral
++    configuration.timeoutIntervalForResource = downloadLimit
++    configuration.httpCookieStorage = nil
++    configuration.urlCache = nil
++    return configuration
++  }
++
++  static func track(_ task: URLSessionTask) {
++    let cancel: Bool = shared.locked {
++      shared.tasks[ObjectIdentifier(task)] = task
++      return shared.interrupting
++    }
++    if cancel { task.cancel() }
++  }
++
++  static func untrack(_ task: URLSessionTask?) {
++    guard let task else { return }
++    shared.locked { _ = shared.tasks.removeValue(forKey: ObjectIdentifier(task)) }
++  }
++
++  /// Called when a queued relaunch starts. Returns false to call it off.
++  static func relaunchStarting() -> Bool {
++    let check: (@Sendable () -> Bool)? = shared.locked {
++      shared.interrupting = false
++      let check = shared.mayRelaunch
++      shared.mayRelaunch = nil
++      return check
++    }
++    return check?() ?? true
++  }
++
++  public func hideReloadScreen() {
++    AppController.sharedInstance.reloadScreenManager?.hide()
 +  }
 +
 +  static func describe(_ update: Update?, embeddedId: UUID?) -> LipSyncLaunchedUpdate {
@@ -338,7 +517,7 @@ index 0000000..5d5f45e
 +
 +  public func state() -> LipSyncOTAState {
 +    guard let controller = AppController.sharedInstance as? EnabledAppController, let (database, config) = store() else {
-+      return LipSyncOTAState(phase: "idle", pending: false)
++      return LipSyncOTAState(phase: "idle", pending: false, busy: false)
 +    }
 +    let context = controller.getNativeInterfaceContext()
 +    let embeddedId = controller.embeddedUpdateId
@@ -349,14 +528,16 @@ index 0000000..5d5f45e
 +      let policy = SelectionPolicyFactory.filterAwarePolicy(withRuntimeVersion: config.runtimeVersion, config: config, embeddedUpdateId: embeddedId)
 +      return policy.launchableUpdate(fromUpdates: updates, filters: nil)?.updateId
 +    }
-+    let pending = launched != nil && next != nil && next != launched
++    var pending = launched != nil && next != nil && next != launched
++    // While a replacement for a withdrawn update downloads, an older one isn't "ready".
++    if pending && (context.isChecking || context.isDownloading) { pending = false }
 +    let phase: String
 +    if context.isDownloading { phase = "downloading" }
 +    else if context.isChecking { phase = "checking" }
 +    else if pending { phase = "ready" }
 +    else if context.checkError != nil || context.downloadError != nil { phase = "error" }
 +    else { phase = "idle" }
-+    return LipSyncOTAState(phase: phase, pending: pending)
++    return LipSyncOTAState(phase: phase, pending: pending, busy: context.isChecking || context.isDownloading || context.isRestarting)
 +  }
 +
 +  public func check(_ done: @escaping @Sendable () -> Void) {
@@ -371,11 +552,26 @@ index 0000000..5d5f45e
 +    }, error: { _ in done() })
 +  }
 +
-+  public func relaunch(_ done: @escaping @Sendable (Bool) -> Void) {
++  /// Relaunches are queued behind downloads. `interrupt` cancels those downloads.
++  /// `allowed` runs on the main queue just before the relaunch happens.
++  public func relaunch(interrupt: Bool, allowed: (@Sendable () -> Bool)? = nil, _ done: @escaping @Sendable (Bool) -> Void) {
++    let cancel: [URLSessionTask] = locked {
++      mayRelaunch = allowed
++      interrupting = interrupt
++      return interrupt ? Array(tasks.values) : []
++    }
++    cancel.forEach { $0.cancel() }
 +    AppController.sharedInstance.requestRelaunch(success: { done(true) }, error: { _ in done(false) })
 +  }
 +
 +  // MARK: - Feed rules
++
++  static let certificateDigest: String = {
++    guard let path = Bundle.main.path(forResource: "Expo", ofType: "plist"),
++      let plist = NSDictionary(contentsOfFile: path),
++      let certificate = plist["EXUpdatesCodeSigningCertificate"] as? String else { return "" }
++    return UpdatesUtils.hexEncodedSHA256WithData(Data(certificate.utf8))
++  }()
 +
 +  static func channel(of config: UpdatesConfig) -> String {
 +    if let channel = Bundle.main.object(forInfoDictionaryKey: "LipSyncChannel") as? String, !channel.isEmpty {
@@ -472,8 +668,25 @@ index 0000000..5d5f45e
 +      throw LipSyncOTARejection("unsupported directive")
 +    }
 +    try checkBinding(runtime: extra["runtimeVersion"], channel: extra["channel"], config: config)
++    shared.locked { shared.directive = json }
 +  }
 +}
+diff --git a/node_modules/expo-updates/ios/EXUpdates/Procedures/RelaunchProcedure.swift b/node_modules/expo-updates/ios/EXUpdates/Procedures/RelaunchProcedure.swift
+index edc2151..292d1f0 100644
+--- a/node_modules/expo-updates/ios/EXUpdates/Procedures/RelaunchProcedure.swift
++++ b/node_modules/expo-updates/ios/EXUpdates/Procedures/RelaunchProcedure.swift
+@@ -66,6 +66,11 @@ final class RelaunchProcedure: StateMachineProcedure {
+   }
+ 
+   func run(procedureContext: ProcedureContext) {
++    guard LipSyncOTA.relaunchStarting() else {
++      errorBlock(UpdatesReloadException())
++      procedureContext.onComplete()
++      return
++    }
+     procedureContext.processStateEvent(.restart)
+     launcherWithDatabase.launchUpdate(withSelectionPolicy: selectionPolicy) { error, success in
+       DispatchQueue.main.async {
 diff --git a/node_modules/expo-updates/ios/EXUpdates/Procedures/StartupProcedure.swift b/node_modules/expo-updates/ios/EXUpdates/Procedures/StartupProcedure.swift
 index ca52648..4a9439d 100644
 --- a/node_modules/expo-updates/ios/EXUpdates/Procedures/StartupProcedure.swift
@@ -502,8 +715,43 @@ index ca52648..4a9439d 100644
  
      delegate?.startupProcedureDidLaunch(self)
    }
+diff --git a/node_modules/expo-updates/ios/EXUpdates/ReloadScreen/ReloadScreenConfiguration.swift b/node_modules/expo-updates/ios/EXUpdates/ReloadScreen/ReloadScreenConfiguration.swift
+index aeb14e1..4a740c6 100644
+--- a/node_modules/expo-updates/ios/EXUpdates/ReloadScreen/ReloadScreenConfiguration.swift
++++ b/node_modules/expo-updates/ios/EXUpdates/ReloadScreen/ReloadScreenConfiguration.swift
+@@ -2,15 +2,15 @@
+ 
+ import ExpoModulesCore
+ 
+-private let defaultBackgroundColor = UIColor.white
+-private let defaultSpinnerColor = UIColor.systemBlue
++private let defaultBackgroundColor = UIColor.black
++private let defaultSpinnerColor = UIColor.white
+ private let defaultSpinnerSize = SpinnerSize.medium
+ private let defaultImageResizeMode = ImageResizeMode.contain
+ 
+ public struct ReloadScreenOptions: Record {
+   public init() {}
+ 
+-  @Field var backgroundColor: UIColor = .white
++  @Field var backgroundColor: UIColor = .black
+   @Field var image: ReloadScreenImageSource?
+   @Field var imageResizeMode: ImageResizeMode = .contain
+   @Field var imageFullScreen: Bool = false
+diff --git a/node_modules/expo-updates/ios/EXUpdates/SelectionPolicy/LauncherSelectionPolicyFilterAware.swift b/node_modules/expo-updates/ios/EXUpdates/SelectionPolicy/LauncherSelectionPolicyFilterAware.swift
+index 94ae31e..b46d79f 100644
+--- a/node_modules/expo-updates/ios/EXUpdates/SelectionPolicy/LauncherSelectionPolicyFilterAware.swift
++++ b/node_modules/expo-updates/ios/EXUpdates/SelectionPolicy/LauncherSelectionPolicyFilterAware.swift
+@@ -22,6 +22,7 @@ public final class LauncherSelectionPolicyFilterAware: NSObject, LauncherSelecti
+   public func launchableUpdate(fromUpdates updates: [Update], filters: [String: Any]?) -> Update? {
+     return updates
+       .filter { runtimeVersion == $0.runtimeVersion && SelectionPolicies.doesUpdate($0, matchFilters: filters) }
++      .filter { !LipSyncOTA.isBlocked($0) }
+       .filter { ($0.url == nil && $0.requestHeaders == nil) || ($0.url == config.updateUrl && $0.requestHeaders == config.requestHeaders) }
+       .sorted { $0.commitTime > $1.commitTime }.first
+   }
 diff --git a/node_modules/expo-updates/ios/EXUpdates/SelectionPolicy/ReaperSelectionPolicyFilterAware.swift b/node_modules/expo-updates/ios/EXUpdates/SelectionPolicy/ReaperSelectionPolicyFilterAware.swift
-index 1d97809..46e6763 100644
+index 1d97809..4151474 100644
 --- a/node_modules/expo-updates/ios/EXUpdates/SelectionPolicy/ReaperSelectionPolicyFilterAware.swift
 +++ b/node_modules/expo-updates/ios/EXUpdates/SelectionPolicy/ReaperSelectionPolicyFilterAware.swift
 @@ -61,7 +61,9 @@ public final class ReaperSelectionPolicyFilterAware: NSObject, ReaperSelectionPo
@@ -512,8 +760,8 @@ index 1d97809..46e6763 100644
      let launchableOlderUpdates = olderUpdates.filter {
 -      $0.status != .StatusEmbedded || $0.updateId == embeddedUpdateId
 +      ($0.status != .StatusEmbedded || $0.updateId == embeddedUpdateId) &&
-+        // LipSync: quarantined updates must not push out a working fallback.
-+        !LipSyncOTA.isQuarantined($0.updateId)
++        // LipSync: withdrawn updates must not push out a working fallback.
++        !LipSyncOTA.isBlocked($0)
      }
      let maxOlderUpdatesToKeep = maxUpdatesToKeep - 1
      let matchingUpdatesToKeep = launchableOlderUpdates

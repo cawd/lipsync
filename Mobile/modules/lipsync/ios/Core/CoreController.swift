@@ -107,13 +107,16 @@ final class CoreController {
         publish()
     }
 
+    func unsuspend() {
+        guard suspended else { return }
+        suspended = false
+        listening = false
+        schedule()
+    }
+
     func attach(_ id: UUID, emit: @escaping (String, [String: Any]) -> Void) {
         if owner != nil { scriptDetached() }
-        if suspended {
-            suspended = false
-            listening = false
-            schedule()
-        }
+        unsuspend()
         owner = id
         self.emit = emit
     }

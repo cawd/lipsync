@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const http = require('http');
 const { execFileSync } = require('child_process');
 const S = require('../lib/settings.cjs');
 const build = require('../lib/build.cjs');
@@ -25,7 +26,7 @@ const requests = [];
 const store = server.testStore(env);
 const ctx = { store, signer: (c) => server.testSigner(c, env), cert: (c) => server.testSigner(c, env).cert, log: console.log };
 const feed = () => new Channel(ctx, channel, S.readRuntime().runtime).load();
-let docs, support, update;
+let docs, support, update, stall = false;
 
 function exportProbe() {
   const { mobile } = S.layout();
@@ -61,7 +62,19 @@ const clear = () => { for (const f of fs.readdirSync(docs)) if (f.startsWith('pr
 async function launch(extra = {}) {
   stop();
   clear();
-  simctl(['launch', udid, bundleId], extra);
+  simctl(['launch', udid, bundleId], { SIMCTL_CHILD_LIPSYNC_OTA_DEADLINE: '6', ...extra });
+}
+const proven = (entry) => until('trial to pass', () => (guard().proven || []).includes(entry.id) && !guard().trial, 15000);
+async function fetchAndLaunch(entry) {
+  assert.strictEqual((await command('check')).state, 'ready');
+  await launch();
+  return running(entry);
+}
+/** Fails the running update on demand and waits for the next launch. */
+async function failNow() {
+  clear();
+  fs.writeFileSync(path.join(docs, 'probe-command'), 'fatal');
+  return (await launched(() => true, 'a relaunch')).status;
 }
 const launched = (test, what) => until(what, () => { const l = json(path.join(docs, 'probe-launch.json')); return l && test(l.status) ? l : null; });
 const running = (entry) => launched((s) => s.updateId === entry.id, `update "${entry.info.message}"`);
@@ -93,8 +106,13 @@ async function main() {
   update = exportProbe();
   assert(update.assets.length > 0, 'probe has an asset');
   const all = [];
-  const http = server.createServer(env, (line) => { requests.push(line); all.push(line); });
-  await new Promise((r, j) => http.once('error', j).listen(S.testPort(env), '127.0.0.1', r));
+  const inner = server.createServer(env, (line) => { requests.push(line); all.push(line); });
+  const web = http.createServer((req, res) => {
+    if (Object.keys(req.headers).some((h) => /^expo-(current|embedded|requested|recent|extra)/.test(h))) all.push(`LEAKED ${Object.keys(req.headers)}`);
+    if (stall) { requests.push(`stalled ${req.url}`); return; }
+    inner.emit('request', req, res);
+  });
+  await new Promise((r, j) => web.once('error', j).listen(S.testPort(env), '127.0.0.1', r));
   try { simctl(['uninstall', udid, bundleId]); } catch { /* fresh */ }
   simctl(['install', udid, app]);
   const home = simctl(['get_app_container', udid, bundleId, 'data']);
@@ -159,6 +177,14 @@ async function main() {
     one = entry;
   });
 
+  await step('a proven update survives a stray error', async () => {
+    await proven(one);
+    const status = await failNow();
+    assert.strictEqual(status.updateId, one.id);
+    assert.strictEqual(status.rolledBackFrom, null);
+    assert(!guard().quarantined.includes(one.id));
+  });
+
   for (const mode of ['crash-load', 'crash-render', 'crash-late', 'fatal', 'silent']) {
     await step(`${mode} update rolls back`, async () => {
       const bad = publish(mode, mode);
@@ -171,6 +197,20 @@ async function main() {
     });
   }
 
+  await step('recovery does not wait for a stalled download', async () => {
+    const bad = publish('stalled', 'silent');
+    assert.strictEqual((await command('check')).state, 'ready');
+    stall = true;
+    await launch({ SIMCTL_CHILD_LIPSYNC_OTA_DEADLINE: '2' });
+    const start = Date.now();
+    await running(one);
+    stall = false;
+    web.closeAllConnections();
+    assert(requests.some((q) => q.startsWith('stalled')), 'a download was stalled');
+    assert(Date.now() - start < 14000, 'recovered before the network timeout');
+    assert(guard().quarantined.includes(bad.id));
+  });
+
   await step('two launches killed in the foreground roll back', async () => {
     const bad = publish('killed', 'silent');
     assert.strictEqual((await command('check')).state, 'ready');
@@ -179,12 +219,30 @@ async function main() {
     assert.strictEqual((await running(one)).status.rolledBackFrom, bad.id);
   });
 
+  await step('local fallback skips an update rolled back by hand', async () => {
+    const withdrawn = publish('withdrawn');
+    await fetchAndLaunch(withdrawn);
+    const { entry } = feed().rollback();
+    await fetchAndLaunch(entry);
+    assert.strictEqual((await failNow()).updateId, one.id);
+    await launch();
+    await running(one);
+  });
+
   await step('rollback to embedded', async () => {
     feed().rollback({ embedded: true });
     assert.strictEqual((await command('check')).state, 'ready');
     await launch();
     await embedded();
     assert.strictEqual((await settled()).state, 'idle');
+  });
+
+  await step('local fallback respects a rollback to embedded', async () => {
+    const bad = publish('after embedded', 'crash-render');
+    assert.strictEqual((await command('check')).state, 'ready');
+    await launch();
+    const { status } = await launched((s) => s.rolledBackFrom === bad.id, 'fallback');
+    assert.strictEqual(status.embedded, true);
   });
 
   await step('failing embedded bundle keeps the app alive and recovers', async () => {
@@ -196,17 +254,28 @@ async function main() {
     assert(simctl(['spawn', udid, 'launchctl', 'list']).includes(bundleId), 'app is still running');
     if (process.env.LIPSYNC_OTA_SHOT) simctl(['io', udid, 'screenshot', process.env.LIPSYNC_OTA_SHOT]);
     const fix = publish('fix');
-    await launch();
-    await embedded();
-    assert.strictEqual((await settled()).state, 'ready');
+    fs.writeFileSync(path.join(docs, 'probe-embedded'), 'crash-render');
     await launch();
     await running(fix);
   });
 
-  assert(!all.some((r) => r.includes('LEAKED')), 'no identifying headers');
+  await step('scripts/ota publish delivers the real app', async () => {
+    const cli = () => execFileSync(process.execPath, [path.join(__dirname, '../cli.cjs'), 'publish', channel, '--test', '--force', '-m', 'real app'],
+      { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    cli();
+    const real = feed().current;
+    assert.strictEqual(real.info.message, 'real app');
+    assert(real.info.content, 'built through the Hermes wrapper');
+    assert.strictEqual((await command('check')).state, 'ready');
+    await launch({ SIMCTL_CHILD_LIPSYNC_OTA_DEADLINE: '20' });
+    await until('the real app to launch', () => guard().trial?.id === real.id);
+    await until('the real app to pass its trial', () => (guard().proven || []).includes(real.id), 45000);
+  });
+
+  assert.deepStrictEqual(all.filter((r) => r.includes('LEAKED')), [], 'no identifying headers');
   stop();
-  http.close();
-  http.closeAllConnections();
+  web.close();
+  web.closeAllConnections();
   console.log('All OTA end-to-end checks passed');
 }
 

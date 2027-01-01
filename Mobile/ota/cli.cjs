@@ -51,6 +51,7 @@ const CHECKLIST = `Before releasing an iPhone update (Apple DPLA 3.3.1(B), App R
   [ ] It never evaluates remote or Mac-supplied strings as code.
   [ ] It has no hidden switches that change behavior for App Review.
   [ ] Data it stores can still be read by older versions.
+  [ ] Messages to the Mac stay within what the pairing consent text discloses.
 `;
 
 const log = (line = '') => console.log(line);

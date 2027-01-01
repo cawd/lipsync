@@ -7,9 +7,16 @@ private final class WeakModule: @unchecked Sendable {
 }
 
 public final class LipSyncUpdatesModule: Module {
+    /// The launch this runtime belongs to.
+    private var generation = 0
+
     public func definition() -> ModuleDefinition {
         Name("LipSyncUpdates")
         Events("onStatus")
+
+        OnCreate {
+            self.generation = LaunchGeneration.shared.current
+        }
 
         OnStartObserving("onStatus") {
             let target = WeakModule(self)
@@ -28,12 +35,12 @@ public final class LipSyncUpdatesModule: Module {
             UpdatesStatusBox.shared.snapshot.dictionary
         }
         Function("markHealthy") {
-            let generation = LaunchGeneration.shared.current
+            let generation = self.generation
             DispatchQueue.main.async { UpdatesCoordinator.shared.markHealthy(generation: generation) }
         }
         Function("reportFatal") { (message: String) in
             let message = String(message.prefix(2000))
-            let generation = LaunchGeneration.shared.current
+            let generation = self.generation
             DispatchQueue.main.async { UpdatesCoordinator.shared.reportFatal(message, generation: generation) }
         }
         AsyncFunction("check") { (promise: Promise) in
