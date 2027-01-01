@@ -73,3 +73,17 @@ test('settings and runtime are validated', () => {
   assert.throws(() => S.readRuntime(root({ runtime: { runtime: 1, fingerprint: 'zz' } })), /hex/);
   assert.throws(() => S.readRuntime({ LIPSYNC_OTA_ROOT: temp() }), /Cannot read/);
 });
+
+test('replacing a recorded key needs a new runtime', () => {
+  const env = root({ certs: ['lab'] });
+  const keys = S.keyIds(env);
+  assert.ok(S.hasCertificates(env));
+  write(S.layout(env).runtime, JSON.stringify({ runtime: 3, fingerprint: 'a'.repeat(64), keys, accepted: [{ fingerprint: 'b'.repeat(64), reason: 'r' }] }));
+  assert.deepEqual(S.compatible(S.readRuntime(env)), ['a'.repeat(64), 'b'.repeat(64)]);
+  write(S.certPath('release', env), keypair('release').certPem);
+  assert.deepEqual(S.rotatedKeys(S.readRuntime(env), env), []);
+  write(S.certPath('lab', env), keypair('other').certPem);
+  assert.deepEqual(S.rotatedKeys(S.readRuntime(env), env), ['lab']);
+  assert.throws(() => S.updatesConfig('lab', {}, env), /--bump/);
+  assert.throws(() => S.readRuntime(root({ runtime: { runtime: 1, fingerprint: '', accepted: ['x'] } })), /accepted/);
+});

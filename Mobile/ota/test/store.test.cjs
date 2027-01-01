@@ -45,7 +45,9 @@ test('feeds live on a prerelease that is never latest', () => {
   p.gh.set(st);
   store().list('lab');
   assert.ok(verbs(p).includes('release edit ota-lab -R o/r --prerelease --latest=false'));
-  p.gh.set({ apiError: true });
+  p.gh.set({ immutable: true });
+  assert.throws(() => store().list('lab'), /immutable/);
+  p.gh.set({ immutable: false, apiError: true });
   assert.throws(() => store().list('lab'), /Cannot read ota-lab/);
 });
 

@@ -18,6 +18,11 @@ class DirStore {
     const dir = this.folder(ch);
     return fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => !n.startsWith('.')) : [];
   }
+  /** SHA-256 of each stored file, where known. */
+  digests(ch) {
+    const { createHash } = require('crypto');
+    return new Map(this.list(ch).filter((n) => /^[0-9a-f]{64}\./.test(n)).map((n) => [n, createHash('sha256').update(this.get(ch, n)).digest('hex')]));
+  }
   get(ch, name) {
     const file = path.join(this.folder(ch), name);
     return fs.existsSync(file) ? fs.readFileSync(file) : null;
@@ -81,6 +86,7 @@ class GitHubStore {
       fail(`Cannot read ${tag(ch)} in ${this.repo}: ${result.stderr}`);
     }
     const release = JSON.parse(result.text);
+    if (release.immutable) fail(`${tag(ch)} in ${this.repo} is immutable. Turn off immutable releases in that repository and delete ${tag(ch)}.`);
     if (!release.prerelease) {
       // Keep the Mac download link, which follows the latest release, intact.
       this.gh(['release', 'edit', tag(ch), '-R', this.repo, '--prerelease', '--latest=false']);
@@ -99,10 +105,17 @@ class GitHubStore {
     const id = this.release(ch);
     if (!id) return [];
     const { text } = this.gh(['api', '--paginate', `repos/${this.repo}/releases/${id}/assets?per_page=100`,
-      '--jq', '.[] | {id, name, state} | @json']);
+      '--jq', '.[] | {id, name, state, digest} | @json']);
     return text.split('\n').filter(Boolean).map((line) => JSON.parse(line));
   }
-  list(ch) { return this.assets(ch).filter((a) => a.state === 'uploaded').map((a) => a.name); }
+  list(ch) {
+    this.listed = { ...this.listed, [ch]: this.assets(ch).filter((a) => a.state === 'uploaded') };
+    return this.listed[ch].map((a) => a.name);
+  }
+  digests(ch) {
+    const list = this.listed?.[ch] || this.assets(ch);
+    return new Map(list.filter((a) => /^sha256:/.test(a.digest || '')).map((a) => [a.name, a.digest.slice(7)]));
+  }
 
   download(asset) {
     if (!this.cache.has(asset.id)) {
@@ -200,6 +213,7 @@ class PublicStore extends DirStore {
         if (batch.length < 100) break;
       }
     }
+    this.present = new Set([...(this.present || []), ...assets.map((a) => `${ch}/${a.name}`)]);
     const wanted = assets.map((a) => a.name)
       .filter((n) => n === `manifest-${rv}.multipart` || (n.startsWith(`history-${rv}-`) && /^[\w.-]+$/.test(n)));
     await Promise.all(wanted.map(async (name) => {
@@ -209,6 +223,8 @@ class PublicStore extends DirStore {
     }));
     return this;
   }
+  has(ch, name) { return !!this.present?.has(`${ch}/${name}`); }
+  digests() { return new Map(); }
   put() {}
   replace() {}
   remove() {}

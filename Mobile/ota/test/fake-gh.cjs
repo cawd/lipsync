@@ -63,7 +63,7 @@ if (args[0] === 'api') {
   if ((m = /releases\/tags\/(.+)$/.exec(url))) {
     if (state.apiError) die('gh: Server Error (HTTP 500)');
     const r = byTag(m[1]) || die('gh: Not Found (HTTP 404)');
-    out({ id: r.id, prerelease: r.prerelease }); process.exit(0);
+    out({ id: r.id, prerelease: r.prerelease, immutable: !!state.immutable }); process.exit(0);
   }
   if ((m = /releases\/(\d+)\/assets/.exec(url))) {
     out(state.releases.find((r) => r.id === Number(m[1])).assets.map((a) => JSON.stringify(a) + '\n').join(''));

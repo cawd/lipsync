@@ -17,7 +17,9 @@ test('help and usage errors', () => {
   fails(p.ota(['nope']), /Unknown command/);
   fails(p.ota(['publish']), /Name a channel/);
   fails(p.ota(['publish', 'beta']), /Unknown channel/);
-  fails(p.ota(['status', '--dry-run']), /--dry-run only/);
+  fails(p.ota(['status', '--dry-run']), /does not apply/);
+  fails(p.ota(['rollback', 'release', 'embedded']), /Unexpected argument/);
+  fails(p.ota(['publish', 'lab', '--to', 'abcd']), /does not apply/);
   fails(p.ota(['publish', 'lab', '--runtime', '5']), /runtime 1/);
   fails(p.ota(['publish', 'lab', '--extra', '{"kind":1}']), /cannot set/);
   fails(p.ota(['rollback', 'lab', '--embedded', '--to', 'abcd']), /Choose/);
@@ -56,10 +58,24 @@ test('fingerprint --record, --check and --bump', () => {
   assert.match(p.ok(['fingerprint', '--check']), /matches runtime 1/);
   fails(p.ota(['fingerprint', '--bump']), /has not changed/);
   p.file('Shared/Core.swift', 'changed');
+  assert.match(p.ok(['fingerprint', '--check']), /warning: Native code changed[\s\S]*changed {2}Shared\/Core\.swift/);
+  fails(p.ota(['fingerprint', '--check', '--strict']), /Native code changed/);
+  p.ok(['fingerprint', '--record']);
+  p.file('Mobile/certs/lab.crt', keypair('lab').certPem);
+  p.ok(['fingerprint', '--record']);
+  assert.ok(p.runtime().keys.lab);
+  p.file('Shared/Core.swift', 'changed more');
   fails(p.ota(['fingerprint', '--check']), /Native code changed/);
   fails(p.ota(['fingerprint', '--record']), /--bump/);
+  const before = p.runtime().fingerprint;
+  p.ok(['fingerprint', '--accept-compatible', 'additive']);
+  assert.deepEqual(p.runtime().accepted, [{ fingerprint: before, reason: 'additive' }]);
+  p.file('Mobile/certs/lab.crt', keypair('other').certPem);
+  fails(p.ota(['fingerprint', '--check']), /signing key changed/);
+  fails(p.ota(['fingerprint', '--record', '--force']), /signing key changed/);
   p.ok(['fingerprint', '--bump']);
   assert.equal(p.runtime().runtime, 2);
+  assert.equal(p.runtime().accepted, undefined);
   p.file('Shared/Core.swift', 'again');
   p.ok(['fingerprint', '--record', '--force']);
   assert.equal(p.runtime().runtime, 2);
@@ -84,58 +100,75 @@ test('local publish, promote, rollback and status', () => {
   assert.equal(first.info.message, '', 'commit subjects stay private');
   assert.equal(first.info.version, '1.0.0');
   assert.match(p.ok(['publish', 'lab', '--local']), /Nothing to publish/);
-  p.ok(['promote', '--local', '-y']);
+  fails(p.ota(['promote', '--local']), /Add --yes/);
+  assert.ok(p.ok(['promote', '--local', '-y']).includes(first.id));
   p.file('Mobile/src/App.tsx', 'export default 2;');
   fails(p.ota(['publish', 'lab', '--local']), /--allow-dirty/);
   fails(p.ota(['publish', 'release', '--local', '--allow-dirty']), /Commit your changes/);
   p.ok(['publish', 'lab', '--local', '--allow-dirty', '-m', 'second']);
   fails(p.ota(['promote', '--local']), /uncommitted/);
   p.ok(['rollback', 'lab', '--local']);
-  assert.match(p.ok(['rollback', 'release', '--local']), /returning to the embedded/);
+  fails(p.ota(['publish', 'lab', '--local', '--allow-dirty']), /was rolled back/);
+  p.gh.drop('ota-lab', 'manifest-lab-1.multipart');
+  assert.match(p.ok(['rollback', 'lab', '--local']), /Finished the interrupted rollback/);
+  assert.match(p.ok(['rollback', 'release', '--local', '-y']), /returning to the embedded/);
   const status = p.ok(['status']);
   assert.match(status, /release-1:\n {2}\* .*embedded/);
   assert.match(status, /lab-1:\n {2}\* .*rollback[\s\S]*second/);
   p.file('Shared/Core.swift', 'changed');
   p.commit();
   fails(p.ota(['publish', 'lab', '--local']), /Native code changed/);
+  p.git('checkout', '-q', '-b', 'side');
+  p.commit();
+  fails(p.ota(['publish', 'release', '--local', '-y']), /not on main/);
 });
 
 test('commands dispatch to GitHub Actions by default', () => {
-  const p = project();
+  const p = recorded(project());
   p.git('remote', 'add', 'origin', p.root);
   const sent = () => p.gh.calls().filter((c) => c.args[1] === 'run').at(-1).args.join(' ');
   p.gh.set({ runUrl: 'https://github.com/o/src/actions/runs/77\n' });
-  p.ok(['publish', 'release', '-m', 'hi']);
+  fails(p.ota(['publish', 'release']), /Add --yes/);
+  p.ok(['publish', 'release', '-y', '-m', 'hi']);
   assert.equal(sent(), 'workflow run ota.yml -R o/src --ref main -f action=publish -f channel=release -f publish=true -f runtime=1 -f message=hi');
   assert.ok(p.gh.calls().some((c) => c.args[1] === 'watch' && c.args[2] === '77'));
   p.ok(['rollback', 'lab', '--embedded', '--runtime', '4']);
   assert.match(sent(), /action=rollback -f channel=lab -f publish=true -f runtime=4 -f target=embedded/);
-  p.ok(['promote', '--id', 'abcd']);
-  assert.match(sent(), /action=promote -f channel=release .*target=abcd/);
+
+  p.ok(['publish', 'lab', '--local', '-m', 'tested']);
+  const lab = feed.decode(p.gh.asset('ota-lab', 'manifest-lab-1.multipart'));
+  const shown = p.ok(['promote', '-y', '--force']);
+  assert.ok(shown.includes(lab.id) && shown.includes(lab.info.commit) && shown.includes('tested'));
+  assert.ok(sent().endsWith(`-f action=promote -f channel=release -f publish=true -f runtime=1 -f force=true -f target=${lab.id}`));
+
   p.gh.set({ step: 'skipped' });
   fails(p.ota(['rollback', 'lab']), /setup is incomplete/);
   p.gh.set({ step: 'success', watchFails: true });
   fails(p.ota(['rollback', 'lab']), /run failed/);
   p.gh.set({ watchFails: false });
-  fails(p.ota(['publish', 'lab', '--remote', '--force']), /--local/);
+  fails(p.ota(['publish', 'lab', '--remote', '--allow-dirty']), /--local/);
 
-  p.git('update-ref', 'refs/remotes/origin/main', 'HEAD');
   p.git('checkout', '-q', '-b', 'feature');
-  fails(p.ota(['publish', 'release']), /come from main/);
+  p.file('Mobile/src/App.tsx', 'export default 3;');
+  p.commit();
+  fails(p.ota(['publish', 'release', '-y']), /come from main/);
   p.ok(['publish', 'lab']);
   assert.match(sent(), /--ref feature/);
+  p.ok(['publish', 'lab', '--local']);
+  fails(p.ota(['promote', '-y']), /not on main/);
+
   p.git('checkout', '-q', 'main');
-  p.file('Mobile/runtime.json', '{"runtime":2,"fingerprint":""}');
+  p.file('Mobile/runtime.json', JSON.stringify({ ...p.runtime(), runtime: 2 }));
   p.commit();
-  p.git('update-ref', 'refs/remotes/origin/main', 'HEAD');
-  p.git('checkout', '-q', 'feature');
-  p.ok(['publish', 'release']);
-  assert.match(sent(), /--ref feature .*runtime=1/);
+  p.git('checkout', '-q', '-b', 'ota-runtime-1', 'feature');
+  p.ok(['publish', 'release', '-y']);
+  assert.match(sent(), /--ref ota-runtime-1 .*runtime=1/);
 
   p.gh.set({ noWorkflow: true });
   fails(p.ota(['rollback', 'lab', '--remote']), /not on the default branch/);
+  fails(p.ota(['rollback', 'release', '-y']), /add --local/);
   p.gh.set({ down: true });
-  fails(p.ota(['publish', 'release', '--remote']), /gh auth login.*ota-v/);
+  fails(p.ota(['publish', 'release', '--remote', '-y']), /gh auth login.*ota-v/);
 });
 
 test('preflight skips absent setup and fails on wrong setup', () => {
@@ -152,22 +185,25 @@ test('preflight skips absent setup and fails on wrong setup', () => {
   p.ok(['preflight', 'release', '--action', 'promote', '--soft'], ci(p, secrets));
   assert.equal(fs.readFileSync(out(p), 'utf8'), 'ready=true\n');
   assert.ok(p.gh.calls().every((c) => c.token === 'tok' && !c.key));
-  assert.match(p.ok(['preflight', 'release', '--soft'], ci(p, secrets)), /recorded fingerprint/);
+  assert.match(p.ok(['preflight', 'release', '--soft', '--auto'], ci(p, secrets)), /recorded fingerprint/);
+  fails(p.ota(['preflight', 'release', '--soft'], ci(p, secrets)), /recorded fingerprint/);
   fails(p.ota(['preflight', 'release', '--action', 'rollback', '--soft'], ci(p, { ...secrets, OTA_PRIVATE_KEY: keypair('lab').privatePem })), /does not match/);
   fails(p.ota(['preflight', 'lab', '--action', 'promote']), /goes to release/);
   p.gh.set({ repo: null });
-  assert.match(p.ok(['preflight', 'release', '--action', 'rollback', '--soft'], ci(p, secrets)), /Cannot reach o\/r/);
+  assert.match(p.ok(['preflight', 'release', '--action', 'rollback', '--soft', '--auto'], ci(p, secrets)), /Cannot reach o\/r/);
+  fails(p.ota(['preflight', 'release', '--action', 'rollback', '--soft'], ci(p, secrets)), /Cannot reach o\/r/);
 });
 
 test('the CI steps run a tagged release end to end', () => {
   const p = recorded(project());
-  p.git('update-ref', 'refs/remotes/origin/main', 'HEAD');
   const env = { GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/tags/ota-v1.2.3', GITHUB_REF_NAME: 'ota-v1.2.3', GITHUB_OUTPUT: path.join(p.base, 'out') };
   p.ok(['ci-plan'], env);
-  assert.equal(fs.readFileSync(env.GITHUB_OUTPUT, 'utf8'), 'action=publish\nchannel=release\npublish=true\n');
+  assert.equal(fs.readFileSync(env.GITHUB_OUTPUT, 'utf8'), 'action=publish\nchannel=release\npublish=true\nauto=false\n');
+  p.ok(['ci-build'], env);
   fails(p.ota(['ci-run'], env), /No release signing key/);
   p.ok(['ci-run'], { ...env, OTA_PRIVATE_KEY: keypair('release').privatePem, RELEASES_TOKEN: 'tok' });
   assert.equal(feed.decode(p.gh.asset('ota-release', 'manifest-release-1.multipart'), keypair('release').cert).info.version, '1.2.3');
+  p.git('checkout', '-q', '-b', 'off');
   p.commit('off main');
   fails(p.ota(['ci-plan'], env), /from main/);
 });
