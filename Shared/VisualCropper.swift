@@ -138,16 +138,15 @@ struct VisualCropper {
         if let previous, previous.generation == generation,
            (0...0.09).contains(time - previous.time),
            distance(previous.eyeAxis, axis) < span * 0.2 {
-            // The reference smooths over nine face boxes including future
-            // frames. Filter only the size and center relative to the eyes
-            // here, so head motion stays current without buffering images.
+            // Filter only the size and center relative to the eyes, so head
+            // motion stays current without buffering future frames.
             box = previous.relativeBox + (box - previous.relativeBox) * 0.2
             lipAxis = (axis + previous.eyeAxis) * 0.5
         }
         let alignment = Alignment(time: time, generation: generation, eyeAxis: axis, relativeBox: box)
         let center = eyes + (x * box.x + y * box.y) * span
         let scale = Self.format.faceScale * box.z * span / Self.format.faceFrame
-        // The reference mouth crop uses an inter-eye distance of 54.3 px.
+        // Scale the mouth crop to a fixed inter-eye distance in pixels.
         // A closed mouth is a valid articulation, so never gate on lip gap.
         return (Patch(center: center, step: x * scale), Patch(center: mouth, step: lipAxis / Self.format.lipEyeDistance), alignment)
     }
@@ -222,14 +221,14 @@ struct VisualCropper {
 
         func sample(_ plane: UnsafePointer<UInt8>, width: Int, height: Int, stride: Int,
                     into out: UnsafeMutableBufferPointer<UInt8>, face: Bool) {
-            // Mirror the reference face sampler's half-resolution pass without
-            // making a second sensor-sized image. Keep lips at native detail.
+            // Sample large face crops at half resolution without making a
+            // second sensor-sized image. Keep lips at native detail.
             let reduce = face && length_squared(step) >= 4 && width >= 4 && height >= 4
             let scale = reduce ? 2 : 1
             let columns = width / scale, rows = height / scale
             let start = face ? 0 : side * side
-            // dual_crops.swift uses offsets -44..<44. MouthCropper samples
-            // around the midpoint between pixels 43 and 44.
+            // Face samples use offsets -44..<44. Lip samples are centered
+            // on the midpoint between pixels 43 and 44.
             let half = Float(face ? side : side - 1) * 0.5
             let end = SIMD2(Float(columns - 1), Float(rows - 1))
             let origin = (center + 0.5) / Float(scale) - 0.5

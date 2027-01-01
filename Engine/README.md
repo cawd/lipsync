@@ -136,4 +136,4 @@ xcrun swiftc -swift-version 6 Shared/ReadingWire.swift Mac/SelfImprovement.swift
 .build/reader-learning-live path/to/manifest.json
 ```
 
-Some model comparisons require local weights. Inference tests need access to Metal. The loopback and recording tests use synthetic samples. See the [initial measurements](../docs/research/flare-mlx.md) for the limits of the available evidence.
+Some model comparisons require local weights. Inference tests need access to Metal. The loopback and recording tests use synthetic samples.

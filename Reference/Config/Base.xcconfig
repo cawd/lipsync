@@ -1,4 +1,0 @@
-BUNDLE_ID_PREFIX = io.parkersmith
-APP_GROUP_ID = group.$(BUNDLE_ID_PREFIX).lipsync
-// Override the values above and set DEVELOPMENT_TEAM in your local file.
-#include? "Local.xcconfig"

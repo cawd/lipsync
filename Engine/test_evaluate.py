@@ -1,7 +1,5 @@
-"""No user recordings or network requests. Optional numerical test uses local weights."""
-import importlib.util
+"""No user recordings or network requests."""
 import json
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -129,40 +127,3 @@ def test_measurement_keeps_abstentions_and_idle_failures():
         assert gated["abstentions"] == 2 and gated["wer_pct"] == 100 and gated["idle_emissions"] == 0
         assert result["encode_decode"]["n"] == 3
     assert "invented words" not in json.dumps(report)
-
-
-def test_plain_matches_reference_with_branching():
-    """Check incremental MLX logits against full-prefix CPU on a duplicated beam."""
-    here = Path(__file__).resolve().parent
-    weights = here / "models" / "visual.safetensors"
-    reference = here.parent / "Reference" / "server" / "flare_eval.py"
-    if not weights.exists() or not reference.exists():
-        pytest.skip("Requires prepared FLARE weights and Reference source")
-    torch = pytest.importorskip("torch")
-    import mlx.core as mx
-    from plain import Plain
-
-    spec = importlib.util.spec_from_file_location("flare_eval", reference)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    plain = Plain(weights)
-    cpu = module.Flare.__new__(module.Flare)
-    cpu.w = {"decoder." + k: torch.tensor(np.asarray(v), dtype=torch.float32) for k, v in plain.w.items()}
-    x = np.random.default_rng(45).normal(size=(13, 768)).astype(np.float16)
-    features = mx.array(x)
-    context = [plain._kv(features[None], f"layers.{i}.encoder_attn") for i in range(6)]
-    memory = torch.from_numpy(x).float()
-    expected_context = [tuple(cpu.linear(memory, f"decoder.layers.{i}.encoder_attn.{c}_proj")
-                              .view(1, len(x), 4, -1).transpose(1, 2) for c in "kv") for i in range(6)]
-    cache = [None] * 6
-    for step, (parents, tokens) in enumerate([([0], [2]), ([0, 0], [71, 94]), ([1, 0], [65, 10])]):
-        if step:
-            paths = [paths[p] + [token] for p, token in zip(parents, tokens)]
-            indices = mx.array(parents)
-            cache = [(k[indices], v[indices]) for k, v in cache]
-        else:
-            paths = [[2]]
-        expected = cpu.next_token(torch.tensor(paths), expected_context).numpy()
-        actual = np.asarray(plain._step(tokens, step, context, cache))
-        np.testing.assert_allclose(actual, expected, atol=.06, rtol=.01)
-    assert isinstance(plain.decode(features), str)

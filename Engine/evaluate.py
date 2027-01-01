@@ -69,7 +69,7 @@ IDLE = (
 
 
 def words(text):
-    """Match the reference study's case-folded, punctuation-split word scoring."""
+    """Split words on punctuation after case folding, so contractions become two words."""
     return re.findall(r"\w+", unicodedata.normalize("NFKC", text).casefold())
 
 

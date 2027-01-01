@@ -16,9 +16,8 @@ WEIGHTS = (".safetensors", ".pt", ".pth", ".ckpt", ".gguf", ".p12", ".p8", ".dmg
 
 
 def main():
-    names = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard",
-                            "--", ".", ":!Reference"], cwd=ROOT, capture_output=True, text=True,
-                           check=True).stdout.split("\0")
+    names = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                           cwd=ROOT, capture_output=True, text=True, check=True).stdout.split("\0")
     errors = []
     for name in filter(None, names):
         path = ROOT / name
