@@ -66,7 +66,7 @@ LipSync stays running with a small floating pill and no Dock or menu bar icon. I
 
 After replacing a development build, check **Settings → Type at cursor** in the running app. If it no longer shows **Allowed**, click **System Settings**. Use **Show LipSync in Finder** in the menu next to **System Settings** to identify the current copy to add if macOS still lists an older build. For a phone-initiated phrase, finish pairing first, click once in the destination editor, then start and finish on the iPhone. Stay in that field until the pill shrinks.
 
-Use the button beside the window controls (⌃⌘S) to hide or show the sidebar. Choose **History** (⌘1), **Shortcuts** (⌘2) or **Settings** (⌘,). The keyboard shortcuts also work with the sidebar hidden.
+Use the button beside the window controls (⌃⌘S) to hide or show the sidebar. Choose **History** (⌘1), **Shortcuts** (⌘2), **Learning** (⌘3) or **Settings** (⌘,). The keyboard shortcuts also work with the sidebar hidden.
 
 Use **Settings** to change the keyboard shortcut or check typing access. Expand **Face preview** to see the live mesh. It collapses when you leave Settings.
 
@@ -76,7 +76,7 @@ In **Shortcuts**, click **+** or press ⌘N to add a row. Click the phrase on th
 
 ### Self improvement
 
-Turn on **Settings → Self improvement** to teach LipSync from your corrections. It is off by default, and while it is off reading works exactly as before.
+Turn on **Learning → Self improvement** to teach LipSync from your corrections. It is off by default, and while it is off reading works exactly as before.
 
 When the reader is unsure of a finished phrase, LipSync types it right away as usual and opens a prompt beside the pill. You can ignore the prompt and keep working. It closes on its own, keeps the phrase and teaches nothing. Clicking **×** does the same.
 
@@ -90,7 +90,7 @@ Before changing typed text, LipSync checks that the same field is focused, that 
 
 Starting another phrase while the prompt is open keeps the earlier one and closes the prompt. To redo a phrase, discard it first.
 
-Each correction is split into the individual words or short spans that were wrong. LipSync stores those spans with a compact summary of the movement behind them in `~/Library/Application Support/LipSync/Corrections.json`, readable only by your account. It never saves images. On later readings with similar movement, saved corrections can bring back the right words even inside a different sentence. Drafts are unaffected. Review, remove or clear saved corrections in Settings. They remain available there after you turn the setting off.
+Each correction is split into the individual words or short spans that were wrong. LipSync stores those spans with a compact summary of the movement behind them and the surrounding sentence in `~/Library/Application Support/LipSync/Corrections.json`, readable only by your account. It never saves images. Each one is an example of how you mouth that word. When similar movement appears again, even inside a different sentence, they give the remembered word a boost among the candidates. Drafts are unaffected. **Learning** lists every saved example with the sentence you last corrected it in, most recently taught first, and lets you forget one or all of them. Examples saved by earlier versions show only the neighboring words. LipSync keeps up to 300. They remain available there after you turn the setting off.
 
 The prompt shows your words before any text replacement. Saved corrections apply to every part of a reading, however long. Readings with more than eight spoken parts, about a minute of speech, skip the prompt. So do readings that stop early and are only saved to History. Run `sh Tools/test-self-improvement.sh` to check this flow with test data.
 

@@ -37,6 +37,7 @@ MAX_WORDS = 3          # longest stored span
 MAX_WORD = 32
 MAX_TEXT_WORDS = 200
 MAX_PER_RECORD = 12
+MAX_CONTEXT = 12       # words kept on each side for display
 MAX_FILE = 16_000_000
 MAX_PROPOSALS = 3
 
@@ -328,6 +329,24 @@ def _unpack(text):
     return _unit(key)
 
 
+def _context(text, start, end, hidden=(0, 0)):
+    """The words around text[start:end], bounded for storage and display.
+
+    `hidden` counts words at each end that the user never saw.
+    """
+    def side(run, unseen):
+        seen = run[:max(0, len(run) - unseen)]
+        kept = []
+        for w in seen[:MAX_CONTEXT]:
+            if len(w) > MAX_WORD:
+                break
+            kept.append(w)
+        return tuple(kept), len(kept) < len(run)
+    before, cut_before = side(text[:start][::-1], hidden[0])
+    after, cut_after = side(text[end:], hidden[1])
+    return before[::-1], after, cut_before, cut_after
+
+
 # ---------------------------------------------------------------- memory
 
 @dataclass(eq=False)
@@ -357,6 +376,9 @@ class _Entry:
     order: int = 0
     examples: list = field(default_factory=list)
     rejects: list = field(default_factory=list)
+    # Words around the span in the latest corrected sentence, for display only.
+    # (before, after, cut_before, cut_after), or None for older entries.
+    context: tuple | None = None
 
     @property
     def support(self):
@@ -436,6 +458,8 @@ class CorrectionMemory:
             id=e.id, heard=" ".join(e.heard), corrected=" ".join(e.corrected), count=e.count,
             weight=round(e.weight, 4), order=e.order,
             examples=[x.dump() for x in e.examples], rejects=[x.dump() for x in e.rejects],
+            **({"context": [" ".join(e.context[0]), " ".join(e.context[1]), *e.context[2:]]}
+               if e.context else {}),
         ) for e in self._entries]), separators=(",", ":")).encode()
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         handle, name = tempfile.mkstemp(dir=self.path.parent, prefix=".corrections-")
@@ -470,6 +494,24 @@ class CorrectionMemory:
     def entries(self) -> list[dict]:
         return [dict(id=e.id, heard=" ".join(e.heard), corrected=" ".join(e.corrected), count=e.count)
                 for e in sorted(self._entries, key=lambda e: -e.order)]
+
+    def listing(self) -> list[dict]:
+        """`entries` with the sentence each came from, for the user to review.
+
+        Older entries only kept the word on either side, so their context is
+        marked as cut wherever that word exists.
+        """
+        rows = self.entries()
+        for row, e in zip(rows, sorted(self._entries, key=lambda e: -e.order)):
+            if e.context:
+                before, after, cut_before, cut_after = e.context
+            else:
+                x = e.examples[-1]
+                before, after = words(x.left), words(x.right)
+                cut_before, cut_after = bool(before), bool(after)
+            row.update(before=" ".join(before), after=" ".join(after),
+                       cut_before=cut_before, cut_after=cut_after)
+        return rows
 
     def remove(self, entry_id: str) -> bool:
         keep = [e for e in self._entries if e.id != entry_id]
@@ -761,8 +803,10 @@ class CorrectionMemory:
         if self._feedback(_clip(features), text):
             self._commit(before)
 
-    def record(self, heard: str, corrected: str, features) -> int:
+    def record(self, heard: str, corrected: str, features, hidden=("", "")) -> int:
+        """`hidden` is text at each end of `corrected` to leave out of the saved sentence."""
         source, target = words(heard), words(corrected)
+        unseen = (len(words(hidden[0])), len(words(hidden[1])))
         if not source or not target:
             return 0
         if source == target:
@@ -790,11 +834,13 @@ class CorrectionMemory:
                 continue
             entry = next((e for e in self._entries if e.heard == wrong and e.corrected == right), None)
             if entry is None:
-                entry = _Entry(secrets.token_hex(6), wrong, right, order=self._tick(), examples=[example])
+                entry = _Entry(secrets.token_hex(6), wrong, right, order=self._tick(), examples=[example],
+                               context=_context(target, j0, j1, unseen))
                 self._entries.append(entry)
                 fresh.append(entry)
             elif entry not in fresh and entry not in taught:
                 self._reinforce(entry, 1.0, example)
+                entry.context = _context(target, j0, j1, unseen)
                 taught.append(entry)
             else:
                 self._remember(entry.examples, example, MAX_EXAMPLES)
@@ -909,4 +955,22 @@ def _parse(row):
                    _examples(row["examples"], MAX_EXAMPLES), _examples(row["rejects"], MAX_REJECTS))
     if not entry.examples:
         raise ValueError
+    entry.context = _parse_context(row.get("context"))
     return entry
+
+
+def _parse_context(value):
+    """Display text is optional. A bad value never costs the user their entries."""
+    if not isinstance(value, list) or len(value) != 4:
+        return None
+    sides = []
+    for text in value[:2]:
+        if not isinstance(text, str) or len(text) > MAX_CONTEXT * (MAX_WORD + 1):
+            return None
+        side = words(text)
+        if " ".join(side) != text or len(side) > MAX_CONTEXT or any(len(w) > MAX_WORD for w in side):
+            return None
+        sides.append(side)
+    if any(type(cut) is not bool for cut in value[2:]):
+        return None
+    return (*sides, *value[2:])

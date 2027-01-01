@@ -28,7 +28,8 @@ STREAM_IDLE_SECONDS = 10
 CORRECTIONS = Path.home() / "Library" / "Application Support" / "LipSync" / "Corrections.json"
 RECENT_READINGS = 16
 MAX_FEEDBACK_READINGS, MAX_ID, MAX_FEEDBACK_BYTES = 8, 16, 4096
-MAX_LIST_BYTES = 12_000
+MAX_LIST_BYTES = 12_000   # per page
+MAX_LIST_OFFSET = 10_000
 PROPOSE_FROM, MAX_PROPOSALS, MAX_BIAS = 3, 4, 3.0
 
 
@@ -361,6 +362,10 @@ def check_command(request):
     action = request.get("memory")
     if action in ("list", "clear") and request.keys() == {"memory"}:
         return
+    if action == "list" and request.keys() == {"memory", "offset"}:
+        offset = request["offset"]
+        if type(offset) is int and 0 <= offset <= MAX_LIST_OFFSET:
+            return
     if action == "remove" and request.keys() == {"memory", "id"} and isinstance(request["id"], str):
         return
     raise ValueError
@@ -409,7 +414,7 @@ class Learning:
         action = request["memory"]
         try:
             if action == "list":
-                return self._list()
+                return self._list(request.get("offset", 0))
             if action == "remove":
                 return dict(ok=bool(self.memory.remove(request["id"])))
             self.memory.clear()
@@ -418,15 +423,22 @@ class Learning:
             _log("Corrections failed", exc)
             return dict(entries=[], total=0) if action == "list" else dict(ok=False)
 
-    def _list(self):
-        entries = list(self.memory.entries())
-        shown, used = [], 64
-        for entry in entries:
+    def _list(self, offset=0):
+        """One page, newest first. `next` is the offset of the following page."""
+        memory = self.memory
+        entries = list(getattr(memory, "listing", memory.entries)())
+        shown, used = [], 96
+        for entry in entries[offset:]:
             row = dict(id=str(entry["id"]), heard=str(entry["heard"]),
                        corrected=str(entry["corrected"]), count=int(entry["count"]))
+            if "before" in entry:
+                row.update(before=str(entry["before"]), after=str(entry["after"]),
+                           cut_before=bool(entry["cut_before"]), cut_after=bool(entry["cut_after"]))
             used += len(json.dumps(row, ensure_ascii=False).encode()) + 2
             if used > MAX_LIST_BYTES:
-                break
+                if not shown:
+                    raise ValueError("Correction too large to list")
+                return dict(entries=shown, total=len(entries), next=offset + len(shown))
             shown.append(row)
         return dict(entries=shown, total=len(entries))
 
@@ -457,10 +469,15 @@ class Learning:
                 for (text, features), seen, span, part in zip(windows, shown, kept, parts):
                     if text and not seen:
                         continue
+                    extra = {}
                     if seen != text:
                         part = restore_edges(text, span, part)
+                        # The restored edges were never shown, so keep them out of the saved sentence.
+                        if hasattr(memory, "listing"):
+                            edge = text.split()
+                            extra["hidden"] = (" ".join(edge[:span[0]]), " ".join(edge[span[1]:]))
                     if text or (part and features is not None):
-                        learned += int(memory.record(text, part, features) or 0)
+                        learned += int(memory.record(text, part, features, **extra) or 0)
         except UnicodeDecodeError:
             return refused
         except Exception as exc:
@@ -503,7 +520,7 @@ class IdleInput:
         return data
 
 
-def serve(reader, source: BinaryIO, sink: BinaryIO, learning=None):
+def serve(reader, source: BinaryIO, sink: BinaryIO, learning=None, memory_only=False):
     """Bounded JSON header, then exactly N raw pairs. Replies contain no image data."""
     learning = learning or Learning()
     def reply(**fields):
@@ -517,6 +534,8 @@ def serve(reader, source: BinaryIO, sink: BinaryIO, learning=None):
                 raise ValueError
             request = json.loads(header, object_pairs_hook=_unique_fields)
             if not isinstance(request, dict):
+                raise ValueError
+            if memory_only and "memory" not in request:
                 raise ValueError
             command = "feedback" in request or "memory" in request
             if command:
@@ -570,8 +589,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--models", type=Path, default=ROOT / "models")
     parser.add_argument("--corrections", type=Path, default=CORRECTIONS)
+    parser.add_argument("--memory-only", action="store_true",
+                        help="manage saved corrections without loading the models")
     args = parser.parse_args()
     os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", TOKENIZERS_PARALLELISM="false")
+    if args.memory_only:
+        serve(None, sys.stdin.buffer, sys.stdout.buffer, Learning(args.corrections), memory_only=True)
+        return
     reader = LiveReader(args.models)
     serve(reader, IdleInput(sys.stdin.fileno(), reader.idle), sys.stdout.buffer, Learning(args.corrections))
 

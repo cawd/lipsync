@@ -42,7 +42,7 @@ import simd
         let words = text.split(whereSeparator: \.isWhitespace).count
         return ScoredReading(text: text, times: Array(repeating: at, count: words))
     }
-    func corrections() async throws -> CorrectionPage { fatalError() }
+    func corrections() async throws -> [CorrectionRecord] { fatalError() }
     func removeCorrection(_ id: String) async throws { fatalError() }
     func clearCorrections() async throws { fatalError() }
     func transcribe(_ clip: Data, preview: Bool = false) async throws -> String {

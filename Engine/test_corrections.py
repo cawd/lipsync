@@ -424,9 +424,52 @@ def test_storage_is_private_and_compact(memory, path):
     assert [p.name for p in path.parent.iterdir()] == [path.name]
     raw = path.read_text()
     assert len(raw) < 2000
-    assert "please" not in raw and "morning" not in raw
+    # The surrounding sentence is kept once per entry, for display.
+    assert raw.count("please") == 1 and raw.count("morning") == 1
     assert set(memory.entries()[0]) == {"id", "heard", "corrected", "count"}
     assert len(memory.entries()[0]["id"]) <= 16
+
+
+def context(memory):
+    row = memory.listing()[0]
+    return row["before"], row["after"], row["cut_before"], row["cut_after"]
+
+
+def test_listing_keeps_the_corrected_sentence(memory, path):
+    teach(memory)
+    assert context(memory) == ("please call", "tomorrow morning", False, False)
+    assert {k: memory.listing()[0][k] for k in memory.entries()[0]} == memory.entries()[0]
+    memory.confirm(LATER, say(LATER, seed=7))
+    assert context(memory)[0] == "please call"
+    memory.record(LATER_MISREAD, LATER, say(LATER, seed=7))
+    assert context(memory) == ("i think", "is waiting outside now", False, False)
+    assert CorrectionMemory(path).listing() == memory.listing()
+
+
+def test_listing_bounds_long_sentences(memory, path):
+    filler = " ".join(f"word{i}" for i in range(30))
+    memory.record(f"{filler} parka {filler}", f"{filler} parker {filler}", None)
+    before, after, cut_before, cut_after = context(memory)
+    assert before.split()[-1] == "word29" and after.split()[0] == "word0"
+    assert len(before.split()) == len(after.split()) == corrections.MAX_CONTEXT
+    assert cut_before and cut_after
+    assert CorrectionMemory(path).listing() == memory.listing()
+
+
+@pytest.mark.parametrize("value", [None, "text", ["UPPER", "", False, False], ["a", "b", 1, False],
+                                   [" ".join("a" * 13), "", False, False]])
+def test_listing_falls_back_to_neighbors(memory, path, value):
+    teach(memory)
+    data = json.loads(path.read_text())
+    del data["entries"][0]["context"]
+    if value is not None:
+        data["entries"][0]["context"] = value
+    path.write_text(json.dumps(data))
+    again = CorrectionMemory(path)
+    assert again.entries() == memory.entries()
+    assert context(again) == ("call", "tomorrow", True, True)
+    again.record(MISREAD, TAUGHT, say(TAUGHT, seed=1))
+    assert context(again) == ("please call", "tomorrow morning", False, False)
 
 
 def test_newest_first_remove_and_clear(memory, path):

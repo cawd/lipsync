@@ -8,8 +8,7 @@ import Foundation
         editing()
         sessions()
         layout()
-        try learned()
-        print("Correction prompt countdown, editing, completion, placement and list checks passed.")
+        print("Correction prompt countdown, editing, completion and placement checks passed.")
     }
 
     static func countdown() {
@@ -212,18 +211,5 @@ import Foundation
         precondition(CorrectionPromptLayout.morph(from: a, to: b, side: .above, progress: 0.4).maxY < a.minY)
         let over = CorrectionPromptLayout.morph(from: a, to: b, side: .above, progress: 1.05)
         precondition(over.width > b.width && over.midX == b.midX && over.midY == b.midY)
-    }
-
-    static func learned() throws {
-        let json = #"[{"id":"a1","heard":"pear","corrected":"pier","count":3}]"#
-        let entries = try JSONDecoder().decode([LearnedCorrection].self, from: Data(json.utf8))
-        precondition(entries == [LearnedCorrection(id: "a1", heard: "pear", corrected: "pier", count: 3)])
-        precondition(entries[0].kind == .replacement)
-        precondition(entries[0].spokenDescription == "pear, corrected to pier. Confirmed 3 times")
-        precondition(LearnedCorrection(id: "b", heard: "", corrected: "the", count: 1).kind == .addition)
-        precondition(LearnedCorrection(id: "c", heard: "um", corrected: "", count: 1).spokenDescription == "Leave out um")
-        precondition(LearnedCorrection.summary(shown: 1, total: 1) == "1 correction")
-        precondition(LearnedCorrection.summary(shown: 4, total: 0) == "4 corrections")
-        precondition(LearnedCorrection.summary(shown: 50, total: 80) == "Newest 50 of 80 corrections")
     }
 }

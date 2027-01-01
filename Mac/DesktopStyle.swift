@@ -123,3 +123,31 @@ struct DesktopEmptyState: View {
         .multilineTextAlignment(.center)
     }
 }
+
+struct PreferenceSwitch: ToggleStyle {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        let off = Color(white: scheme == .dark ? 0.32 : 0.91)
+        Button { configuration.isOn.toggle() } label: {
+            Capsule()
+                .fill(configuration.isOn ? Color.blue : off)
+                .overlay(alignment: configuration.isOn ? .trailing : .leading) {
+                    Circle().fill(.white).frame(width: 16, height: 16).padding(2)
+                }
+                .overlay {
+                    if contrast == .increased {
+                        Capsule().strokeBorder(.primary.opacity(0.65), lineWidth: 1)
+                    }
+                }
+                .frame(width: 32, height: 20)
+                .animation(reduceMotion ? nil : .smooth(duration: 0.16), value: configuration.isOn)
+                .frame(height: DesktopStyle.iconSize)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityRepresentation { Toggle(configuration).toggleStyle(.switch) }
+    }
+}

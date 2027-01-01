@@ -215,6 +215,8 @@ private struct ViewerScreen: View {
                     Group {
                         if section == .history {
                             HistoryView(session: session)
+                        } else if section == .learning {
+                            LearningView(preferences: desktop.preferences, session: session)
                         } else {
                             ShortcutsView(preferences: desktop.preferences, newShortcut: $newShortcut)
                         }

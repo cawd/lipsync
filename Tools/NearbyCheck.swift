@@ -16,7 +16,7 @@ import Synchronization
         ScoredReading(text: try await transcribe(clip, preview: false))
     }
     func learn(_ feedback: ReadingFeedback, readings: [String], kept: [[Int]] = []) -> Task<Int?, Never> { fatalError() }
-    func corrections() async throws -> CorrectionPage { fatalError() }
+    func corrections() async throws -> [CorrectionRecord] { fatalError() }
     func removeCorrection(_ id: String) async throws { fatalError() }
     func clearCorrections() async throws { fatalError() }
     func warmUp() async throws {

@@ -17,16 +17,72 @@ enum ReadingFeedback: Equatable, Sendable {
     case correct(String)
 }
 
+/// A remembered example of how the user mouths a short span. An empty `heard`
+/// is a word LipSync missed, an empty `corrected` is one it added by mistake.
 struct CorrectionRecord: Identifiable, Equatable, Codable, Sendable {
     let id: String
     let heard: String
     let corrected: String
+    /// The first correction plus each later correction or confirmation.
     let count: Int
+    var before: String? = nil
+    var after: String? = nil
+    var cutBefore: Bool? = nil
+    var cutAfter: Bool? = nil
+
+    private enum CodingKeys: String, CodingKey {
+        case id, heard, corrected, count, before, after
+        case cutBefore = "cut_before", cutAfter = "cut_after"
+    }
 }
 
-struct CorrectionPage: Equatable, Sendable {
-    var entries: [CorrectionRecord]
-    var total: Int
+extension CorrectionRecord {
+    /// The words around the span, ready to show with the span between them.
+    struct Sentence: Equatable {
+        var lead: String
+        var span: String
+        var trail: String
+        var text: String { lead + span + trail }
+    }
+
+    var isExtra: Bool { corrected.isEmpty }
+
+    var title: String { isExtra ? "Extra “\(heard)”" : corrected }
+
+    var origin: String {
+        if isExtra { return "You removed it" }
+        return heard.isEmpty ? "Missed earlier" : "Misread as “\(heard)”"
+    }
+
+    var taught: String? { count > 1 ? "Taught \(count)×" : nil }
+
+    var sentence: Sentence? {
+        var lead = (before ?? "").split(separator: " ")
+        let right = after ?? ""
+        guard !lead.isEmpty || !right.isEmpty else { return nil }
+        // Keep the span inside the first lines of a long sentence.
+        let trimmed = lead.count > 8
+        if trimmed { lead = Array(lead.suffix(6)) }
+        let left = lead.joined(separator: " ")
+        let start = (trimmed || cutBefore == true ? "…" : "") + left
+        let end = right + (cutAfter == true ? "…" : "")
+        if isExtra {
+            return Sentence(lead: start, span: "", trail: (left.isEmpty || right.isEmpty ? "" : " ") + end)
+        }
+        return Sentence(lead: left.isEmpty ? start : start + " ", span: corrected,
+                        trail: right.isEmpty ? end : " " + end)
+    }
+
+    var spokenDescription: String {
+        var parts = [isExtra ? "Extra \(heard), which you removed" : "\(corrected). \(origin)"]
+        if let sentence { parts.append("From \(sentence.text.replacingOccurrences(of: "…", with: ""))") }
+        if count > 1 { parts.append("Taught \(count) times") }
+        return parts.joined(separator: ". ")
+    }
+
+    static func summary(_ count: Int) -> String {
+        count == 1 ? "1 example" : "\(count) examples"
+    }
 }
 
 enum ReviewLimits {
@@ -147,18 +203,17 @@ struct Delivery {
     static let earlier = "The previous phrase wasn’t fully updated. Check the text field and History."
 }
 
-/// The corrections list shown in Settings. Commands run one at a time and
+/// The corrections list shown in Learning. Commands run one at a time and
 /// each change is followed by a fresh listing.
 @MainActor @Observable
 final class CorrectionLibrary {
     struct Source {
-        var list: @MainActor () async throws -> CorrectionPage
+        var list: @MainActor () async throws -> [CorrectionRecord]
         var remove: @MainActor (String) async throws -> Void
         var clear: @MainActor () async throws -> Void
     }
 
     private(set) var entries = [CorrectionRecord]()
-    private(set) var total = 0
     private(set) var loading = false
     private(set) var loaded = false
     private(set) var error: String?
@@ -171,16 +226,12 @@ final class CorrectionLibrary {
     @discardableResult func refresh() -> Task<Void, Never> { run(nil) }
 
     @discardableResult func remove(_ id: String) -> Task<Void, Never> {
-        if let index = entries.firstIndex(where: { $0.id == id }) {
-            entries.remove(at: index)
-            total = max(entries.count, total - 1)
-        }
+        entries.removeAll { $0.id == id }
         return run { [source] in try await source.remove(id) }
     }
 
     @discardableResult func clear() -> Task<Void, Never> {
         entries = []
-        total = 0
         return run { [source] in try await source.clear() }
     }
 
@@ -191,17 +242,16 @@ final class CorrectionLibrary {
         let task = Task {
             await previous?.value
             var failure: String?
-            do { try await change?() } catch { failure = "Couldn’t update corrections. Try again." }
+            do { try await change?() } catch { failure = "Couldn’t update what LipSync learned. Try again." }
             do {
-                let page = try await source.list()
+                let listed = try await source.list()
                 // A later command will publish the settled list.
                 if pending == 1 {
-                    entries = page.entries
-                    total = max(page.total, page.entries.count)
+                    entries = listed
                     loaded = true
                 }
             } catch {
-                failure = failure ?? "Couldn’t load corrections. Try again."
+                failure = failure ?? "Couldn’t load what LipSync learned. Try again."
             }
             self.error = failure
             pending -= 1

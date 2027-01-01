@@ -38,7 +38,7 @@ private func errors(_ reference: [String], _ heard: [String]) -> Int {
         defer { reader.cancel() }
         try await reader.warmUp()
         let empty = try await reader.corrections()
-        precondition(empty.entries.isEmpty && empty.total == 0)
+        precondition(empty.isEmpty)
 
         let side = ReadingWire.cropBytes / 2
         var tried = 0, taught = 0, improved = 0
@@ -72,26 +72,26 @@ private func errors(_ reference: [String], _ heard: [String]) -> Int {
             precondition(mode == 0o600)
 
             let page = try await reader.corrections()
-            precondition(!page.entries.isEmpty && page.total == page.entries.count)
+            precondition(!page.isEmpty)
             let second = try await reader.transcribeLearning(frames)
             let after = errors(reference, words(second.text))
             if after < before { improved += 1 }
 
             // An ordinary request ignores the store.
             let plain = try await reader.transcribe(frames)
-            for entry in page.entries { try await reader.removeCorrection(entry.id) }
+            for entry in page { try await reader.removeCorrection(entry.id) }
             let cleared = try await reader.corrections()
-            precondition(cleared.entries.isEmpty && cleared.total == 0)
+            precondition(cleared.isEmpty)
             let third = try await reader.transcribeLearning(frames)
             precondition(third.text == first.text, "Removing corrections did not restore the reading")
             precondition(plain == first.text, "An ordinary reading used corrections")
 
             print(String(format: "confidence %.2f low %@, learned %d, listed %d, word errors %d -> %d -> %d of %d",
-                         confidence, first.low ? "yes" : "no", learned, page.total, before, after,
+                         confidence, first.low ? "yes" : "no", learned, page.count, before, after,
                          errors(reference, words(third.text)), reference.count))
             if show {
                 print("  heard:     \(first.text)\n  reference: \(clip.reference)\n  reread:    \(second.text)")
-                for entry in page.entries { print("  entry:     \"\(entry.heard)\" -> \"\(entry.corrected)\"") }
+                for entry in page { print("  entry:     \"\(entry.heard)\" -> \"\(entry.corrected)\"") }
             }
         }
         precondition(taught > 0, "No misread clip found")
