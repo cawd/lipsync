@@ -169,6 +169,8 @@ struct NearbySetupView: View {
         min(156, m.stage - downloadTop(m) - m.codeInset + 4 - 52)
     }
 
+    private func consentTop(_ m: SetupMetrics) -> CGFloat { m.compact ? 12 : 16 }
+
     private func arrange(_ m: SetupMetrics) -> Arrangement {
         let mid = m.size.width / 2, s = m.scale
         func pair(mac: CGFloat, phone: CGFloat, gap: CGFloat, y: CGFloat) -> Arrangement {
@@ -195,7 +197,7 @@ struct NearbySetupView: View {
         a.macCenter.x -= 160
         switch step {
         case .searching: a.phone = PhonePose(width: m.codeWidth, x: mid, top: m.codeTop)
-        case .code, .preparing: a.phone = PhonePose(width: 276 * max(0.86, s), x: mid, top: m.compact ? 12 : 20)
+        case .code, .preparing: a.phone = PhonePose(width: 276 * max(0.86, s), x: mid, top: consentTop(m))
         case .connected: a.phone = .centered(width: iconSize(m), x: mid, y: m.middle + 14, tile: 1)
         case .another: a.phone = .centered(width: 96 * s, x: mid, y: m.middle)
         default: a.phone = .centered(width: 88 * s, x: mid, y: m.middle)
@@ -205,7 +207,7 @@ struct NearbySetupView: View {
 
     private var tone: SetupTone {
         switch step {
-        case .code: .calm
+        case .code: .black
         case .failed: .muted
         case .searching, .models: store == nil ? .vivid : .calm
         default: .vivid
@@ -339,31 +341,13 @@ struct NearbySetupView: View {
                 .transition(SetupMotion.screen(reduceMotion, delay: 0.2))
             }
         case .code(let code):
-            // Mirrors what the iPhone shows: this Mac's name over the digits.
-            VStack(spacing: m.compact ? 6 : 10) {
-                VStack(spacing: 8) {
-                    if !m.compact {
-                        Image(systemName: "laptopcomputer")
-                            .font(.system(size: 26, weight: .light))
-                    }
-                    Text(verbatim: macName)
-                        .font(.system(size: 14, weight: .medium))
-                        .lineLimit(1)
-                        .frame(maxWidth: 200)
-                }
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-                Text(verbatim: "\(code.prefix(code.count / 2)) \(code.suffix(code.count / 2))")
-                    .font(.system(size: m.compact ? 36 : 42, weight: .medium, design: .rounded))
-                    .monospacedDigit()
-                    .tracking(1)
-                    .fixedSize()
-                    .accessibilityLabel("Pairing code \(code.map(String.init).joined(separator: " "))")
-            }
-            .frame(maxHeight: .infinity)
-            .padding(.top, 16)
+            // Sized for the settled pose, so it holds still as the iPhone arrives.
+            let room = m.stage - consentTop(m) - 6 - 30
+            ConsentArt(macName: macName, code: code, scale: min(1, max(0.4, (room - 28) / ConsentArt.height)))
+                .frame(height: max(0, room))
+                .padding(.top, 30)
             .transition(reduceMotion ? SetupMotion.text(true)
-                : .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.04)),
+                : .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.06)),
                               removal: .opacity.animation(.easeIn(duration: 0.15))))
         case .preparing, .connected:
             // The same wave rides along as the iPhone folds into the icon.
@@ -403,30 +387,30 @@ struct NearbySetupView: View {
         case .access:
             if let error = access.settingsError { SetupDetail(verbatim: error) }
         case .searching:
-            if let store {
-                SetupDetail(Text("Scan to get \(strong(appName)) from \(store == "App Store" ? "the App Store" : store), then open it."))
+            if store != nil {
+                SetupDetail(Text("Scan to get the \(strong(appName)) app"))
             } else {
-                SetupDetail(Text("Open \(strong(appName)) on your iPhone."))
+                SetupDetail(Text("Open \(strong(appName)) on your iPhone"))
             }
         case .code:
-            SetupDetail(Text("If it matches, tap \(strong("Allow Lip Reading")) on your iPhone."))
+            SetupDetail(Text("Tap \(strong("Allow Lip Reading")) on your iPhone"))
         case .preparing:
-            SetupDetail(Text("Keep \(appName) open on your iPhone."))
+            SetupDetail(Text("Keep \(appName) open on your iPhone"))
         case .connected:
             if let shortcut {
                 HStack(spacing: 6) {
                     SetupDetail(Text("Hold"))
                     SetupDetail(verbatim: shortcut).modifier(DesktopKeycap()).foregroundStyle(.primary)
-                    SetupDetail(Text("to start."))
+                    SetupDetail(Text("to start"))
                 }
                 .accessibilityElement(children: .combine)
             } else {
-                SetupDetail(Text("Hold the iPhone screen to read."))
+                SetupDetail(Text("Hold the iPhone screen to read"))
             }
         case .another:
             SetupDetail(Text("This disconnects your iPhone. It stays paired\nuntil you pair the new one."))
         case .failed(ReadingSession.cancelledOnPhone):
-            SetupDetail(Text("Setup was stopped on your iPhone."))
+            SetupDetail(Text("Setup was stopped on your iPhone"))
         case .failed(let message):
             SetupDetail(verbatim: message)
         }
@@ -454,7 +438,7 @@ struct NearbySetupView: View {
         case .searching:
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small).scaleEffect(0.85)
-                Text(verbatim: notice ?? (longSearch ? "Keep Wi-Fi on for both devices." : "Looking for your iPhone…"))
+                Text(verbatim: notice.map(SetupDetail.plain) ?? (longSearch ? "Keep Wi-Fi on for both devices" : "Looking for your iPhone…"))
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .contentTransition(.opacity)

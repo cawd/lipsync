@@ -82,7 +82,7 @@ struct ModelMacScreen: View {
 
     var title: String {
         switch setup.state {
-        case .ready, .needed: "Set up lip reading"
+        case .ready, .needed: "Setup \(PairingChannel.current.appName)"
         case .failed: "Download stopped"
         case .working(let progress):
             switch progress.stage {
@@ -95,16 +95,16 @@ struct ModelMacScreen: View {
     var detail: String {
         switch setup.state {
         case .ready, .needed:
-            setup.hint ?? "LipSync needs a one-time \(bytes(setup.remaining)) download from Hugging Face."
+            setup.hint ?? "Needs a one-time \(bytes(setup.remaining)) download from HuggingFace"
         case .failed(let message):
             setup.hint ?? message
         case .working(let progress):
             switch progress.stage {
-            case .waiting: "Waiting for another copy of LipSync to finish setup."
-            case .checking: "Checking for models on this Mac."
+            case .waiting: "Waiting for another copy of LipSync to finish setup"
+            case .checking: "Checking for models on this Mac"
             case .downloading: "You can keep using your Mac. Setup resumes if it’s interrupted."
             case .retrying: "The connection dropped. Trying again…"
-            case .converting: "Getting the models ready for this Mac."
+            case .converting: "Getting the models ready for this Mac"
             }
         }
     }

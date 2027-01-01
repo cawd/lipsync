@@ -12,7 +12,7 @@ struct InstallPhonePanel: View {
             if let link = ClipCode.install, ConnectPage.installStore != nil {
                 Text("Scan to get \(appName)\nfrom \(link.store == .appStore ? "the App Store" : link.storeName)")
             } else {
-                Text("Get \(appName) for iPhone while you wait.")
+                Text("Get \(appName) for iPhone while you wait")
             }
         }
         .font(.system(size: 12, weight: .medium))
