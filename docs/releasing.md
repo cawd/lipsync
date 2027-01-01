@@ -153,9 +153,11 @@ iPhone updates use `ota-vX.Y.Z` tags and the `ota-release` and `ota-lab` prerele
 xcrun notarytool store-credentials lipsync   # once
 echo LIPSYNC_NOTARY_PROFILE=lipsync >> Config/release.local.env
 echo APPLE_TEAM_ID=YOURTEAMID >> Config/release.local.env
-SPARKLE_PRIVATE_KEY_FILE=/path/to/sparkle.key scripts/release --version 1.0.0
+SPARKLE_PRIVATE_KEY_FILE=/path/to/sparkle.key scripts/release --version 1.0.4
 /usr/bin/python3 scripts/lib/publish.py upload .build/lipsync/release
 ```
+
+Without `--version`, `scripts/release` uses `LIPSYNC_VERSION` from `Config/release.env`. Publishing creates the tag, which starts `release.yml`. If CI has no release secrets, run `gh workflow disable release.yml` before publishing and `gh workflow enable release.yml` afterwards.
 
 The script only picks a Developer ID certificate from `APPLE_TEAM_ID`, or from `DEVELOPMENT_TEAM` in `Config/Local.xcconfig`. With neither set it stops, unless you name a certificate with `--identity`.
 

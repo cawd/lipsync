@@ -211,12 +211,14 @@ def parse_version(text):
 
 
 def default_version(config):
+    """The configured version, or the newest release tag when that is higher."""
+    configured = parse_version(config.get("LIPSYNC_VERSION", "1.0.0"))
     tags = run("git", "-C", ROOT, "tag", "--merged", "HEAD", "--list", "v*", "--sort=-v:refname",
                capture=True, check=False).stdout.split()
     for tag in tags:
         if re.fullmatch(r"v\d+\.\d+\.\d+", tag):
-            return parse_version(tag)
-    return parse_version(config.get("LIPSYNC_VERSION", "1.0.0"))
+            return max(configured, parse_version(tag), key=lambda v: tuple(map(int, v.split("."))))
+    return configured
 
 
 def default_build():
@@ -954,8 +956,6 @@ def cmd_lab(args):
 def cmd_release(args):
     channel = args.channel
     config = Config()
-    if channel == "release" and not args.version:
-        raise Failure("Pass --version X.Y.Z")
     version = parse_version(args.version) if args.version else default_version(config)
     build = args.build or default_build()
     if not re.fullmatch(r"[1-9]\d*", build):

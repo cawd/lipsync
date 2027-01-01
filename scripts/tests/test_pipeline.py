@@ -92,6 +92,12 @@ class StampTests(unittest.TestCase):
         self.assertNotIn("LipSyncClipURL", info)
         self.assertNotIn("LipSyncDevModels", info)
 
+    def test_default_version(self):
+        for tags, configured, want in (("", "1.0.1", "1.0.1"), ("v1.0.0", "1.0.1", "1.0.1"),
+                                       ("v1.10.0 v1.9.0", "1.9.0", "1.10.0")):
+            with mock.patch.object(lb, "run", return_value=mock.Mock(stdout=tags)):
+                self.assertEqual(lb.default_version(config(LIPSYNC_VERSION=configured)), want)
+
     def test_app_store_url(self):
         url = "https://apps.apple.com/app/id1"
         self.assertEqual(lb.stamp({}, "release", "a.b", "1.0.0", "1", app_store=url)["LipSyncAppStoreURL"], url)
