@@ -84,6 +84,7 @@ final class UpdatesCoordinator {
     private let fallback = UpdatesFallbackScreen()
     private var away = false
     private var generation = 0
+    private var triedFix = false
     private var refreshQueued = false
 
     private let file: URL = {
@@ -110,9 +111,9 @@ final class UpdatesCoordinator {
         }
         save()
         #if targetEnvironment(simulator)
-        if let text = ProcessInfo.processInfo.environment["LIPSYNC_OTA_APPLY_AFTER"], let seconds = Double(text) {
-            schedule.applyAfter = seconds
-        }
+        let environment = ProcessInfo.processInfo.environment
+        if let seconds = environment["LIPSYNC_OTA_APPLY_AFTER"].flatMap(Double.init) { schedule.applyAfter = seconds }
+        if let seconds = environment["LIPSYNC_OTA_DEADLINE"].flatMap(Double.init) { guardian.deadline = seconds }
         #endif
 
         let enabled = bridge.install(
@@ -217,40 +218,71 @@ final class UpdatesCoordinator {
         applyIfDue()
     }
 
+    /// Wider than LipSyncCore.isBusy: a reload would also cut off finishing and pairing.
+    private var busy: Bool {
+        if LipSyncCore.isBusy { return true }
+        switch LipSyncCore.camera.link {
+        case .finishing, .pairing, .confirm, .compare: return true
+        default: return false
+        }
+    }
+
     private func applyIfDue() {
-        guard urgent || applyOnReturn, UIApplication.shared.applicationState == .active else { return }
+        guard !relaunching, UIApplication.shared.applicationState == .active else { return }
+        if fallback.isShown {
+            if pending, !triedFix {
+                triedFix = true
+                Task { if fallback.isShown { _ = await relaunch(interrupt: false) } }
+            }
+            return
+        }
+        guard urgent || applyOnReturn else { return }
         // One chance per return, so an update never interrupts later use.
         applyOnReturn = false
-        if pending, !relaunching, !LipSyncCore.isBusy { Task { await applyNow() } }
+        if pending, checking == nil, !busy { Task { await applyNow() } }
     }
 
     private func perform(_ action: LaunchGuard.Action) {
         switch action {
         case .none:
             break
+        case .retry:
+            save()
+            Self.log.error("Retrying \(self.guardian.current ?? "?", privacy: .public)")
+            recover()
         case .quarantine(let id):
             save()
             Self.log.error("Quarantined \(id, privacy: .public)")
             bridge.quarantine(id)
-            Task {
-                // One failure often raises several errors. Let them arrive before the next launch.
-                try? await Task.sleep(for: .milliseconds(500))
-                if !(await relaunch()) { showFallback() }
-            }
+            recover()
         case .fallback:
+            save()
             showFallback()
             Task { await check() }
         }
     }
 
+    private func recover() {
+        Task {
+            // One failure often raises several errors. Let them arrive before the next launch.
+            try? await Task.sleep(for: .milliseconds(500))
+            while relaunching { try? await Task.sleep(for: .milliseconds(100)) }
+            if guardian.failed, !(await relaunch(interrupt: true)) { showFallback() }
+        }
+    }
+
     private func showFallback() {
+        triedFix = false
         LipSyncCore.camera.stop()
+        bridge.hideReloadScreen()
         fallback.show(
             retry: { [weak self] in
                 guard let self else { return }
                 Task {
                     await self.check(timeout: 5)
-                    _ = await self.relaunch()
+                    if self.fallback.isShown, !self.relaunching, !(await self.relaunch(interrupt: true)) {
+                        self.fallback.reset()
+                    }
                 }
             },
             disconnect: { LipSyncCore.camera.disconnect() }
@@ -307,20 +339,29 @@ final class UpdatesCoordinator {
 
     @discardableResult
     func applyNow() async -> Bool {
-        guard snapshot.enabled, !relaunching, !LipSyncCore.isBusy else { return false }
+        guard snapshot.enabled, !relaunching, !busy else { return false }
         refresh()
         guard pending else { return false }
         urgent = false
         applyOnReturn = false
-        return await relaunch()
+        return await relaunch(interrupt: false, unlessBusy: true)
     }
 
-    private func relaunch() async -> Bool {
-        guard !relaunching else { return true }
+    private func relaunch(interrupt: Bool, unlessBusy: Bool = false) async -> Bool {
+        guard !relaunching else { return false }
         relaunching = true
         defer { relaunching = false; refresh() }
+        var allowed: (@Sendable () -> Bool)?
+        if unlessBusy {
+            // The relaunch may have waited in a queue.
+            allowed = {
+                // An idle queue starts the relaunch on the calling thread.
+                if Thread.isMainThread { return MainActor.assumeIsolated { !UpdatesCoordinator.shared.busy } }
+                return DispatchQueue.main.sync { MainActor.assumeIsolated { !UpdatesCoordinator.shared.busy } }
+            }
+        }
         return await withCheckedContinuation { done in
-            bridge.relaunch { done.resume(returning: $0) }
+            bridge.relaunch(interrupt: interrupt, allowed: allowed) { done.resume(returning: $0) }
         }
     }
 
@@ -340,7 +381,13 @@ final class UpdatesCoordinator {
         refresh()
         let now = Date()
         applyOnReturn = schedule.returned(now: now) && pending
-        if schedule.shouldCheck(now: now) { Task { await check() } }
+        if schedule.shouldCheck(now: now) {
+            Task {
+                // Let a waiting update apply before a download occupies the queue.
+                try? await Task.sleep(for: .seconds(2))
+                await check()
+            }
+        }
     }
 
     private func watchLink() {

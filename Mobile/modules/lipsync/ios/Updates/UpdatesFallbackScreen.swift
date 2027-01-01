@@ -4,6 +4,14 @@ import UIKit
 @MainActor
 final class UpdatesFallbackScreen {
     private var window: UIWindow?
+    private var again: UIButton?
+    var isShown: Bool { window != nil }
+
+    /// Lets the user try once more after a failed attempt.
+    func reset() {
+        again?.configuration?.showsActivityIndicator = false
+        again?.isEnabled = true
+    }
 
     func show(retry: @escaping @MainActor () -> Void, disconnect: @escaping @MainActor () -> Void) {
         guard window == nil else { return }
@@ -61,10 +69,11 @@ final class UpdatesFallbackScreen {
 
         let window = UIWindow(windowScene: scene)
         window.overrideUserInterfaceStyle = .dark
-        window.windowLevel = .alert + 1
+        window.windowLevel = .alert + 2 // Above Expo's reload overlay.
         window.rootViewController = controller
         window.makeKeyAndVisible()
         self.window = window
+        self.again = again
         UIAccessibility.post(notification: .screenChanged, argument: title)
     }
 
@@ -72,6 +81,7 @@ final class UpdatesFallbackScreen {
         guard let window else { return }
         window.isHidden = true
         self.window = nil
+        again = nil
         window.windowScene?.windows.first { !$0.isHidden && $0.windowLevel == .normal }?.makeKey()
     }
 }

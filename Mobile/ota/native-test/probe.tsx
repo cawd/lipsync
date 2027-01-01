@@ -1,11 +1,11 @@
 // Stand-in app for e2e.cjs. It obeys manifest extra.lipsync.probe and
 // exchanges JSON files with the test through its Documents folder.
+import { UpdateBoundary, useMarkHealthy } from '../../src/updates';
 import { registerRootComponent } from 'expo';
 import { File, Paths } from 'expo-file-system';
 import { useEffect } from 'react';
 import { Image, Text, View } from 'react-native';
 import { mocked, updates } from 'lipsync';
-import { UpdateBoundary, useMarkHealthy } from '../../src/updates';
 
 const file = (name: string) => new File(Paths.document, name);
 const read = (name: string) => {
@@ -40,6 +40,7 @@ function Probe() {
     const sub = updates.addListener('onStatus', (s) => { events.push(s.state); write('probe-events.json', events); });
     const timer = setInterval(async () => {
       const command = read('probe-command');
+      if (command === 'fatal') updates.reportFatal('probe fatal on demand');
       if (command === 'status') write('probe-reply.json', updates.getStatus());
       if (command === 'check') write('probe-reply.json', await updates.check());
       if (command === 'apply') write('probe-reply.json', { applied: await updates.applyNow() });
