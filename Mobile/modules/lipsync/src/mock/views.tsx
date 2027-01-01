@@ -118,8 +118,8 @@ export function makeViews(engine: MockEngine) {
     const reduced = props.reduceMotion ?? systemReduced;
     const expanded = props.expanded ?? (snapshot.link.connected && snapshot.capture.tracked);
     const live = props.live ?? snapshot.reading.phase === 'active';
-    const gain = props.gain ?? 1;
-    const speed = props.speed ?? 1;
+    const gain = Math.min(3, Math.max(0, props.gain ?? 1));
+    const speed = Math.min(4, Math.max(0, props.speed ?? 1));
     const step = 1000 / Math.min(60, Math.max(15, props.fps ?? 30));
 
     const target = useSharedValue([0, 0, 0, 0]);
@@ -136,9 +136,8 @@ export function makeViews(engine: MockEngine) {
       if (drive) { set(drive); return; }
       set({ activity: 0, opening: 0, lateral: 0 });
       if (!expanded || !live) return;
-      const sub = engine.data.addListener('onMotion', set);
-      engine.data.subscribeMotion({ hz: 15 });
-      return () => { sub.remove(); engine.data.unsubscribeMotion(); };
+      const sub = engine.watchMotion(set);
+      return () => sub.remove();
     }, [expanded, live, gain, drive?.activity, drive?.opening, drive?.lateral]);
 
     const frame = useFrameCallback((info) => {
@@ -157,7 +156,7 @@ export function makeViews(engine: MockEngine) {
     }, !reduced);
     useEffect(() => { frame.setActive(!reduced); }, [reduced]);
 
-    const look = [((props.hue ?? 0) * Math.PI) / 180, props.intensity ?? 1];
+    const look = [((props.hue ?? 0) * Math.PI) / 180, Math.min(3, Math.max(0, props.intensity ?? 1))];
     const uniforms = useDerivedValue(() => {
       if (reduced) {
         const g = target.value;
@@ -177,7 +176,7 @@ export function makeViews(engine: MockEngine) {
     );
   }
 
-  function FaceMeshPreview({ mirrored, mouthOnly, style }: FaceMeshPreviewProps) {
+  function FaceMeshPreview({ mirrored = true, mouthOnly, style }: FaceMeshPreviewProps) {
     const snapshot = useMockSnapshot(engine);
     const { size, onLayout } = useSize();
     const mesh = snapshot.capture.tracked ? engine.data.getMesh() : null;

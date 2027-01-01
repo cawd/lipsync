@@ -37,6 +37,8 @@ export interface MockEngine {
   setUpdateStatus(status: Partial<UpdateStatus>): void;
   /** Refuse the next call of a command. */
   refuse(name: string): void;
+  /** Motion for the mock swarm, independent of the single `subscribeMotion` subscription. */
+  watchMotion(f: (m: MotionFrame) => void): Subscription;
   dispose(): void;
 }
 
@@ -242,7 +244,7 @@ export function createMock(options: MockOptions = {}): MockEngine {
 
   const core: LipSyncModule = {
     info: {
-      apiVersion: 1, capabilities: ['data.mesh', 'data.channel', 'ui.swarm'], channel: 'lab', appName: 'LipSync Lab',
+      apiVersion: 1, capabilities: ['data.motion', 'data.mesh', 'data.stats', 'data.channel', 'data.raw', 'data.features', 'ui.swarm', 'ui.mesh'], channel: 'lab', appName: 'LipSync Lab',
       version: '1.0.0', build: '1', bundleId: 'com.jasonstock.lipsync.capture.lab', simulator: true,
       preview: fixture ? options.fixture! : null, ...options.info,
     },
@@ -329,6 +331,8 @@ export function createMock(options: MockOptions = {}): MockEngine {
   const inbox: ChannelMessage[] = [];
   const clock = () => Date.now() / 1000;
   const stopMotion = () => { if (motionTimer) clearInterval(motionTimer); motionTimer = null; };
+  const watchers = new Set<ReturnType<typeof setInterval>>();
+  let streaming = false;
   const channelOpen = () => !!snapshot.session?.features.includes('jsChannel');
 
   function motion(o: MotionOptions): MotionFrame {
@@ -352,7 +356,13 @@ export function createMock(options: MockOptions = {}): MockEngine {
       stopMotion();
       const hz = Math.min(30, Math.max(1, o.hz ?? 15));
       motionTimer = setInterval(() => {
-        if (snapshot.capture.state === 'running') dataEvents.emit('onMotion', motion(o));
+        if (snapshot.capture.state === 'running') {
+          streaming = true;
+          dataEvents.emit('onMotion', motion(o));
+        } else if (streaming) {
+          streaming = false;
+          dataEvents.emit('onMotion', { timestamp: clock(), tracked: false, activity: 0, opening: 0, lateral: 0 });
+        }
       }, 1000 / hz);
       return true;
     }),
@@ -366,7 +376,8 @@ export function createMock(options: MockOptions = {}): MockEngine {
       features = [...list];
       return true;
     }),
-    send: command('send', (topic: string, payload: Json) => channelOpen() && JSON.stringify({ topic, data: payload }).length <= 256 * 1024),
+    send: command('send', (topic: string, payload: Json) =>
+      channelOpen() && topic.length >= 1 && topic.length <= 256 && JSON.stringify({ topic, data: payload }).length <= 256 * 1024),
     sendRaw: command('sendRaw', (tag: number, base64: string) => channelOpen() && tag >= 201 && tag <= 255 && base64.length * 0.75 <= 8192),
     pending: () => inbox.splice(0, 64),
     addListener: (event: 'onMotion' | 'onMessage' | 'onRaw', f: (value: any) => void) => dataEvents.on(event, f),
@@ -420,6 +431,11 @@ export function createMock(options: MockOptions = {}): MockEngine {
     receiveRaw: (message) => dataEvents.emit('onRaw', message),
     setUpdateStatus,
     refuse: (name) => { refused.add(name); },
-    dispose() { cancelTimers(); stopMotion(); },
+    watchMotion(f) {
+      const timer = setInterval(() => f(motion({})), 1000 / 15);
+      watchers.add(timer);
+      return { remove: () => { clearInterval(timer); watchers.delete(timer); } };
+    },
+    dispose() { cancelTimers(); stopMotion(); watchers.forEach(clearInterval); watchers.clear(); },
   };
 }

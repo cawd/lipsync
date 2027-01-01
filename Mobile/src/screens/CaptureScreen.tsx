@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { ScrollView, StyleSheet, useWindowDimensions, View, type ViewStyle } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ScrollView, StyleSheet, View, type ViewStyle } from 'react-native';
+import { useSafeAreaFrame, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Artwork } from '../components/Artwork';
 import { ConnectionHeader } from '../components/ConnectionHeader';
 import { Controls, PrivacyNote } from '../components/Controls';
@@ -18,7 +18,7 @@ const l = theme.layout;
 
 export function CaptureScreen() {
   const insets = useSafeAreaInsets();
-  const window = useWindowDimensions();
+  const window = useSafeAreaFrame();
   const snapshot = useSnapshot();
   const { largeType } = useEnvironment();
   const [measured, setMeasured] = useState<{ width: number; height: number } | null>(null);

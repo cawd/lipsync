@@ -59,7 +59,7 @@ function MovingLight({ phase, frame }: { phase: LightPhase; frame: Frame }) {
 function StillLight({ phase, frame }: { phase: LightPhase; frame: Frame }) {
   const contact = useLayer(theme.light.contact, 0);
   const settled = useLayer(1, 0);
-  const previous = useRef(phase.kind);
+  const previous = useRef<LightPhase['kind']>('idle');
   useEffect(() => {
     const target = stillTarget(phase, frame);
     const layer = phase.kind === 'locked' ? settled : contact;
@@ -67,7 +67,7 @@ function StillLight({ phase, frame }: { phase: LightPhase; frame: Frame }) {
       layer.x.value = target.center.x;
       layer.y.value = target.center.y;
     }
-    if (previous.current === phase.kind && contact.fade.value + settled.fade.value > 0) return;
+    if (previous.current === phase.kind) return;
     previous.current = phase.kind;
     contact.fade.value = easeOut(phase.kind === 'holding' ? 1 : 0, theme.light.timing.crossfade);
     settled.fade.value = easeOut(phase.kind === 'locked' ? 1 : 0, theme.light.timing.crossfade);
