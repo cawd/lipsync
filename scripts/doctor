@@ -1,0 +1,3 @@
+#!/bin/sh
+# See docs/releasing.md.
+exec /usr/bin/python3 -B "$(dirname "$0")/lib/lipsync_build.py" doctor "$@"

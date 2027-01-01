@@ -43,6 +43,48 @@ private struct ReaderReply: Decodable, Sendable {
     }
 }
 
+/// The signed engine inside packaged builds. Plain Xcode builds have none.
+enum BundledEngine {
+    private static func info(_ key: String) -> String? {
+        (Bundle.main.object(forInfoDictionaryKey: key) as? String).flatMap { $0.isEmpty ? nil : $0 }
+    }
+    static let channel = info("LipSyncChannel")
+    static let folder: URL? = {
+        guard channel != nil, let url = Bundle.main.resourceURL?.appendingPathComponent("Engine"),
+              FileManager.default.fileExists(atPath: url.appendingPathComponent("runner.py").path)
+        else { return nil }
+        return url
+    }()
+    static var isBundled: Bool { folder != nil }
+    static var python: URL? { folder?.appendingPathComponent(".venv/bin/python") }
+    /// Weights live outside the read-only bundle and are shared by both channels.
+    static let models: URL = {
+        let override = channel == "release" ? nil
+            : ProcessInfo.processInfo.environment["LIPSYNC_MODELS"] ?? info("LipSyncDevModels")
+        return override.map { URL(fileURLWithPath: $0) }
+            ?? URL.applicationSupportDirectory.appending(path: "LipSync/Models")
+    }()
+    static var corrections: URL? {
+        channel == "lab"
+            ? URL.applicationSupportDirectory.appending(path: "LipSync Lab/Corrections.json") : nil
+    }
+
+    static func resolve(_ override: String?) -> URL? {
+        if channel == "release" { return folder }
+        return override.map { URL(fileURLWithPath: $0) } ?? folder
+    }
+
+    /// `-B` keeps Python from writing into the signed bundle.
+    static func arguments(_ arguments: [String], folder: URL, corrections: URL?) -> [String] {
+        var result = arguments
+        if corrections == nil, let store = Self.corrections { result += ["--corrections", store.path] }
+        guard isBundled, folder == Self.folder else { return result }
+        result.insert("-B", at: 0)
+        if !result.contains("--models") { result += ["--models", models.path] }
+        return result
+    }
+}
+
 /// A private stdio channel. The Python process never opens a listening socket.
 private final class Worker: Sendable {
     private let process = Process()
@@ -54,7 +96,7 @@ private final class Worker: Sendable {
         self.memoryOnly = memoryOnly
         let env = ProcessInfo.processInfo.environment
         // Local development build. No implicit search of cwd or PATH for executable code.
-        let folder = env["LIPSYNC_ENGINE"].map { URL(fileURLWithPath: $0) }
+        let folder = BundledEngine.resolve(env["LIPSYNC_ENGINE"])
             ?? URL(fileURLWithPath: #filePath).deletingLastPathComponent()
                 .deletingLastPathComponent().appendingPathComponent("Engine")
         let python = folder.appendingPathComponent(".venv/bin/python")
@@ -67,6 +109,7 @@ private final class Worker: Sendable {
         process.arguments = ["-E", "-s", "-u", script.path]
         if let corrections { process.arguments! += ["--corrections", corrections.path] }
         if memoryOnly { process.arguments!.append("--memory-only") }
+        process.arguments = BundledEngine.arguments(process.arguments!, folder: folder, corrections: corrections)
         process.currentDirectoryURL = folder
         process.environment = [
             "HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
