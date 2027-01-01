@@ -5,14 +5,28 @@ struct IndicatorPlacement: Equatable {
     // AppKit coordinates start at the lower left. One fraction is always
     // zero or one. A corner belongs to the horizontal edge.
     private let x, y: CGFloat
-    static let bottomRight = Self(x: 1, y: 0)
+    /// Vertically centered on the right edge.
+    static let standard = Self(x: 1, y: 0.5)
+    static let margin: CGFloat = 8
 
     var vertical: Bool { y > 0 && y < 1 }
     var savedPosition: [Double] { [x, y] }
 
+    /// Unit step from the pill toward its screen edge, in AppKit coordinates.
+    var outward: CGVector {
+        if vertical { return CGVector(dx: x < 0.5 ? -1 : 1, dy: 0) }
+        return CGVector(dx: 0, dy: y < 0.5 ? -1 : 1)
+    }
+
+    /// Positions saved before the default moved. One left on the old
+    /// default corner follows the new default.
+    static func migrate(_ legacy: [Double]?) -> [Double]? {
+        legacy == [1, 0] ? nil : legacy
+    }
+
     static func restore(_ saved: [Double]?, in area: CGRect) -> Self {
         guard let saved, saved.count == 2, saved.allSatisfy({ (0...1).contains($0) }) else {
-            return .bottomRight
+            return .standard
         }
         // Magnetic snapping applies only on drop. Preserve the exact fraction
         // when display scaling changes, even if it's now near a midpoint.
@@ -23,7 +37,7 @@ struct IndicatorPlacement: Equatable {
     }
 
     static func nearest(to cursor: CGPoint, in area: CGRect, magnetic: Bool = true) -> Self {
-        guard area.width > 0, area.height > 0 else { return .bottomRight }
+        guard area.width > 0, area.height > 0 else { return .standard }
         func snapped(_ position: CGFloat, length: CGFloat) -> CGFloat {
             let radius = magnetic ? min(40, length / 8) : 0
             if position <= radius { return 0 }
@@ -42,10 +56,16 @@ struct IndicatorPlacement: Equatable {
     func frame(in area: CGRect, active: Bool) -> CGRect {
         let length: CGFloat = active ? 108 : 52
         let thickness: CGFloat = active ? 36 : 19
-        let width = min(area.width, vertical ? thickness : length)
-        let height = min(area.height, vertical ? length : thickness)
+        return frame(in: area, size: CGSize(width: vertical ? thickness : length,
+                                            height: vertical ? length : thickness))
+    }
+
+    /// Pins any size to the same point on the edge.
+    func frame(in area: CGRect, size: CGSize) -> CGRect {
+        let width = min(area.width, size.width)
+        let height = min(area.height, size.height)
         func offset(_ span: CGFloat, _ size: CGFloat, _ fraction: CGFloat) -> CGFloat {
-            let margin = min(8, (span - size) / 2)
+            let margin = min(Self.margin, (span - size) / 2)
             return min(span - size - margin, max(margin, span * fraction - size / 2))
         }
         return CGRect(x: area.minX + offset(area.width, width, x),

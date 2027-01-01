@@ -33,6 +33,7 @@ final class DesktopController: NSObject, NSApplicationDelegate {
     let updater = AppUpdater.sparkle()
     private let monitor = ShortcutMonitor()
     private var indicator: FloatingIndicator?
+    private var menu: StatusMenu?
     private var setupVisible = false
     weak var window: NSWindow?
 
@@ -73,7 +74,8 @@ final class DesktopController: NSObject, NSApplicationDelegate {
         }
         installShortcut()
         followSelfImprovement()
-        reviews = ReviewCoordinator(session: session) { [weak self] in self?.indicator.flatMap { $0.isVisible ? $0.restingFrame : nil } }
+        reviews = ReviewCoordinator(session: session, anchor: { [weak self] in self?.indicator?.restingFrame },
+                                    attach: { [weak self] in self?.indicator?.setLearning($0) })
         followReading()
         for name in [NSWorkspace.willSleepNotification,
                      NSWorkspace.sessionDidResignActiveNotification] {
@@ -90,10 +92,14 @@ final class DesktopController: NSObject, NSApplicationDelegate {
             self, selector: #selector(resumePhone), name: NSWorkspace.didWakeNotification, object: nil
         )
         #endif
-        let panel = FloatingIndicator(viewer: viewer, toggle: { [weak self] in
+        let toggle: () -> Void = { [weak self] in
             if !session.toggleIndicator() { self?.showViewer() }
-        }, open: { [weak self] in self?.showViewer() })
+        }
+        let open: () -> Void = { [weak self] in self?.showViewer() }
+        let panel = FloatingIndicator(source: viewer, toggle: toggle, open: open)
+        panel.onMove = { [weak self] in self?.reviews?.follow($0) }
         indicator = panel
+        menu = StatusMenu(source: viewer, indicator: panel, name: PairingChannel.current.appName, toggle: toggle, open: open)
         if !setupVisible && !viewer.showingSetup && access.allowed { panel.show() }
         updater.isReading = { [weak session] in session?.hasUnfinishedReading ?? false }
         updater.start()
@@ -130,7 +136,7 @@ final class DesktopController: NSObject, NSApplicationDelegate {
 
     func setSetupVisible(_ visible: Bool) {
         setupVisible = visible
-        if visible { indicator?.orderOut(nil) }
+        if visible { indicator?.hide() }
         else { indicator?.show() }
     }
 
@@ -161,6 +167,7 @@ final class DesktopController: NSObject, NSApplicationDelegate {
         monitor.abandonHold()
         monitor.unregister()
         indicator?.close()
+        menu?.remove()
         viewer.stop()
     }
 
@@ -188,6 +195,8 @@ final class DesktopController: NSObject, NSApplicationDelegate {
             try monitor.register(shortcut, pressed: { [weak self] in
                 guard let self, prefs.shortcutEnabled, !prefs.recordingShortcut else { return }
                 if session.canStart { session.pressShortcut() }
+                else if session.phase == .ready, !self.updater.holdsReadings, self.access.allowed,
+                        self.indicator?.showMissingFace() == true { return }
                 else if session.phase == .off || session.phase == .ready { self.showViewer() }
             }, released: {
                 if session.shortcutStarted { session.release() }
@@ -199,3 +208,5 @@ final class DesktopController: NSObject, NSApplicationDelegate {
         }
     }
 }
+
+extension Viewer: IndicatorSource {}

@@ -112,15 +112,75 @@ struct CursorInsertion {
         if secondary { promptMenuClicks &+= 1 } else { indicatorClicks &+= 1 }
     }
 
+    /// The clicks spent opening the menu bar menu and choosing Stop Reading.
+    /// Like a click on the pill, they leave the caret where it was.
+    struct MenuClicks {
+        var opened: SIMD3<UInt32>
+        var opener: SIMD3<UInt32>
+        var closed: SIMD3<UInt32>?
+        var closedAt: TimeInterval?
+
+        /// The press that opened the menu. `NSApp.currentEvent` is unreliable
+        /// here, so this reads the live buttons and how recent each press was.
+        static func opener(pressed: Int, sinceLeft: TimeInterval, sinceRight: TimeInterval,
+                           inMenuBar: Bool) -> SIMD3<UInt32> {
+            if pressed & 1 != 0 { return [1, 0, 0] }
+            if pressed & 2 != 0 { return [0, 1, 0] }
+            guard inMenuBar, min(sinceLeft, sinceRight) < 0.5 else { return .zero }
+            return sinceLeft <= sinceRight ? [1, 0, 0] : [0, 1, 0]
+        }
+
+        /// Nil when more clicks arrived than choosing one item takes.
+        func spent(now: SIMD3<UInt32>) -> SIMD3<UInt32>? {
+            let during = (closed ?? now) &- opened
+            guard during.z == 0, during.x <= 2, during.y <= 2, during.x + during.y <= 2 else { return nil }
+            return during &+ opener
+        }
+    }
+
+    private static var menuClicks: MenuClicks?
+
+    static func menuOpened(inMenuBar: Bool) {
+        func since(_ type: CGEventType) -> TimeInterval {
+            CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: type)
+        }
+        menuClicks = MenuClicks(opened: allClicks, opener: MenuClicks.opener(
+            pressed: NSEvent.pressedMouseButtons, sinceLeft: since(.leftMouseDown),
+            sinceRight: since(.rightMouseDown), inMenuBar: inMenuBar))
+    }
+
+    /// AppKit may report the close before it sends the chosen action.
+    static func menuClosed() {
+        menuClicks?.closed = allClicks
+        menuClicks?.closedAt = ProcessInfo.processInfo.systemUptime
+    }
+
+    static func forgetMenuClicks() { menuClicks = nil }
+
+    /// Call before stopping a reading from the menu.
+    static func excludeMenuClicks() {
+        defer { menuClicks = nil }
+        guard let menu = menuClicks else { return }
+        if let closedAt = menu.closedAt, ProcessInfo.processInfo.systemUptime - closedAt > 1 { return }
+        guard let spent = menu.spent(now: allClicks) else { return }
+        indicatorClicks &+= spent.x
+        promptMenuClicks &+= spent.y
+    }
+
     static func editorClicks(left: UInt32, right: UInt32, other: UInt32) -> SIMD3<UInt32> {
         SIMD3(left &- indicatorClicks, right &- promptMenuClicks, other)
     }
 
-    private static var clicks: SIMD3<UInt32> {
+    private static var allClicks: SIMD3<UInt32> {
         func count(_ type: CGEventType) -> UInt32 {
             CGEventSource.counterForEventType(.combinedSessionState, eventType: type)
         }
-        return editorClicks(left: count(.leftMouseDown), right: count(.rightMouseDown), other: count(.otherMouseDown))
+        return SIMD3(count(.leftMouseDown), count(.rightMouseDown), count(.otherMouseDown))
+    }
+
+    private static var clicks: SIMD3<UInt32> {
+        let all = allClicks
+        return editorClicks(left: all.x, right: all.y, other: all.z)
     }
 
     private static func input(_ app: AXUIElement, web: Bool) -> AXUIElement? {

@@ -74,7 +74,7 @@ final class PillSwarmRenderer {
     }
 
     func frame(pass: MTLRenderPassDescriptor, target: SIMD4<Float>, vertical: Bool, lightBackground: Bool,
-               reduceMotion: Bool, elapsed: Float) -> MTLCommandBuffer? {
+               reduceMotion: Bool, elapsed: Float, lost: Float = 0) -> MTLCommandBuffer? {
         guard let command = queue.makeCommandBuffer() else { return nil }
         var values = update(target: target, reduceMotion: reduceMotion, elapsed: elapsed)
         values.w = lightBackground ? 1 : 0
@@ -87,7 +87,7 @@ final class PillSwarmRenderer {
         draw.setRenderPipelineState(particles)
         draw.setVertexBytes(&values, length: size, index: 0)
         draw.setVertexBytes(history, length: history.count * MemoryLayout<Float>.stride, index: 1)
-        var pose = SIMD2(current.z, current.w)
+        var pose = SIMD4(current.z, current.w, min(1, max(0, lost)), 0)
         draw.setVertexBytes(&pose, length: MemoryLayout.size(ofValue: pose), index: 2)
         draw.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: 39 * 81)
         draw.endEncoding()
@@ -131,7 +131,7 @@ final class PillSwarmRenderer {
     // how the resulting light is sampled, never where the points travel.
     vertex Particle swarmVertex(uint corner [[vertex_id]], uint index [[instance_id]],
                                 constant float4 &state [[buffer(0)]], constant float *past [[buffer(1)]],
-                                constant float2 &pose [[buffer(2)]]) {
+                                constant float4 &pose [[buffer(2)]]) {
         int row = int(index / 81) - 19;
         float t = state.x;
         float live = state.z;
@@ -145,6 +145,7 @@ final class PillSwarmRenderer {
         float u = 0.5 + 0.5*v;
         float delay = 0.16*abs(x - 0.16 - 0.45*pose.y) + 0.19*u;
         float a = 0.28*max(0.,state.y) + 0.53*lag(past,delay) + 0.19*lag(past,delay+0.11);
+        a = max(a, 0.3*pose.z);
         float crest = 4.1*x - phase + 2.7*v + 0.32*sin(2.1*x+4.*v-0.57*phase);
         float curl = 6.6*x + 0.79*phase - 3.8*v;
         float y = envelope*((0.185+0.18*a+0.025*live)*v
@@ -172,10 +173,22 @@ final class PillSwarmRenderer {
         float3 light = mix(violet,ice,0.5+0.5*sin(1.7*x-2.7*v-0.83*phase));
         light = mix(light,peach,smoothstep(0.87,1.,tint));
         light = mix(light,core,0.92*smoothstep(0.54,1.,focus));
+        // While the face is out of view the same strands turn red.
+        if (pose.z > 0.) {
+            float3 crimson = onWhite ? float3(0.80,0.04,0.16) : float3(1.,0.16,0.20);
+            float3 ember = onWhite ? float3(0.95,0.20,0.08) : float3(1.,0.36,0.22);
+            float3 warm = onWhite ? float3(0.66,0.02,0.10) : float3(1.,0.80,0.76);
+            float3 alert = mix(crimson,ember,0.5+0.5*sin(1.7*x-2.7*v-0.83*phase));
+            alert = mix(alert,warm,0.65*smoothstep(0.54,1.,focus));
+            // Sweep across the field so the change travels like the wave.
+            float sweep = saturate(pose.z*1.6 - 0.6*(0.5+0.5*clamp(x/1.4,-1.,1.)));
+            light = mix(light,alert,smoothstep(0.,1.,sweep));
+        }
         if (onWhite) light = 1. - light;
         float radius = (0.005+0.008*focus+0.0015*hash.y)*sqrt(weight);
         float intensity = (0.35+0.78*focus)*(0.65+0.43*hash.y)*sqrt(weight);
         intensity *= 1. + 0.32*pose.x*center;
+        intensity *= 1. + 0.7*pose.z;
         // A brighter strand every three rows separates the currents at
         // pill scale. Static point weights avoid flicker between frames.
         intensity *= (0.65 + 0.55 * hash.y) * (row % 3 == 0 ? 1.52 : 0.32);

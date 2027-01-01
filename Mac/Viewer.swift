@@ -135,7 +135,9 @@ final class Viewer {
     func disconnectPhone() {
         guard !showingSetup, [.ready, .recording, .finishing, .decoding].contains(reading.phase) else { return }
         phonePaused = reading.remembersPhone
+        reading.quietDisconnect = true
         stop()
+        reading.quietDisconnect = false
     }
 
     func reconnectPhone() {

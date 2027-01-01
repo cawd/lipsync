@@ -549,6 +549,40 @@ private func windows(_ count: Int) -> Int {
         await library.clear().value
         precondition(library.entries.isEmpty)
 
+        // The pill hears about problems once, and nothing about success or a discard.
+        session.selfImprovement = false
+        var notices = [(String, Bool)]()
+        session.onNotice = { notices.append(($0, $1)) }
+        _ = try await finish(try begin())
+        var dropped = try begin()
+        session.discardReading()
+        try send(.end(dropped))
+        _ = try drain()
+        precondition(session.phase == .ready && notices.isEmpty)
+        _ = try await finish(try begin(), frames: 3)
+        precondition(notices.count == 1 && notices[0] == ("Try a slightly longer phrase.", false))
+        session.captureInsertion = { { _ in "Click a text field." } }
+        _ = try await finish(try begin())
+        precondition(notices.count == 2 && notices[1] == ("Click a text field.", true))
+        dropped = try begin()
+        try send(.reject(dropped))
+        _ = try drain()
+        precondition(notices.count == 3 && notices[2] == ("Tracking lost. Try again.", false))
+        _ = try begin()
+        session.quietDisconnect = true
+        session.disconnected()
+        session.quietDisconnect = false
+        precondition(notices.count == 3)
+        try await pair()
+        _ = try drain()
+        _ = try begin()
+        session.disconnected()
+        precondition(notices.count == 4 && !notices[3].1)
+        try await pair()
+        _ = try drain()
+        session.disconnected()
+        precondition(notices.count == 4)
+
         var evidence = ReviewEvidence()
         evidence.add(ScoredReading(text: "a", confidence: 0.1, low: true, reading: "a"))
         precondition(evidence.reviewable("a") && !evidence.reviewable(String(repeating: "a", count: 4097)))

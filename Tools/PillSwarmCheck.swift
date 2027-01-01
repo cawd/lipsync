@@ -7,7 +7,7 @@ struct PillSwarmCheck {
         let device = MTLCreateSystemDefaultDevice()!
         let renderer = try PillSwarmRenderer(device: device)
 
-        func render(light: Bool, vertical: Bool = false, motion: Bool = true, dt: Float = 1/30) -> [UInt8] {
+        func render(light: Bool, vertical: Bool = false, motion: Bool = true, dt: Float = 1/30, lost: Float = 0) -> [UInt8] {
             let width = vertical ? 56 : 188, height = vertical ? 188 : 56
             let spec = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm,
                 width: width, height: height, mipmapped: false)
@@ -19,7 +19,7 @@ struct PillSwarmCheck {
             pass.colorAttachments[0].storeAction = .store
             let command = renderer.frame(pass: pass, target: SIMD4(0.85, 1, 0.8, -0.3),
                                          vertical: vertical, lightBackground: light,
-                                         reduceMotion: !motion, elapsed: dt)!
+                                         reduceMotion: !motion, elapsed: dt, lost: lost)!
             command.commit()
             command.waitUntilCompleted()
             precondition(command.status == .completed)
@@ -52,6 +52,15 @@ struct PillSwarmCheck {
             let still = render(light: light, motion: false)
             precondition(still == render(light: light, motion: false))
             precondition(still != render(light: !light, motion: false), "Palette must change while paused")
+            // Red minus blue over the whole field. Pixels are BGRA.
+            func warmth(_ pixels: [UInt8]) -> Int {
+                stride(from: 0, to: pixels.count, by: 4).reduce(0) { $0 + Int(pixels[$1 + 2]) - Int(pixels[$1]) }
+            }
+            let cool = warmth(still), half = warmth(render(light: light, motion: false, lost: 0.5))
+            let red = render(light: light, motion: false, lost: 1)
+            precondition(cool < 0 && half > cool && warmth(red) > half && warmth(red) > 0, "Lost face must turn red")
+            precondition(red.max()! > 150)
+            precondition(render(light: light, motion: false) == still)
         }
         print("Light and dark swarms passed animation, transparency, rotation and Reduce Motion checks")
     }
