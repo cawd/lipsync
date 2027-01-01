@@ -6,6 +6,7 @@ struct PreferencesView: View {
     let preferences: LipPreferences
     let access: TypingAccess
     let viewer: Viewer
+    let updater: AppUpdater
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -16,13 +17,6 @@ struct PreferencesView: View {
     @State private var invalidShortcut = false
     @State private var savedShortcut = false
     @FocusState private var shortcutFocused: Bool
-
-    private static let version: String = {
-        let info = Bundle.main.infoDictionary
-        guard let version = info?["CFBundleShortVersionString"] as? String else { return "LipSync" }
-        let build = info?["CFBundleVersion"] as? String
-        return "LipSync \(version)" + (build.map { " (\($0))" } ?? "")
-    }()
 
     private var canClearHistory: Bool {
         !viewer.reading.history.isEmpty || viewer.reading.historyError != nil
@@ -60,11 +54,9 @@ struct PreferencesView: View {
                 .frame(minHeight: DesktopStyle.iconSize)
                 DesktopStyle.separator
                 preview
+                DesktopStyle.separator
+                UpdateSettings(updater: updater)
             }
-            Text(Self.version)
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .textSelection(.enabled)
         }
         .toggleStyle(PreferenceSwitch())
         .fixedSize(horizontal: false, vertical: true)

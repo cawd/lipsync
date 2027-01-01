@@ -6,6 +6,8 @@ let package = Package(
     platforms: [.macOS(.v15)],
     targets: [
         .target(name: "LipSyncCore", path: "Shared", exclude: ["LipSync.icon"]),
-        .testTarget(name: "LipSyncCoreTests", dependencies: ["LipSyncCore"], path: "Tests")
+        .testTarget(name: "LipSyncCoreTests", dependencies: ["LipSyncCore"], path: "Tests"),
+        .target(name: "LipSyncUpdates", path: "Mac/Updates"),
+        .testTarget(name: "LipSyncUpdatesTests", dependencies: ["LipSyncUpdates"], path: "UpdateTests")
     ]
 )

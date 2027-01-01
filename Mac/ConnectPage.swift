@@ -17,6 +17,7 @@ struct ConnectPage: View {
     var confirm: (() -> Void)? = nil
     var confirmed = false
     var access: TypingAccess? = nil
+    var updater: AppUpdater? = nil
     private var needsAccess: Bool { access?.allowed == false }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -25,7 +26,12 @@ struct ConnectPage: View {
         VStack(spacing: 0) {
             HStack {
                 Spacer()
-                if !needsAccess && (stage == .welcome || failed) {
+                if let updater, updater.showsButton {
+                    UpdateButton(updater: updater)
+                        .padding(.leading, 92)
+                        .padding(.trailing, canSkip ? 0 : DesktopStyle.inset)
+                }
+                if canSkip {
                     Button(action: dismiss) {
                         Text("Skip")
                             .font(DesktopStyle.fieldLabel)
@@ -175,6 +181,7 @@ struct ConnectPage: View {
         !nearby && (stage == .welcome || stage == .searching) && Self.hasClip
     }
 
+    private var canSkip: Bool { !needsAccess && (stage == .welcome || failed) }
     private var failed: Bool { if case .error = stage { true } else { false } }
 
     private var title: String {
