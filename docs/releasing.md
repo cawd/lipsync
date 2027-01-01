@@ -44,7 +44,7 @@ The script compiles the app, bundles the Python and MLX engine, signs everything
 
 Ordinary pushes to `main` use only Linux. `mac.yml` checks once a night at 08:17 UTC and builds only if `main` has moved since its last successful build. A failed build is tried again the next night. Tags still build on a Mac through `release.yml`.
 
-`mac.yml` runs the Swift and model setup tests and uploads an ad hoc signed DMG as a workflow artifact for seven days. Ad hoc downloads from CI are blocked by Gatekeeper until you allow them in System Settings. To get a Mac build for a pull request, add the `mac-build` label. To build any branch, run `gh workflow run mac.yml --ref BRANCH`.
+`mac.yml` runs the Swift and model setup tests and uploads an ad hoc signed DMG as a workflow artifact for seven days. Ad hoc downloads from CI are blocked by Gatekeeper until you allow them in System Settings. To get a Mac build for a pull request from this repository, add the `mac-build` label. To build any branch, run `gh workflow run mac.yml --ref BRANCH`.
 
 These repository variables adjust CI:
 
@@ -64,11 +64,11 @@ Until this is done, ordinary pushes keep working. Automatic lab publishing is sk
 
 Set `LIPSYNC_BUNDLE_ID_PREFIX` in `Config/release.env` or as a repository variable. The default is `com.jasonstock`, the prefix already used for local iPhone builds. Plain Xcode builds of the Mac app keep the project's `io.parkersmith.lipsync.viewer`. Changing it after the first public release makes macOS treat the app as a different one, which loses permissions, pairing and settings. Local lab builds use `BUNDLE_ID_PREFIX` from `Config/Local.xcconfig` when that is set.
 
-### 2. Create the public releases repository
+### 2. Hosting
 
-Create a public repository named `cawd/lipsync-releases` with a README, so it has a first commit. For another name, set `LIPSYNC_RELEASES_REPO`. Leave immutable releases off, because the lab release is updated in place. Everything published there is public, including lab builds.
+Downloads and update feeds are GitHub Releases in `cawd/lipsync`, which must be public. Workflows upload with their own `GITHUB_TOKEN`, so no access token is needed. Leave immutable releases off, because the lab and iPhone update releases are updated in place. Lab builds are public too.
 
-Create a fine-grained personal access token limited to that repository with **Contents: Read and write**, and store it as the `RELEASES_TOKEN` secret.
+Pull requests from forks run only `ci.yml`, with a read-only token and no secrets. No workflow uses `pull_request_target`. Only the jobs that publish can write to the repository.
 
 ### 3. Add the Developer ID certificate
 
@@ -116,7 +116,7 @@ Set `LIPSYNC_APP_STORE_URL` in `Config/release.env`, or as a repository variable
 
 ## Publish a release
 
-1. Optionally write public notes in `docs/release-notes/X.Y.Z.md`. Commit messages are never copied to the public repository.
+1. Optionally write notes in `docs/release-notes/X.Y.Z.md`.
 2. Rehearse with `gh workflow run release.yml -f version=X.Y.Z`. This builds and packages without credentials and publishes nothing.
 3. Tag a commit on `main`:
 
@@ -127,7 +127,7 @@ git tag v1.0.0 && git push origin v1.0.0
 
 The workflow then:
 
-1. Checks the tag, the secrets and the releases repository on Linux.
+1. Checks the tag, the secrets and existing releases on Linux.
 2. Runs the tests and builds the app.
 3. Signs every binary with Developer ID, the hardened runtime and a secure timestamp.
 4. Notarizes and staples the app.
@@ -135,7 +135,7 @@ The workflow then:
 6. Signs the zip with the Sparkle key, confirms it matches the public key in the app, and writes `appcast.xml`.
 7. Uploads everything to a draft release and publishes it as the latest.
 
-The stable download link is `https://github.com/cawd/lipsync-releases/releases/latest/download/LipSync.dmg`. After the first release, put it in `site/release.js`.
+The stable download link is `https://github.com/cawd/lipsync/releases/latest/download/LipSync.dmg`. After the first release, put it in `site/release.js`.
 
 A published version is never replaced. To fix a bad release, tag a higher version. If a run fails before publishing, rerun it. Debug symbols are kept as a workflow artifact for 90 days.
 
@@ -145,7 +145,7 @@ A published version is never replaced. To fix a bad release, tag a higher versio
 
 Run `gh workflow run mac.yml --ref main -f publish=true`, or set `LIPSYNC_PUBLISH_LAB=true`. Lab builds go to a prerelease tagged `lab`, which never becomes the latest release. The three newest archives are kept.
 
-iPhone updates use `ota-vX.Y.Z` tags here and the `ota-release` and `ota-lab` prereleases in the same public repository. The Mac workflows ignore both. See [ota.md](ota.md).
+iPhone updates use `ota-vX.Y.Z` tags and the `ota-release` and `ota-lab` prereleases in this repository. The Mac workflows ignore both. See [ota.md](ota.md).
 
 ### Release from your own Mac
 

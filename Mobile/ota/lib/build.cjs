@@ -245,7 +245,7 @@ function fingerprintEnv(env = process.env) {
     ...clean, PATH: [path.dirname(process.execPath), clean.PATH].filter(Boolean).join(path.delimiter),
     TZ: 'UTC', NODE_ENV: 'production', CI: '1',
     EXPO_NO_TELEMETRY: '1', EXPO_NO_DOTENV: '1',
-    LIPSYNC_OTA_ROOT: root, LIPSYNC_CHANNEL: 'release', LIPSYNC_OTA: 'off', LIPSYNC_RELEASES_REPO: 'cawd/lipsync-releases',
+    LIPSYNC_OTA_ROOT: root, LIPSYNC_CHANNEL: 'release', LIPSYNC_OTA: 'off',
   };
   const prefix = S.committedSetting('LIPSYNC_BUNDLE_ID_PREFIX', { LIPSYNC_OTA_ROOT: root });
   if (prefix) out.LIPSYNC_BUNDLE_ID_PREFIX = prefix;

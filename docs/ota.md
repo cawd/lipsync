@@ -1,6 +1,6 @@
 # iPhone over-the-air updates
 
-The iPhone app in `Mobile/` is an Expo app. Its interface is TypeScript and can be updated without an App Store release. Updates are signed files in the same public repository that hosts Mac releases, and the app fetches them quietly in the background.
+The iPhone app in `Mobile/` is an Expo app. Its interface is TypeScript and can be updated without an App Store release. Updates are signed files in this repository's GitHub Releases, beside the Mac releases,, and the app fetches them quietly in the background.
 
 ```sh
 scripts/ota publish lab        # send this commit to LipSync Lab
@@ -34,7 +34,7 @@ The interface lives in `Mobile/src/`. `Mobile/modules/lipsync/src/contract.ts` d
 
 Until setup is done, builds run their embedded bundle with updates off, CI stays green and the update workflow skips with a warning.
 
-1. Create the public releases repository and the `RELEASES_TOKEN` secret described in [releasing.md](releasing.md). Mac releases and iPhone updates share both.
+1. Make sure `cawd/lipsync` is public. Workflows upload with their own `GITHUB_TOKEN`. See [releasing.md](releasing.md).
 2. Create the signing keys and store them as GitHub secrets:
 
    ```sh
@@ -107,10 +107,10 @@ gh workflow run ota.yml -f action=promote -f publish=true -f target=FULL_UPDATE_
 gh workflow run ota.yml -f action=rollback -f channel=release -f publish=true -f target=embedded
 ```
 
-- One job builds and tests without secrets. Another signs and uploads without installing dependencies. Each run receives only the key for its channel and `RELEASES_TOKEN`.
+- One job builds and tests without secrets. Another signs and uploads without installing dependencies. Each run receives only the key for its channel and the workflow's `GITHUB_TOKEN`.
 - Each channel applies one change at a time and never cancels one midway. GitHub keeps one waiting run per channel, so a newer request replaces an older one that hasn't started.
 - Release changes must come from `main`, apart from the `ota-runtime-N` branches. Lab updates can come from any branch.
-- While a channel has no certificate or no signing key secret, runs end green with a warning that lists what is missing, and `scripts/ota` reports that as a failure. After that, an expired token or any other setup problem fails the run. Automatic lab runs only warn.
+- While a channel has no certificate or no signing key secret, runs end green with a warning that lists what is missing, and `scripts/ota` reports that as a failure. After that, any other setup problem fails the run. Automatic lab runs only warn.
 - Anyone who can push to this repository can read its Actions secrets. To rule that out, keep `OTA_PRIVATE_KEY` out of GitHub and publish releases with `--local` from a trusted machine.
 - The Mac workflows ignore `ota-*` tags and releases.
 
@@ -201,7 +201,7 @@ App code can see transcripts and face geometry, so release builds allow JavaScri
 
 ## Format
 
-Each channel is a fixed prerelease in `cawd/lipsync-releases` (`LIPSYNC_RELEASES_REPO` in `Config/release.env`), tagged `ota-release` or `ota-lab` and never marked latest. Leave immutable releases off in that repository.
+Each channel is a fixed prerelease in `cawd/lipsync`, tagged `ota-release` or `ota-lab` and never marked latest. Leave immutable releases off.
 
 | File | Contents |
 | --- | --- |
@@ -228,7 +228,7 @@ GitHub serves these files as `application/octet-stream`. The patch in `Mobile/pa
 
 Replacing a feed removes the old file just before renaming the new one. A phone that checks in that instant tries again later, and the publisher recovers from the history copy.
 
-GitHub allows 1,000 files per release. Near that limit the publisher trims history, including that of other runtimes, and keeps room for a rollback. Someone with write access to the releases repository could serve an older signed feed from history to a fresh install, so guard `RELEASES_TOKEN`.
+GitHub allows 1,000 files per release. Near that limit the publisher trims history, including that of other runtimes, and keeps room for a rollback. Someone with write access to the repository could serve an older signed feed from history to a fresh install.
 
 ## Local testing
 

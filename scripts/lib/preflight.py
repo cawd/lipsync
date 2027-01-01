@@ -18,15 +18,14 @@ from lipsync_build import Config, Failure  # noqa: E402
 def missing(channel, env):
     config = Config(environ=env, local=False)
     has = lambda *names: all(env.get(n) for n in names)  # noqa: E731
-    need = [n for n in ("MACOS_CERTIFICATE_P12", "MACOS_CERTIFICATE_PASSWORD", "APPLE_TEAM_ID",
-                        "RELEASES_TOKEN") if not has(n)]
+    need = [n for n in ("MACOS_CERTIFICATE_P12", "MACOS_CERTIFICATE_PASSWORD", "APPLE_TEAM_ID") if not has(n)]
     api = has("APPLE_API_KEY_P8", "APPLE_API_KEY_ID")
     apple_id = has("APPLE_ID", "APPLE_APP_PASSWORD")
     if not (api or apple_id):
         need.append("APPLE_API_KEY_P8 + APPLE_API_KEY_ID + APPLE_API_ISSUER_ID "
                     "(or APPLE_ID + APPLE_APP_PASSWORD)")
     try:
-        config.repo, config.bundle_id(channel), config.feed_url(channel), config.app_store_url(channel)
+        config.bundle_id(channel), config.feed_url(channel), config.app_store_url(channel)
         if not config.public_key(channel):
             need.append("SPARKLE_PUBLIC_KEY")
     except Failure as exc:

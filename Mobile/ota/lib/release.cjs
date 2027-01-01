@@ -157,7 +157,7 @@ class Channel {
       this.names = new Set(this.store.list(this.channel));
       for (const [name, bytes] of files) if (!this.names.has(name)) fresh.set(name, bytes);
     }
-    if (full()) fail('The releases repository has no room for more update files. Remove feeds of retired runtimes.');
+    if (full()) fail('The GitHub release has no room for more update files. Remove feeds of retired runtimes.');
     this.store.ensure(this.channel);
     this.store.put(this.channel, fresh); // Assets go up before the feed that names them.
     const before = this.store.get(this.channel, feedName(this.rv));

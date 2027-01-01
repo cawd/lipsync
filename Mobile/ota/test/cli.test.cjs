@@ -35,7 +35,7 @@ test('keygen writes private keys outside the repository and never prints them', 
   const pem = fs.readFileSync(key, 'utf8');
   assert.equal(fs.statSync(key).mode & 0o777, 0o600);
   assert.ok(!out.includes('PRIVATE KEY-----') && !out.includes(pem.split('\n')[5]));
-  assert.match(out, /gh secret set OTA_LAB_PRIVATE_KEY -R o\/src/);
+  assert.match(out, /gh secret set OTA_LAB_PRIVATE_KEY -R cawd\/lipsync/);
   assert.ok(fs.existsSync(path.join(p.root, 'Mobile/certs/lab.crt')));
   const again = p.ok(['keygen', '--dir', dir, '--upload']);
   assert.match(again, /already exist/);
@@ -97,7 +97,7 @@ test('local publish, promote, rollback and status', () => {
   recorded(p);
   assert.match(p.ok(['publish', 'lab', '--local', '--version', '1.0.0']), /Published to lab-1/);
   const first = feed.decode(p.gh.asset('ota-lab', 'manifest-lab-1.multipart'), keypair('lab').cert);
-  assert.equal(first.info.message, '', 'commit subjects stay private');
+  assert.equal(first.info.message, '', 'commit subjects are left out');
   assert.equal(first.info.version, '1.0.0');
   assert.match(p.ok(['publish', 'lab', '--local']), /Nothing to publish/);
   fails(p.ota(['promote', '--local']), /Add --yes/);
@@ -127,10 +127,10 @@ test('commands dispatch to GitHub Actions by default', () => {
   const p = recorded(project());
   p.git('remote', 'add', 'origin', p.root);
   const sent = () => p.gh.calls().filter((c) => c.args[1] === 'run').at(-1).args.join(' ');
-  p.gh.set({ runUrl: 'https://github.com/o/src/actions/runs/77\n' });
+  p.gh.set({ runUrl: 'https://github.com/cawd/lipsync/actions/runs/77\n' });
   fails(p.ota(['publish', 'release']), /Add --yes/);
   p.ok(['publish', 'release', '-y', '-m', 'hi']);
-  assert.equal(sent(), 'workflow run ota.yml -R o/src --ref main -f action=publish -f channel=release -f publish=true -f runtime=1 -f message=hi');
+  assert.equal(sent(), 'workflow run ota.yml -R cawd/lipsync --ref main -f action=publish -f channel=release -f publish=true -f runtime=1 -f message=hi');
   assert.ok(p.gh.calls().some((c) => c.args[1] === 'watch' && c.args[2] === '77'));
   p.ok(['rollback', 'lab', '--embedded', '--runtime', '4']);
   assert.match(sent(), /action=rollback -f channel=lab -f publish=true -f runtime=4 -f target=embedded/);
@@ -175,13 +175,13 @@ test('preflight skips absent setup and fails on wrong setup', () => {
   const out = (p) => path.join(p.base, 'out');
   const ci = (p, extra) => ({ GITHUB_ACTIONS: 'true', GITHUB_OUTPUT: out(p), GITHUB_STEP_SUMMARY: path.join(p.base, 'sum'), ...extra });
   const bare = project({ certs: false });
-  assert.match(bare.ok(['preflight', 'release', '--soft'], ci(bare)), /::warning::Skipping release publish.*OTA_PRIVATE_KEY.*RELEASES_TOKEN/);
+  assert.match(bare.ok(['preflight', 'release', '--soft'], ci(bare)), /::warning::Skipping release publish.*OTA_PRIVATE_KEY.*GH_TOKEN/);
   assert.equal(fs.readFileSync(out(bare), 'utf8'), 'ready=false\n');
   assert.match(fs.readFileSync(path.join(bare.base, 'sum'), 'utf8'), /docs\/ota\.md/);
   fails(bare.ota(['preflight', 'release'], ci(bare)), /::error::/);
 
   const p = project();
-  const secrets = { OTA_PRIVATE_KEY: keypair('release').privatePem, RELEASES_TOKEN: 'tok' };
+  const secrets = { OTA_PRIVATE_KEY: keypair('release').privatePem, GH_TOKEN: 'tok' };
   p.ok(['preflight', 'release', '--action', 'promote', '--soft'], ci(p, secrets));
   assert.equal(fs.readFileSync(out(p), 'utf8'), 'ready=true\n');
   assert.ok(p.gh.calls().every((c) => c.token === 'tok' && !c.key));
@@ -190,8 +190,8 @@ test('preflight skips absent setup and fails on wrong setup', () => {
   fails(p.ota(['preflight', 'release', '--action', 'rollback', '--soft'], ci(p, { ...secrets, OTA_PRIVATE_KEY: keypair('lab').privatePem })), /does not match/);
   fails(p.ota(['preflight', 'lab', '--action', 'promote']), /goes to release/);
   p.gh.set({ repo: null });
-  assert.match(p.ok(['preflight', 'release', '--action', 'rollback', '--soft', '--auto'], ci(p, secrets)), /Cannot reach o\/r/);
-  fails(p.ota(['preflight', 'release', '--action', 'rollback', '--soft'], ci(p, secrets)), /Cannot reach o\/r/);
+  assert.match(p.ok(['preflight', 'release', '--action', 'rollback', '--soft', '--auto'], ci(p, secrets)), /Cannot reach cawd\/lipsync/);
+  fails(p.ota(['preflight', 'release', '--action', 'rollback', '--soft'], ci(p, secrets)), /Cannot reach cawd\/lipsync/);
 });
 
 test('the CI steps run a tagged release end to end', () => {
@@ -201,7 +201,7 @@ test('the CI steps run a tagged release end to end', () => {
   assert.equal(fs.readFileSync(env.GITHUB_OUTPUT, 'utf8'), 'action=publish\nchannel=release\npublish=true\nauto=false\n');
   p.ok(['ci-build'], env);
   fails(p.ota(['ci-run'], env), /No release signing key/);
-  p.ok(['ci-run'], { ...env, OTA_PRIVATE_KEY: keypair('release').privatePem, RELEASES_TOKEN: 'tok' });
+  p.ok(['ci-run'], { ...env, OTA_PRIVATE_KEY: keypair('release').privatePem, GH_TOKEN: 'tok' });
   assert.equal(feed.decode(p.gh.asset('ota-release', 'manifest-release-1.multipart'), keypair('release').cert).info.version, '1.2.3');
   p.git('checkout', '-q', '-b', 'off');
   p.commit('off main');

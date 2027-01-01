@@ -43,7 +43,6 @@ permissions:
   contents: read
 
 env:
-  LIPSYNC_RELEASES_REPO: ${{ vars.LIPSYNC_RELEASES_REPO }}
   LIPSYNC_BUNDLE_ID_PREFIX: ${{ vars.LIPSYNC_BUNDLE_ID_PREFIX }}
   LIPSYNC_APP_STORE_URL: ${{ vars.LIPSYNC_APP_STORE_URL }}
   LIPSYNC_LAB_APP_STORE_URL: ${{ vars.LIPSYNC_LAB_APP_STORE_URL }}
@@ -84,7 +83,7 @@ jobs:
           AUTO: ${{ steps.plan.outputs.auto }}
           OTA_PRIVATE_KEY: ${{ steps.plan.outputs.channel == 'release' && secrets.OTA_PRIVATE_KEY || '' }}
           OTA_LAB_PRIVATE_KEY: ${{ steps.plan.outputs.channel == 'lab' && secrets.OTA_LAB_PRIVATE_KEY || '' }}
-          RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$AUTO" = true ]; then scripts/ota preflight "$CHANNEL" --action "$ACTION" --soft --auto
           else scripts/ota preflight "$CHANNEL" --action "$ACTION" --soft; fi
@@ -128,6 +127,8 @@ jobs:
       (needs.build.result == 'success' || needs.build.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: write
     # One change per channel at a time. Dry runs queue separately.
     concurrency:
       group: ${{ needs.plan.outputs.publish == 'true' && format('ota-{0}', needs.plan.outputs.channel) || 'ota-dry-run' }}
@@ -154,5 +155,5 @@ jobs:
         env:
           OTA_PRIVATE_KEY: ${{ needs.plan.outputs.channel == 'release' && secrets.OTA_PRIVATE_KEY || '' }}
           OTA_LAB_PRIVATE_KEY: ${{ needs.plan.outputs.channel == 'lab' && secrets.OTA_LAB_PRIVATE_KEY || '' }}
-          RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: scripts/ota ci-run

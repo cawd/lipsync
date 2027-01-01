@@ -15,9 +15,9 @@ function tree(files) {
 
 test('build tools get no secrets or development switches', () => {
   const env = { ...tree({ 'Config/release.env': 'LIPSYNC_BUNDLE_ID_PREFIX=com.x\nLIPSYNC_APP_STORE_URL=https://r\n' }),
-    OTA_PRIVATE_KEY: 'k', RELEASES_TOKEN: 't', GH_TOKEN: 't', LIPSYNC_OTA: 'off', EXPO_PUBLIC_LIPSYNC_PREVIEW: 'x', LIPSYNC_OTA_TEST: '1', KEEP: '1' };
+    OTA_PRIVATE_KEY: 'k', GH_TOKEN: 't', LIPSYNC_OTA: 'off', EXPO_PUBLIC_LIPSYNC_PREVIEW: 'x', LIPSYNC_OTA_TEST: '1', KEEP: '1' };
   const lab = build.buildEnv('lab', env);
-  for (const k of ['OTA_PRIVATE_KEY', 'RELEASES_TOKEN', 'GH_TOKEN', 'LIPSYNC_OTA', 'EXPO_PUBLIC_LIPSYNC_PREVIEW', 'LIPSYNC_APP_STORE_URL']) assert.equal(lab[k], undefined, k);
+  for (const k of ['OTA_PRIVATE_KEY', 'GH_TOKEN', 'LIPSYNC_OTA', 'EXPO_PUBLIC_LIPSYNC_PREVIEW', 'LIPSYNC_APP_STORE_URL']) assert.equal(lab[k], undefined, k);
   assert.equal(lab.LIPSYNC_CHANNEL, 'lab');
   assert.equal(lab.LIPSYNC_OTA_TEST, '1');
   assert.equal(lab.KEEP, '1');

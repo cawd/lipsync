@@ -70,7 +70,7 @@ const fs = require('fs'), path = require('path');
 const args = process.argv.slice(2);
 const ch = process.env.LIPSYNC_CHANNEL;
 const { runtime } = JSON.parse(fs.readFileSync('runtime.json', 'utf8'));
-if (process.env.OTA_PRIVATE_KEY || process.env.OTA_LAB_PRIVATE_KEY || process.env.RELEASES_TOKEN) { console.error('secret leaked'); process.exit(1); }
+if (process.env.OTA_PRIVATE_KEY || process.env.OTA_LAB_PRIVATE_KEY || process.env.GH_TOKEN) { console.error('secret leaked'); process.exit(1); }
 if (args[0] === 'config') {
   console.log(JSON.stringify({ name: ch, runtimeVersion: ch + '-' + runtime, ios: { infoPlist: { LipSyncChannel: ch } } }));
 } else {
@@ -102,11 +102,11 @@ function project({ certs = true, fingerprint = '' } = {}) {
   const root = path.join(base, 'repo');
   const ghDir = path.join(base, 'gh');
   const bin = path.join(base, 'bin');
-  const env = cleanEnv({ LIPSYNC_OTA_ROOT: root, LIPSYNC_OTA_KEY_DIR: path.join(base, 'keys'), FAKE_GH_DIR: ghDir, GITHUB_REPOSITORY: 'o/src', RUNNER_TEMP: base });
+  const env = cleanEnv({ LIPSYNC_OTA_ROOT: root, LIPSYNC_OTA_KEY_DIR: path.join(base, 'keys'), FAKE_GH_DIR: ghDir, GITHUB_REPOSITORY: 'cawd/lipsync', RUNNER_TEMP: base });
   env.PATH = `${bin}${path.delimiter}${env.PATH}`;
   const file = (rel, data) => write(path.join(root, rel), data);
   file('.gitignore', '.build/\nnode_modules/\n');
-  file('Config/release.env', 'LIPSYNC_RELEASES_REPO=o/r\nLIPSYNC_BUNDLE_ID_PREFIX=com.example\n');
+  file('Config/release.env', 'LIPSYNC_BUNDLE_ID_PREFIX=com.example\n');
   file('Shared/Core.swift', 'struct Core {}\n');
   file('Mobile/package.json', '{}');
   file('Mobile/runtime.json', JSON.stringify({ runtime: 1, fingerprint }));
@@ -127,7 +127,7 @@ function project({ certs = true, fingerprint = '' } = {}) {
     file(`Mobile/certs/${ch}.crt`, keypair(ch).certPem);
     keys.writeSecret(path.join(env.LIPSYNC_OTA_KEY_DIR, `${ch}.key`), keypair(ch).privatePem);
   }
-  write(path.join(ghDir, 'state.json'), JSON.stringify({ next: 0, releases: [], repo: { visibility: 'PUBLIC', viewerPermission: 'WRITE', isEmpty: false } }));
+  write(path.join(ghDir, 'state.json'), JSON.stringify({ next: 0, releases: [], repo: { visibility: 'PUBLIC', viewerPermission: 'WRITE' } }));
   write(path.join(bin, 'gh'), `#!/bin/sh\nexec "${process.execPath}" "${path.join(__dirname, 'fake-gh.cjs')}" "$@"\n`);
   fs.chmodSync(path.join(bin, 'gh'), 0o755);
 

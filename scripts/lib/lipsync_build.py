@@ -30,11 +30,12 @@ ROOT = Path(__file__).resolve().parents[2]
 BUILD = Path(os.environ.get("LIPSYNC_BUILD_DIR") or ROOT / ".build" / "lipsync").resolve()
 SPARKLE_NS = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 CHANNELS = {"lab": "LipSync Lab", "release": "LipSync"}
+REPO = "cawd/lipsync"  # Hosts downloads and update feeds. Installed apps depend on it.
 # Never compiled into a public build.
 FORBIDDEN_RELEASE_FLAGS = ("LIPSYNC_CLIP_PREVIEW", "LIPSYNC_MESH_PHONE", "LIPSYNC_LOOPBACK_TEST")
 SECRET_ENV = ("SPARKLE_PRIVATE_KEY", "SPARKLE_LAB_PRIVATE_KEY", "APPLE_APP_PASSWORD",
               "APPLE_API_KEY_P8", "MACOS_CERTIFICATE_P12", "MACOS_CERTIFICATE_PASSWORD",
-              "RELEASES_TOKEN", "GH_TOKEN", "GITHUB_TOKEN")
+              "GH_TOKEN", "GITHUB_TOKEN")
 
 
 class Failure(Exception):
@@ -136,10 +137,7 @@ class Config(dict):
 
     @property
     def repo(self):
-        repo = self.get("LIPSYNC_RELEASES_REPO")
-        if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
-            raise Failure(f"LIPSYNC_RELEASES_REPO must look like owner/name, got {repo!r}")
-        return repo
+        return REPO
 
     @property
     def lab_tag(self):
@@ -802,7 +800,7 @@ def appcast(name, version, build, url, length, signature, minos, date=None, note
 
 
 def release_notes(channel, version):
-    # Public text only. Commit messages from the private repository stay private.
+    # Only notes written for the release.
     path = ROOT / "docs/release-notes" / f"{version}.md"
     if channel == "release" and path.is_file():
         return path.read_text().strip()

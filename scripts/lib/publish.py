@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish packaged builds to the public releases repository with the gh CLI.
+"""Publish packaged builds to GitHub Releases in this repository with the gh CLI.
 
     publish.py check <channel> [version]   Verify access and that the tag is free.
     publish.py upload <folder>             Upload the output of scripts/release.
@@ -8,6 +8,7 @@
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -64,16 +65,20 @@ def version_key(tag):
 def check(repo, channel, tag):
     if is_ota(tag):
         raise Failure(f"{tag} is reserved for iPhone updates. Choose another LIPSYNC_LAB_TAG.")
-    info = json.loads(gh("repo", "view", repo, "--json", "visibility,viewerPermission,isEmpty").stdout)
+    actions = os.environ.get("GITHUB_ACTIONS") == "true"
+    if actions and os.environ.get("GITHUB_REPOSITORY", repo).lower() != repo.lower():
+        raise Failure(f"Releases can only be published from {repo}")
+    info = json.loads(gh("repo", "view", repo, "--json", "visibility,viewerPermission").stdout)
     if info["visibility"] != "PUBLIC":
         raise Failure(f"{repo} must be public so installed apps can download updates")
-    if info["viewerPermission"] not in ("WRITE", "MAINTAIN", "ADMIN"):
+    # GITHUB_TOKEN reports no viewer permission. The workflow grants contents: write.
+    if not actions and info["viewerPermission"] not in ("WRITE", "MAINTAIN", "ADMIN"):
         raise Failure(f"The token cannot write to {repo}")
-    if info["isEmpty"]:
-        raise Failure(f"{repo} has no commits. Add a README so releases can be tagged.")
     existing = [r for r in releases(repo) if not is_ota(r["tag_name"])]
     current = next((r for r in existing if r["tag_name"] == tag), None)
     if channel == "lab":
+        if re.fullmatch(r"v\d+\.\d+\.\d+", tag):
+            raise Failure(f"{tag} is reserved for releases. Choose another LIPSYNC_LAB_TAG.")
         return current, published_build(repo, tag) if current else 0
     if current and not current["draft"]:
         raise Failure(f"{tag} is already published in {repo}. Tag a new version.")
@@ -91,8 +96,8 @@ def check(repo, channel, tag):
     if latest.returncode:
         return current, 0
     newest = latest.stdout.strip()
-    if is_ota(newest):
-        # Someone marked an OTA feed latest. Compare with the newest Mac release instead.
+    if is_ota(newest) or newest == Config(local=False).lab_tag:
+        # Someone marked a lab or OTA feed latest. Compare with the newest Mac release instead.
         versions = []
         for other in stable:
             try:

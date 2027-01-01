@@ -21,7 +21,7 @@ import publish  # noqa: E402
 KEY = base64.b64encode(bytes(32)).decode()
 SIG = base64.b64encode(bytes(64)).decode()
 SECRETS = {name: "x" for name in ("MACOS_CERTIFICATE_P12", "MACOS_CERTIFICATE_PASSWORD", "APPLE_TEAM_ID",
-                                  "RELEASES_TOKEN", "APPLE_API_KEY_P8", "APPLE_API_KEY_ID",
+                                  "APPLE_API_KEY_P8", "APPLE_API_KEY_ID",
                                   "SPARKLE_PRIVATE_KEY")}
 SECRETS["SPARKLE_PUBLIC_KEY"] = KEY
 
@@ -36,16 +36,14 @@ class ConfigTests(unittest.TestCase):
     def test_defaults(self):
         c = config()
         self.assertEqual(c.feed_url("release"),
-                         "https://github.com/cawd/lipsync-releases/releases/latest/download/appcast.xml")
+                         "https://github.com/cawd/lipsync/releases/latest/download/appcast.xml")
         self.assertEqual(c.feed_url("lab"),
-                         "https://github.com/cawd/lipsync-releases/releases/download/lab/appcast.xml")
+                         "https://github.com/cawd/lipsync/releases/download/lab/appcast.xml")
         self.assertEqual(c.bundle_id("lab"), c.bundle_id("release") + ".lab")
 
     def test_overrides(self):
-        c = config(LIPSYNC_RELEASES_REPO="me/dl", LIPSYNC_BUNDLE_ID_PREFIX="com.me")
-        self.assertIn("/me/dl/", c.feed_url("release"))
+        c = config(LIPSYNC_BUNDLE_ID_PREFIX="com.me")
         self.assertEqual(c.bundle_id("release"), "com.me.lipsync.viewer")
-        self.assertEqual(config(LIPSYNC_RELEASES_REPO="").repo, "cawd/lipsync-releases")
 
     def test_local_prefix_only_affects_lab(self):
         c = config()
@@ -66,7 +64,6 @@ class ConfigTests(unittest.TestCase):
 
     def test_rejects_bad_values(self):
         for env, call in (({"SPARKLE_PUBLIC_KEY": "nope"}, lambda c: c.public_key("release")),
-                          ({"LIPSYNC_RELEASES_REPO": "nope"}, lambda c: c.repo),
                           ({"LIPSYNC_RELEASE_FEED_URL": "http://example.com/a"}, lambda c: c.feed_url("release"))):
             with self.assertRaises(lb.Failure):
                 call(config(**env))
@@ -220,7 +217,7 @@ class PublishTests(unittest.TestCase):
         self.calls.append(args)
         out, code, err = "", 0, ""
         if args[:2] == ["repo", "view"]:
-            out = json.dumps({"visibility": "PUBLIC", "viewerPermission": "ADMIN", "isEmpty": False})
+            out = json.dumps({"visibility": "PUBLIC", "viewerPermission": "ADMIN"})
         elif "--paginate" in args:
             out = "\n".join(json.dumps(r) for r in self.existing)
         elif args[1].endswith("/latest"):
@@ -234,7 +231,8 @@ class PublishTests(unittest.TestCase):
         return subprocess.CompletedProcess(args, code, out, err)
 
     def upload(self):
-        with mock.patch.object(publish, "gh", self.gh), redirect_stdout(io.StringIO()):
+        with mock.patch.object(publish, "gh", self.gh), redirect_stdout(io.StringIO()), \
+                mock.patch.dict(os.environ, {"GITHUB_ACTIONS": ""}):
             publish.upload(self.folder)
         return [c for c in self.calls if c[0] == "release" and c[1] in ("create", "edit", "upload", "delete-asset")]
 
@@ -270,6 +268,22 @@ class PublishTests(unittest.TestCase):
         self.assertFalse(any(a.endswith("appcast.xml") for a in first))
         self.assertEqual(delete[3], "LipSync-Lab-1.0.0-1.zip")
 
+    def test_actions_token_publishes_only_here(self):
+        def gh(*args, check=True):
+            if args[:2] == ("repo", "view"):
+                return subprocess.CompletedProcess(args, 0, '{"visibility": "PUBLIC", "viewerPermission": ""}', "")
+            return self.gh(*args, check=check)
+        with mock.patch.object(publish, "gh", gh), \
+                mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": "o/r"}):
+            self.assertEqual(publish.check("o/r", "release", "v1.0.0"), (None, 0))
+            with self.assertRaises(lb.Failure):
+                publish.check("o/r", "lab", "v1.0.0")
+            with self.assertRaises(lb.Failure):
+                publish.check("other/r", "release", "v1.0.0")
+            os.environ["GITHUB_ACTIONS"] = ""
+            with self.assertRaises(lb.Failure):
+                publish.check("o/r", "release", "v1.0.0")
+
     def test_ota_releases_are_ignored(self):
         self.make()
         self.existing = [{"id": 1, "tag_name": "ota-release", "draft": False, "prerelease": True},
@@ -282,6 +296,11 @@ class PublishTests(unittest.TestCase):
         with self.assertRaises(lb.Failure):
             self.upload()
         self.assertIn(["release", "download", "v1.0.0"], [c[:3] for c in self.calls])
+        self.calls.clear()
+        self.existing = [{"id": 4, "tag_name": "lab", "draft": False, "prerelease": False}, self.existing[-1]]
+        with self.assertRaises(lb.Failure):
+            self.upload()
+        self.assertEqual([c[2] for c in self.calls if c[:2] == ["release", "download"]], ["v1.0.0"])
         with mock.patch.object(publish, "gh", self.gh), self.assertRaises(lb.Failure):
             publish.check("o/r", "lab", "ota-lab")
         with self.assertRaises(lb.Failure):
