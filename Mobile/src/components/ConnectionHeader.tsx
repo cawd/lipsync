@@ -53,7 +53,7 @@ export function ConnectionHeader({ style }: { style?: StyleProp<ViewStyle> }) {
       onLayout={({ nativeEvent }) => setAvailable(nativeEvent.layout.width)}
     >
       <Animated.View style={[styles.inner, fade]}>
-        {model.kind === 'label' ? (
+        {model.kind === 'none' ? null : model.kind === 'label' ? (
           <View accessible accessibilityRole="text" accessibilityLabel={model.accessibilityLabel} testID="status">{label}</View>
         ) : (
           <View

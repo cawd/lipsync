@@ -76,7 +76,7 @@ private struct ConsentScreen: View {
     private var content: some View {
         VStack(spacing: 18) {
             VStack(spacing: 12) {
-                Text(verbatim: "Connect to \(prompt.macName)?")
+                Text(verbatim: prompt.macName)
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(.white)
                     .lineLimit(3)
@@ -88,14 +88,14 @@ private struct ConsentScreen: View {
                     .lineLimit(1).minimumScaleFactor(0.35)
                     .accessibilityLabel("Code \(prompt.code.map(String.init).joined(separator: " "))")
             }
-            Text("Check that this code matches the one on your Mac.")
+            Text("Same code on your Mac?")
                 .foregroundStyle(.white.opacity(0.85))
-            Text("While connected, that Mac can receive your face’s shape and movements. It receives images of your face and lips only while you read."
-                 + (replaces ? " This replaces the Mac you paired before." : ""))
+            Text("Shares face shape and motion, plus face images while reading."
+                 + (replaces ? " Replaces your old Mac." : ""))
                 .font(.footnote)
             VStack(spacing: 4) {
                 Button { if armed { allow() } } label: {
-                    Text("Allow Lip Reading").font(.body.weight(.semibold))
+                    Text("Allow").font(.body.weight(.semibold))
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(minWidth: 142, minHeight: 34)
                         .padding(.horizontal, 5)

@@ -6,6 +6,7 @@ import type { SwarmViewProps } from 'lipsync/contract';
 import { useEffect } from 'react';
 import { Alert, AppState, StyleSheet, View } from 'react-native';
 import App from '../App';
+import { header } from '../state/model';
 import { useMarkHealthy } from '../updates';
 
 jest.mock('../updates', () => ({ useMarkHealthy: jest.fn(), UpdateBoundary: ({ children }: any) => children }));
@@ -21,8 +22,9 @@ describe('every fixture', () => {
     jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     for (const o of [{}, { metrics: landscape }, { env: { ...large, voiceOver: true, reduceMotion: true } }]) {
       jest.mocked(useMarkHealthy).mockClear();
-      const { view } = await show(name, o);
-      expect(byId('status')).toBeTruthy();
+      const { view, engine } = await show(name, o);
+      const hidden = header(engine.core.getSnapshot(), 'disabled').kind === 'none';
+      expect(!!maybeId('status')).toBe(!hidden);
       expect(useMarkHealthy).toHaveBeenCalled();
       await view.unmount();
     }
@@ -30,7 +32,7 @@ describe('every fixture', () => {
 
   it('starts from the default source', async () => {
     await render(<App />);
-    expect(byId('status')).toBeTruthy();
+    expect(byId('safe-area')).toBeTruthy();
   });
 });
 
@@ -40,7 +42,7 @@ describe('layouts', () => {
     expect(styleOf('safe-area')).toMatchObject({ top: 62, bottom: 34, left: 0, right: 0 });
     expect(byId('layout-portrait')).toBeTruthy();
     expect(styleOf('caption').top).toBeCloseTo(778 * 0.34 + 402 * 0.19);
-    expect(screen.queryByText('No audio or video is stored')).toBeNull();
+    expect(screen.queryByText('No audio or video stored')).toBeNull();
   });
 
   it('sizes the swarm 2:1', async () => {
@@ -56,14 +58,14 @@ describe('layouts', () => {
   it('puts landscape content side by side', async () => {
     await show('failed', { metrics: landscape });
     expect(byId('layout-landscape')).toBeTruthy();
-    expect(screen.getByText('Pairing timed out. Try again.')).toBeTruthy();
-    expect(screen.getByText('No audio or video is stored')).toBeTruthy();
+    expect(screen.getByText('Timed out')).toBeTruthy();
+    expect(screen.getByText('No audio or video stored')).toBeTruthy();
   });
 
   it('scrolls and uses the full type size before connecting', async () => {
     await show('failed', { env: large });
     expect(byId('layout-scroll')).toBeTruthy();
-    expect(StyleSheet.flatten(screen.getByText('Pairing timed out. Try again.').props.style).fontSize).toBe(36);
+    expect(StyleSheet.flatten(screen.getByText('Timed out').props.style).fontSize).toBe(36);
   });
 
   it('caps type at accessibility 2 while connected', async () => {
@@ -94,14 +96,14 @@ describe('layouts', () => {
 
 describe('controls', () => {
   it.each([
-    ['idle', 'Find My Mac', 'discover'],
+    ['idle', 'Find Mac', 'discover'],
     ['discovering', 'Cancel', 'disconnect'],
     ['approved', 'Cancel', 'disconnect'],
     ['failed', 'Try Again', 'retry'],
-    ['failed', 'Pair with Another Mac', 'discover'],
-    ['denied', 'Open Settings', 'openSettings'],
+    ['failed', 'Pair Another Mac', 'discover'],
+    ['denied', 'Settings', 'openSettings'],
     ['denied', 'Not Now', 'disconnect'],
-    ['update', 'Open App Store', 'openAppStore'],
+    ['update', 'App Store', 'openAppStore'],
   ])('%s: %s', async (fixture, label, command) => {
     const { commands } = await show(fixture);
     await press(label);
@@ -112,13 +114,13 @@ describe('controls', () => {
     const { engine } = await show('compare');
     expect(screen.queryByText('Allow Lip Reading')).toBeNull();
     await change(() => engine.approve('prompt-1'));
-    expect(screen.getByText('Click Pair on your Mac to finish.')).toBeTruthy();
+    expect(screen.getByText('Click Pair on your Mac')).toBeTruthy();
     expect(screen.getByText('482 915')).toBeTruthy();
   });
 
   it('disconnects from the header menu', async () => {
     const { commands } = await show('ready');
-    expect(byId('native-menu-trigger').props.accessibilityHint).toBe('Show the option to disconnect.');
+    expect(byId('native-menu-trigger').props.accessibilityHint).toBe('Shows Disconnect');
     await fireEvent.press(screen.getByRole('menuitem', { name: 'Disconnect' }));
     expect(commands()).toEqual(['disconnect']);
     expect(screen.getByText('Connect')).toBeTruthy();
@@ -148,7 +150,7 @@ describe('controls', () => {
     const { engine, commands } = await show('save-failed');
     await change(() => engine.update((s) => { s.capture.tracked = false; }));
     expect(alert).toHaveBeenCalledTimes(1);
-    expect(alert.mock.calls[0].slice(0, 2)).toEqual(['Pairing', 'Couldn’t save this pairing. You may need to pair again.']);
+    expect(alert.mock.calls[0].slice(0, 2)).toEqual(['Pairing', 'Couldn’t save this Mac']);
     await change(() => alert.mock.calls[0][2]![0].onPress!());
     expect(commands()).toEqual(['dismissStorageIssue']);
   });
