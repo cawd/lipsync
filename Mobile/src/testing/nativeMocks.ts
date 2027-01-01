@@ -26,6 +26,10 @@ jest.mock('react-native-reanimated', () => {
   };
 });
 
+jest.mock('react-native-worklets', () => ({
+  scheduleOnUI: (f: (...args: unknown[]) => void, ...args: unknown[]) => f(...args),
+}));
+
 jest.mock('@shopify/react-native-skia', () => {
   const React = require('react');
   const { View } = require('react-native');

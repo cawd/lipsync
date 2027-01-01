@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
-import Animated, { useAnimatedStyle } from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import type { TouchMode } from '../gestures/readingGesture';
-import { smooth, useFollow } from '../motion/animation';
+import { bounce, smooth, useFollow } from '../motion/animation';
 import { useEnvironment, usePalette } from '../state/environment';
 import { guideNotice, guideTitle } from '../state/model';
 import { useReading, useSession, useSnapshot } from '../state/session';
@@ -12,6 +12,32 @@ import { hidden, Icon, Label } from './primitives';
 
 const g = theme.guide;
 const glide = (to: number) => smooth(to, theme.motion.guide);
+const tug = (to: number) => bounce(to, 0.24, 0.7);
+
+/** The chevron is pulled up with the finger, and the lock springs shut. */
+function GuideIcon({ mode, progress, still, color }: { mode: TouchMode; progress: number; still: boolean; color: string }) {
+  const pull = useFollow(progress, tug, still);
+  const pop = useSharedValue(1);
+  useEffect(() => {
+    if (still || (mode !== 'holding' && mode !== 'locked')) {
+      pop.value = 1;
+      return;
+    }
+    pop.value = mode === 'locked' ? g.lockPop : 0.8;
+    pop.value = bounce(1, 0.36, 0.55);
+  }, [mode, still]);
+  const locked = mode === 'locked';
+  const motion = useAnimatedStyle(() => {
+    const t = locked ? 0 : pull.value;
+    return { transform: [{ translateY: -g.iconLift * t }, { scale: pop.value * (1 + g.iconGrow * t) }] };
+  });
+  return (
+    <Animated.View style={[styles.icon, motion]} {...hidden}>
+      {mode === 'holding' && <Icon name="slideUp" font="guideIcon" color={color} />}
+      {locked && <Icon name="locked" font="guideIcon" color={color} />}
+    </Animated.View>
+  );
+}
 
 /** If the thumb lands on the hint, lift it clear once. */
 export function shouldRaise(touchY: number, availableHeight: number): boolean {
@@ -54,10 +80,7 @@ export function ReadingGuide({ availableHeight = 0, style }: { availableHeight?:
         onAccessibilityTap={actionable ? reading.toggleHandsFree : undefined}
       >
         <View style={styles.stack}>
-          <View style={styles.icon} {...hidden}>
-            {mode === 'holding' && <Icon name="slideUp" font="guideIcon" color={colors.primary} style={{ transform: [{ translateY: -g.iconLift * progress }] }} />}
-            {mode === 'locked' && <Icon name="locked" font="guideIcon" color={colors.primary} />}
-          </View>
+          <GuideIcon mode={mode} progress={progress} still={reduceMotion} color={colors.primary} />
           <Label font="guide" color={mode === 'idle' ? colors.guideIdle : colors.guideActive}>{title}</Label>
           {notice && <Label font="notice" numberOfLines={g.noticeLines}>{notice}</Label>}
         </View>
