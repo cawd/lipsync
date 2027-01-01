@@ -47,15 +47,6 @@ final class ConsentWindow: UIWindow {
         get { .unspecified }
         set {}
     }
-
-    /// The rest of the app stays dark whatever the system setting.
-    static func darkenOthers() {
-        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
-            for window in scene.windows where !(window is ConsentWindow) && window.overrideUserInterfaceStyle != .dark {
-                window.overrideUserInterfaceStyle = .dark
-            }
-        }
-    }
 }
 
 /// Colors shared with the Mac's "Check the code" step.

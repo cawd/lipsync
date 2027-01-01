@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'rea
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import type { TouchMode } from '../gestures/readingGesture';
 import { smooth, useFollow } from '../motion/animation';
-import { useEnvironment } from '../state/environment';
+import { useEnvironment, usePalette } from '../state/environment';
 import { guideNotice, guideTitle } from '../state/model';
 import { useReading, useSession, useSnapshot } from '../state/session';
 import { strings } from '../strings';
@@ -23,6 +23,7 @@ export function ReadingGuide({ availableHeight = 0, style }: { availableHeight?:
   const { mode, phase } = useReading();
   const { reading } = useSession();
   const { reduceMotion, voiceOver } = useEnvironment();
+  const colors = usePalette();
 
   // Decide once per hold and keep that position through the swipe, so the hint never chases a finger.
   const [hold, setHold] = useState<{ mode: TouchMode; raised: boolean }>({ mode: 'disabled', raised: false });
@@ -54,10 +55,10 @@ export function ReadingGuide({ availableHeight = 0, style }: { availableHeight?:
       >
         <View style={styles.stack}>
           <View style={styles.icon} {...hidden}>
-            {mode === 'holding' && <Icon name="slideUp" font="guideIcon" color={theme.colors.primary} style={{ transform: [{ translateY: -g.iconLift * progress }] }} />}
-            {mode === 'locked' && <Icon name="locked" font="guideIcon" color={theme.colors.primary} />}
+            {mode === 'holding' && <Icon name="slideUp" font="guideIcon" color={colors.primary} style={{ transform: [{ translateY: -g.iconLift * progress }] }} />}
+            {mode === 'locked' && <Icon name="locked" font="guideIcon" color={colors.primary} />}
           </View>
-          <Label font="guide" color={mode === 'idle' ? theme.colors.guideIdle : theme.colors.guideActive}>{title}</Label>
+          <Label font="guide" color={mode === 'idle' ? colors.guideIdle : colors.guideActive}>{title}</Label>
           {notice && <Label font="notice" numberOfLines={g.noticeLines}>{notice}</Label>}
         </View>
       </Pressable>

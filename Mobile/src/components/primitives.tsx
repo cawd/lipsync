@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { useState } from 'react';
 import { ActivityIndicator, Text, View, type StyleProp, type TextProps, type ViewStyle } from 'react-native';
-import { useTypeSize } from '../state/environment';
+import { usePalette, useTypeSize } from '../state/environment';
 import { strings } from '../strings';
 import { fontSize, fontStyle, theme, weights, type SymbolSpec } from '../theme';
 
@@ -10,14 +10,15 @@ export type SymbolName = keyof typeof theme.symbols;
 
 export const hidden = { accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' } as const;
 
-export function Label({ font = 'body', color = theme.colors.secondary, style, ...rest }: TextProps & { font?: FontName; color?: string }) {
+export function Label({ font = 'body', color, style, ...rest }: TextProps & { font?: FontName; color?: string }) {
   const size = useTypeSize();
+  const { secondary } = usePalette();
   return (
     <Text
       allowFontScaling={false}
       lineBreakStrategyIOS="standard"
       {...rest}
-      style={[{ color, textAlign: 'center' }, fontStyle(theme.fonts[font], size), style]}
+      style={[{ color: color ?? secondary, textAlign: 'center' }, fontStyle(theme.fonts[font], size), style]}
     />
   );
 }
@@ -44,8 +45,9 @@ export function FittedLabel({ limit, style, children, ...rest }: TextProps & { f
 }
 
 /** A decorative SF Symbol drawn at the point size of text in `font`. */
-export function Icon({ name, font = 'body', color = theme.colors.secondary, style }: { name: SymbolName; font?: FontName; color?: string; style?: StyleProp<ViewStyle> }) {
+export function Icon({ name, font = 'body', color, style }: { name: SymbolName; font?: FontName; color?: string; style?: StyleProp<ViewStyle> }) {
   const index = useTypeSize();
+  const { secondary } = usePalette();
   const spec: SymbolSpec = theme.symbols[name];
   const size = spec.size ?? fontSize(theme.fonts[font], index);
   const width = size * spec.width;
@@ -57,7 +59,7 @@ export function Icon({ name, font = 'body', color = theme.colors.secondary, styl
       <Image
         source={spec.name}
         pointerEvents="none"
-        tintColor={color}
+        tintColor={color ?? secondary}
         contentFit="none"
         accessible={false}
         style={{
@@ -71,9 +73,10 @@ export function Icon({ name, font = 'body', color = theme.colors.secondary, styl
 
 export function Spinner() {
   const side = theme.controls.spinnerSize;
+  const colors = usePalette();
   return (
     <View style={{ width: side, height: side, alignItems: 'center', justifyContent: 'center' }} accessible accessibilityRole="progressbar" accessibilityLabel={strings.accessibility.loading}>
-      <ActivityIndicator color={theme.colors.spinner} />
+      <ActivityIndicator color={colors.spinner} />
     </View>
   );
 }

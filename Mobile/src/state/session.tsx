@@ -20,9 +20,9 @@ export interface Source { bindings: LipSyncBindings; fixture?: Fixture | null }
 /** The native modules, or a fixture when a simulator build is launched with LIPSYNC_PREVIEW. */
 export function defaultSource(): Source {
   if (mocked.core) return { bindings, fixture: mockEngine.fixture };
-  const { simulator, preview, channel, appName } = bindings.core.info;
+  const { simulator, preview, channel, appName, capabilities } = bindings.core.info;
   if (simulator && findFixture(preview)) {
-    const { engine, bindings: previewed } = createMockBindings({ fixture: preview, info: { channel, appName } });
+    const { engine, bindings: previewed } = createMockBindings({ fixture: preview, info: { channel, appName, capabilities } });
     // Keep the real swarm when it exists; it is driven explicitly.
     return { bindings: { ...previewed, SwarmView: bindings.SwarmView, updates: bindings.updates }, fixture: engine.fixture };
   }

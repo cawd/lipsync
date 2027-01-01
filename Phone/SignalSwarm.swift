@@ -21,6 +21,8 @@ struct SignalSwarm: UIViewRepresentable {
         /// Degrees.
         var hue: Float = 0
         var intensity: Float = 1
+        /// Draws ink for a light background instead of light for a dark one.
+        var onLight = false
     }
 
     final class Surface: MTKView {
@@ -77,6 +79,7 @@ private final class SwarmRenderer {
     private let filter: MTLRenderPipelineState
     private let format: MTLPixelFormat
     private var styled: MTLRenderPipelineState?
+    private var inkParticles: MTLRenderPipelineState?
     private var style = SignalSwarm.Style()
     private var field: MTLTexture?
     private var reveal: Float = 0
@@ -125,6 +128,36 @@ private final class SwarmRenderer {
         descriptor.colorAttachments[0].pixelFormat = format
         styled = try? queue.device.makeRenderPipelineState(descriptor: descriptor)
         return styled
+    }
+
+    /// On white the field accumulates absorption, as the Mac's pill does, with
+    /// lighter colors and less scatter. A separate library leaves the default
+    /// shader exactly as it was.
+    private func inkPipeline() -> MTLRenderPipelineState? {
+        if let inkParticles { return inkParticles }
+        let source = Self.shader
+            .replacingOccurrences(of: "float3 violet = float3(0.58,0.43,1.);", with: "float3 violet = float3(0.55,0.42,1.);")
+            .replacingOccurrences(of: "float3 ice = float3(0.18,0.69,1.);", with: "float3 ice = float3(0.22,0.62,1.);")
+            .replacingOccurrences(of: "float3 peach = float3(1.,0.38,0.31);", with: "float3 peach = float3(1.,0.48,0.45);")
+            .replacingOccurrences(of: "light = mix(light,float3(0.89,0.985,1.),0.92*smoothstep(0.54,1.,focus));",
+                                  with: "light = 1. - mix(light,float3(0.36,0.40,0.95),0.6*smoothstep(0.54,1.,focus));")
+            .replacingOccurrences(of: "float scatter = 0.17*bell(d*65.) + 0.043*bell(point.offset.y*31.);",
+                                  with: "float scatter = 0.04*bell(d*65.);")
+            .replacingOccurrences(of: "float radius = (0.004+0.009*focus+", with: "float radius = (0.0035+0.007*focus+")
+            .replacingOccurrences(of: "float3 bead = value*", with: "float3 bead = 0.8*value*")
+            .replacingOccurrences(of: "float3 swarm = 1.-exp(-density*(1.6+0.35*state.z+0.87*max(0.,-state.y)));",
+                                  with: "float3 swarm = inked(density*(1.+0.2*state.z+0.5*max(0.,-state.y)));")
+            .replacingOccurrences(of: "float4 radiance(float3 rgb) {", with: Self.inkShader + "\n    float4 radiance(float3 rgb) {")
+        guard let library = try? queue.device.makeLibrary(source: source, options: nil) else { return nil }
+        let descriptor = MTLRenderPipelineDescriptor()
+        descriptor.vertexFunction = library.makeFunction(name: "swarmVertex")
+        descriptor.fragmentFunction = library.makeFunction(name: "swarmFragment")
+        let color = descriptor.colorAttachments[0]!
+        color.pixelFormat = .rgba16Float
+        color.isBlendingEnabled = true
+        color.destinationRGBBlendFactor = .one
+        inkParticles = try? queue.device.makeRenderPipelineState(descriptor: descriptor)
+        return inkParticles
     }
 
     private func update(target: SIMD4<Float>, expanded: Bool, reduceMotion: Bool, elapsed: Float) -> SIMD4<Float> {
@@ -180,7 +213,10 @@ private final class SwarmRenderer {
         deposit.colorAttachments[0].loadAction = .clear
         deposit.colorAttachments[0].storeAction = .store
         guard let draw = command.makeRenderCommandEncoder(descriptor: deposit) else { return nil }
-        draw.setRenderPipelineState(particles)
+        let ink = style.onLight ? inkPipeline() : nil
+        let look = ink != nil || style.hue != 0 || style.intensity != 1 ? styledPipeline() : nil
+        let inked = ink != nil && look != nil
+        draw.setRenderPipelineState(inked ? ink! : particles)
         draw.setVertexBytes(&values, length: size, index: 0)
         draw.setVertexBytes(history, length: history.count * MemoryLayout<Float>.stride, index: 1)
         var pose = SIMD2(current.z, current.w)
@@ -196,11 +232,11 @@ private final class SwarmRenderer {
             blit.endEncoding()
         }
         guard let compose = command.makeRenderCommandEncoder(descriptor: pass) else { return nil }
-        if (style.hue != 0 || style.intensity != 1), let pipeline = styledPipeline() {
+        if let look {
             let angle = style.hue * .pi / 180
-            var look = SIMD4<Float>(cos(angle), sin(angle), style.intensity, 0)
-            compose.setRenderPipelineState(pipeline)
-            compose.setFragmentBytes(&look, length: MemoryLayout.size(ofValue: look), index: 1)
+            var adjust = SIMD4<Float>(cos(angle), sin(angle), style.intensity, inked ? 1 : 0)
+            compose.setRenderPipelineState(look)
+            compose.setFragmentBytes(&adjust, length: MemoryLayout.size(ofValue: adjust), index: 1)
         } else {
             compose.setRenderPipelineState(filter)
         }
@@ -410,8 +446,17 @@ private final class SwarmRenderer {
     }
     """
 
+    // Coverage levels off while the hue stays, so overlapping strands never darken.
+    private static let inkShader = """
+    float3 inked(float3 density) {
+        float peak = max(density.r,max(density.g,density.b));
+        float3 hue = density/max(peak,1e-4);
+        return hue*(0.58*(1.-exp(-peak*1.2)));
+    }
+    """
+
     // Hue rotation about the gray axis, then brightness. Only used when
-    // either differs from the default.
+    // either differs from the default or the background is light.
     private static let styledShader = """
 
     fragment float4 styledFragment(Vertex vertexIn [[stage_in]], constant float4 &state [[buffer(0)]],
@@ -419,7 +464,8 @@ private final class SwarmRenderer {
         float3 rgb = composeLight(vertexIn, state, field).rgb;
         float3 axis = float3(0.57735);
         rgb = rgb*look.x + cross(axis,rgb)*look.y + axis*dot(axis,rgb)*(1.-look.x);
-        return radiance(saturate(max(rgb,0.)*look.z));
+        float4 light = radiance(saturate(max(rgb,0.)*look.z));
+        return look.w > 0. ? float4(light.a - light.rgb, light.a) : light;
     }
     """
 }

@@ -1,6 +1,6 @@
 import { Component, useEffect, type ReactNode } from 'react';
-import { View } from 'react-native';
-import { updates } from 'lipsync';
+import { Appearance, View } from 'react-native';
+import bindings, { updates } from 'lipsync';
 
 type Handler = (error: unknown, isFatal?: boolean) => void;
 type ErrorUtilsLike = { getGlobalHandler(): Handler; setGlobalHandler(handler: Handler): void };
@@ -38,6 +38,12 @@ export function installFatalHandler(utils: ErrorUtilsLike | undefined = (globalT
 
 installFatalHandler();
 
+function backdrop(): string {
+  try {
+    return Appearance.getColorScheme() === 'light' && bindings.core.info.capabilities.includes('ui.appearance') ? '#fff' : '#000';
+  } catch { return '#000'; }
+}
+
 /** Catches render errors and hands recovery to native code. */
 export class UpdateBoundary extends Component<{ children?: ReactNode }, { error: { value: unknown } | null }> {
   state: { error: { value: unknown } | null } = { error: null };
@@ -54,7 +60,7 @@ export class UpdateBoundary extends Component<{ children?: ReactNode }, { error:
     if (!this.state.error) return this.props.children;
     // Without the guard, keep React Native's usual handling.
     if (!guarded()) throw this.state.error.value;
-    return <View style={{ flex: 1, backgroundColor: '#000' }} />;
+    return <View style={{ flex: 1, backgroundColor: backdrop() }} />;
   }
 }
 

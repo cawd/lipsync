@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, useWindowDimensions, View, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { easeInOut } from '../motion/animation';
-import { useEnvironment, useTypeSize } from '../state/environment';
+import { useEnvironment, usePalette, useTypeSize } from '../state/environment';
 import { header } from '../state/model';
 import { useReading, useSession, useSnapshot } from '../state/session';
 import { fontSize, theme, type SymbolSpec } from '../theme';
@@ -19,7 +19,8 @@ export function ConnectionHeader({ style }: { style?: StyleProp<ViewStyle> }) {
   const [available, setAvailable] = useState<number | null>(null);
   // Content hosted in a native menu only honors a numeric width limit.
   const maxWidth = Math.max(0, (available ?? window.width) - 2 * theme.status.outerPadding);
-  const color = model.emphasized ? theme.colors.primary : theme.colors.secondary;
+  const colors = usePalette();
+  const color = model.emphasized ? colors.primary : colors.secondary;
 
   const opacity = useSharedValue(1);
   const key = `${snapshot.pairing.canResumeSavedMac}:${snapshot.pairing.waitingForSavedMac}`;

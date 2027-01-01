@@ -732,8 +732,8 @@ index aeb14e1..4a740c6 100644
  
 -private let defaultBackgroundColor = UIColor.white
 -private let defaultSpinnerColor = UIColor.systemBlue
-+private let defaultBackgroundColor = UIColor.black
-+private let defaultSpinnerColor = UIColor.white
++private let defaultBackgroundColor = UIColor.systemBackground
++private let defaultSpinnerColor = UIColor.label
  private let defaultSpinnerSize = SpinnerSize.medium
  private let defaultImageResizeMode = ImageResizeMode.contain
  
@@ -741,7 +741,7 @@ index aeb14e1..4a740c6 100644
    public init() {}
  
 -  @Field var backgroundColor: UIColor = .white
-+  @Field var backgroundColor: UIColor = .black
++  @Field var backgroundColor: UIColor = .systemBackground
    @Field var image: ReloadScreenImageSource?
    @Field var imageResizeMode: ImageResizeMode = .contain
    @Field var imageFullScreen: Bool = false

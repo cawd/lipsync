@@ -57,7 +57,7 @@ final class UpdatesFallbackScreen {
         stack.translatesAutoresizingMaskIntoConstraints = false
 
         let controller = UIViewController()
-        controller.view.backgroundColor = .black
+        controller.view.backgroundColor = .systemBackground
         controller.view.addSubview(stack)
         let safe = controller.view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
@@ -68,7 +68,6 @@ final class UpdatesFallbackScreen {
         ])
 
         let window = UIWindow(windowScene: scene)
-        window.overrideUserInterfaceStyle = .dark
         window.windowLevel = .alert + 2 // Above Expo's reload overlay.
         window.rootViewController = controller
         window.makeKeyAndVisible()

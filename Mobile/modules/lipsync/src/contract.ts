@@ -8,7 +8,7 @@ export type Json = null | boolean | number | string | Json[] | { [k: string]: Js
 // ---------- LipSync ----------
 export interface AppInfo {
   apiVersion: 1;
-  capabilities: string[];          // e.g. "data.mesh", "data.channel", "ui.swarm"
+  capabilities: string[];          // e.g. "data.mesh", "data.channel", "ui.swarm", "ui.appearance"
   channel: "release" | "lab";
   appName: string;                 // "LipSync" | "LipSync Lab"
   version: string; build: string; bundleId: string;
@@ -142,6 +142,7 @@ export interface SwarmViewProps {
   gain?: number; speed?: number;     // multipliers, default 1
   hue?: number;                      // degrees of hue rotation, default 0
   intensity?: number;                // default 1
+  onLight?: boolean;                 // ink for a light background; needs "ui.appearance"
   fps?: number;                      // 15..60, default 30
   reduceMotion?: boolean;            // default: system setting
 }

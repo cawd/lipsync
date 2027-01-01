@@ -21,7 +21,7 @@ export async function show(fixture: string, o: { metrics?: Metrics; env?: Partia
     <App
       source={{ bindings: { ...bindings, ...o.bindings }, fixture: engine.fixture }}
       metrics={o.metrics ?? portrait}
-      environment={{ typeSize: 3, largeType: false, reduceMotion: false, voiceOver: false, ...o.env }}
+      environment={{ typeSize: 3, largeType: false, reduceMotion: false, voiceOver: false, scheme: 'dark', ...o.env }}
     />,
   );
   const commands = () => engine.calls.filter((c) => c.name !== 'haptic').map((c) => [c.name, ...c.args].join(' '));

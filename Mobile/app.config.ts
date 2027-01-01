@@ -18,9 +18,7 @@ const config: ExpoConfig = {
   version: process.env.LIPSYNC_VERSION || '1.0.0',
   platforms: ['ios'],
   orientation: 'default',
-  // Native code keeps the app dark. Only pairing consent follows the system.
   userInterfaceStyle: 'automatic',
-  backgroundColor: '#000000',
   ios: {
     bundleIdentifier: `${prefix}.lipsync.capture${lab ? '.lab' : ''}`,
     buildNumber: process.env.LIPSYNC_BUILD || '1',
@@ -55,7 +53,7 @@ const config: ExpoConfig = {
   },
   plugins: [
     ['expo-build-properties', { ios: { deploymentTarget: '18.0' } }],
-    ['expo-splash-screen', { backgroundColor: '#000000' }],
+    ['expo-splash-screen', { backgroundColor: '#FFFFFF', dark: { backgroundColor: '#000000' } }],
     './plugins/withLipSync',
   ],
   ...updatesConfig(channel),
