@@ -8,7 +8,7 @@ import { LiveCaption } from '../components/LiveCaption';
 import { ReadingGuide } from '../components/ReadingGuide';
 import { TouchSurface } from '../components/TouchSurface';
 import { ReadingLight } from '../motion/ReadingLight';
-import { CappedType, useEnvironment } from '../state/environment';
+import { CappedType, useEnvironment, usePalette } from '../state/environment';
 import { useSnapshot } from '../state/session';
 import { theme } from '../theme';
 import { chooseLayout, type Layout } from './layout';
@@ -21,6 +21,7 @@ export function CaptureScreen() {
   const window = useSafeAreaFrame();
   const snapshot = useSnapshot();
   const { largeType } = useEnvironment();
+  const { background } = usePalette();
   const [measured, setMeasured] = useState<{ width: number; height: number } | null>(null);
   useStorageAlert();
 
@@ -30,7 +31,7 @@ export function CaptureScreen() {
   const swarm = { expanded: snapshot.link.connected && snapshot.capture.tracked, live: snapshot.reading.phase === 'active' };
 
   return (
-    <View style={styles.root}>
+    <View style={[styles.fill, { backgroundColor: background }]}>
       <ReadingLight left={insets.left} top={insets.top} />
       <View
         testID="safe-area"
@@ -103,7 +104,6 @@ function FixedLayout({ layout, height, swarm }: { layout: Layout; height: number
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: theme.colors.background },
   fill: { flex: 1 },
   row: { flex: 1, flexDirection: 'row', gap: l.columnGapWide, paddingHorizontal: l.sidePaddingWide },
   wideReading: { flex: 1, gap: l.wideGuideGap, paddingBottom: l.wideGuideBottom },

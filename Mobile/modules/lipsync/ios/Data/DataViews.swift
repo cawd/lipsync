@@ -9,6 +9,7 @@ final class DataSwarmView: ExpoView, DataFrameObserver {
     var drive: LipMotion.Response?
     var reduceMotion: Bool?
     var gain, speed, hue, intensity, fps: Double?
+    var onLight = false
 
     private let surface = SignalSwarm.Surface.make()
 
@@ -51,7 +52,7 @@ final class DataSwarmView: ExpoView, DataFrameObserver {
 
     func apply() {
         let look = ChannelSwarmLook(gain: gain, speed: speed, hue: hue, intensity: intensity, fps: fps)
-        surface.style = .init(gain: look.gain, speed: look.speed, hue: look.hue, intensity: look.intensity)
+        surface.style = .init(gain: look.gain, speed: look.speed, hue: look.hue, intensity: look.intensity, onLight: onLight)
         if surface.preferredFramesPerSecond != look.fps { surface.preferredFramesPerSecond = look.fps }
         let camera = LipSyncCore.camera
         let motion = drive ?? (camera.tracked ? DataHub.shared.motion : LipMotion.Response())

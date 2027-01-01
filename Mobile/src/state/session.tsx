@@ -3,6 +3,7 @@ import { createMockBindings, findFixture, mockEngine, type Fixture } from 'lipsy
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from 'react';
 import { Dimensions } from 'react-native';
 import { ReadingController, type ReadingState } from '../gestures/readingController';
+import { TouchFeel } from '../gestures/touchFeel';
 import { theme } from '../theme';
 import type { Command } from './model';
 import { captionStore, snapshotStore, type Store } from './store';
@@ -12,6 +13,7 @@ export interface Session {
   snapshots: Store<Snapshot>;
   captions: Store<Caption>;
   reading: ReadingController;
+  feel: TouchFeel;
   run(command: Command): void;
 }
 
@@ -20,9 +22,9 @@ export interface Source { bindings: LipSyncBindings; fixture?: Fixture | null }
 /** The native modules, or a fixture when a simulator build is launched with LIPSYNC_PREVIEW. */
 export function defaultSource(): Source {
   if (mocked.core) return { bindings, fixture: mockEngine.fixture };
-  const { simulator, preview, channel, appName } = bindings.core.info;
+  const { simulator, preview, channel, appName, capabilities } = bindings.core.info;
   if (simulator && findFixture(preview)) {
-    const { engine, bindings: previewed } = createMockBindings({ fixture: preview, info: { channel, appName } });
+    const { engine, bindings: previewed } = createMockBindings({ fixture: preview, info: { channel, appName, capabilities } });
     // Keep the real swarm when it exists; it is driven explicitly.
     return { bindings: { ...previewed, SwarmView: bindings.SwarmView, updates: bindings.updates }, fixture: engine.fixture };
   }
@@ -32,16 +34,18 @@ export function defaultSource(): Source {
 export function createSession({ bindings: b, fixture }: Source): Session {
   const { core } = b;
   const snapshots = snapshotStore(core);
-  const reading = new ReadingController(core, () => {
+  const reading: ReadingController = new ReadingController(core, () => {
     if (fixture?.touch) return { point: { x: fixture.touch.x, y: fixture.touch.y }, progress: fixture.touch.progress };
     const { width, height } = Dimensions.get('window');
     return { point: { x: width * theme.light.fallbackTouch.x, y: height * theme.light.fallbackTouch.y }, progress: 0 };
-  });
+  }, (): number | null => feel.strength());
+  const feel: TouchFeel = new TouchFeel(core, reading, snapshots);
   return {
     bindings: b,
     snapshots,
     captions: captionStore(core),
     reading,
+    feel,
     run(command) {
       core[command]().catch(() => false);
     },

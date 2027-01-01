@@ -244,7 +244,7 @@ export function createMock(options: MockOptions = {}): MockEngine {
 
   const core: LipSyncModule = {
     info: {
-      apiVersion: 1, capabilities: ['data.motion', 'data.mesh', 'data.stats', 'data.channel', 'data.raw', 'data.features', 'ui.swarm', 'ui.mesh'], channel: 'lab', appName: 'LipSync Lab',
+      apiVersion: 1, capabilities: ['data.motion', 'data.mesh', 'data.stats', 'data.channel', 'data.raw', 'data.features', 'ui.swarm', 'ui.mesh', 'ui.appearance'], channel: 'lab', appName: 'LipSync Lab',
       version: '1.0.0', build: '1', bundleId: 'com.jasonstock.lipsync.capture.lab', simulator: true,
       preview: fixture ? options.fixture! : null, ...options.info,
     },

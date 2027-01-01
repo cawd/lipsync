@@ -12,8 +12,7 @@ import SwiftUI
     private var leaving: CorrectionStage?
     private var timer: Timer?
     private var anchor = NSRect.zero
-    private weak var pillWindow: NSWindow?
-    private var pillSettled = false
+    private var attached = false
     private var observers: [NSObjectProtocol] = []
 
     init() {}
@@ -24,6 +23,12 @@ import SwiftUI
     var onBeginEditing: (@MainActor () -> Void)?
     /// Every click the prompt receives, including stragglers while it closes.
     var onMouseDown: ((_ secondary: Bool) -> Void)?
+    /// Where the pill rests now, or nil while it is unavailable. When set,
+    /// the prompt follows this instead of looking for the pill's window.
+    var pillAnchor: (@MainActor () -> NSRect?)?
+    /// True from the moment the prompt appears until its card has nearly
+    /// folded back into the pill, including while an outcome is shown.
+    var onAttachment: (@MainActor (Bool) -> Void)?
     /// When true, a correction or discard waits for `settle(issue:)` before closing.
     var awaitsRevision = false
     /// Frees the global chords, for example while another shortcut is recorded.
@@ -43,7 +48,15 @@ import SwiftUI
     static func owns(_ window: NSWindow?) -> Bool { window is CorrectionPanel }
 
     /// Report how a correction or discard went. An issue is shown before closing.
-    func settle(issue: String?) { leaving?.settle(issue: issue) }
+    /// Returns false when the prompt is gone and the issue went unseen.
+    @discardableResult
+    func settle(issue: String?) -> Bool { leaving?.settle(issue: issue) ?? false }
+
+    private func attach(_ on: Bool) {
+        guard attached != on else { return }
+        attached = on
+        onAttachment?(on)
+    }
 
     /// pillFrame in screen coordinates. Calls completion exactly once.
     /// Presenting again dismisses the current prompt first.
@@ -54,12 +67,7 @@ import SwiftUI
               let model = session.model else { return }
 
         anchor = pillFrame
-        pillWindow = NSApp.windows.first { window in
-            window.isVisible && !(window is CorrectionPanel) && window.frame.intersects(pillFrame)
-                && max(window.frame.width, window.frame.height) <= 140
-                && min(window.frame.width, window.frame.height) <= 48
-        }
-        pillSettled = false
+        attach(true)
 
         let stage = CorrectionStage(model: model)
         self.stage = stage
@@ -79,8 +87,7 @@ import SwiftUI
         session.dismiss { [weak self] _ in self?.close(animated: true) }
     }
 
-    /// Keeps the prompt beside the pill after it moves. Once the pill window
-    /// has rested at the anchor, later drags are followed automatically.
+    /// Keeps the prompt beside the pill after it moves.
     func move(anchor pillFrame: NSRect) {
         guard let stage, pillFrame != anchor else { return }
         anchor = pillFrame
@@ -155,16 +162,7 @@ import SwiftUI
 
     private func tick() {
         guard let stage else { return }
-        if let pillWindow, pillWindow.isVisible {
-            // The anchor may be where a shrinking pill is about to rest.
-            let frame = pillWindow.frame
-            if abs(frame.minX - anchor.minX) < 1, abs(frame.minY - anchor.minY) < 1,
-               abs(frame.width - anchor.width) < 1, abs(frame.height - anchor.height) < 1 {
-                pillSettled = true
-            } else if pillSettled {
-                move(anchor: frame)
-            }
-        }
+        if let frame = pillAnchor?() { move(anchor: frame) }
         let inside = stage.cardFrame.insetBy(dx: -4, dy: -4).contains(NSEvent.mouseLocation)
         if inside != session.model?.hovering { perform(.hover(inside)) }
         perform(.tick)
@@ -176,7 +174,7 @@ import SwiftUI
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, let stage = self.stage else { return }
-                if self.pillSettled, let window = self.pillWindow { self.anchor = window.frame }
+                if let frame = self.pillAnchor?() { self.anchor = frame }
                 stage.place(anchor: self.anchor, in: Self.area(for: self.anchor))
             }
         })
@@ -188,19 +186,20 @@ import SwiftUI
         keys.unregister()
         observers.forEach(NotificationCenter.default.removeObserver)
         observers.removeAll()
-        pillWindow = nil
         leaving?.remove()
         leaving = nil
-        guard let stage else { return }
+        guard let stage else { return attach(false) }
         self.stage = nil
         stage.state.perform = { _ in }
         stage.panel.onMouseDown = onMouseDown
         stage.panel.onKey = { _ in }
         // Hand the keyboard back before the caller acts on the answer.
         stage.releaseFocus(restore: animated)
-        guard animated else { stage.remove(); return }
+        guard animated else { stage.remove(); return attach(false) }
         leaving = stage
-        stage.leave(answer: answer, waiting: awaitsRevision && answer.revises) { [weak self, weak stage] in
+        stage.leave(answer: answer, waiting: awaitsRevision && answer.revises, folding: { [weak self, weak stage] in
+            if let self, self.leaving === stage { self.attach(false) }
+        }) { [weak self, weak stage] in
             if self?.leaving === stage { self?.leaving = nil }
         }
     }
@@ -569,9 +568,10 @@ final class CorrectionStage {
     func show() {
         panel.orderFrontRegardless()
         panel.contentView?.layoutSubtreeIfNeeded()
+        let spring = IndicatorTiming.promptOpen
         let motion: Animation = state.reduceMotion
-            ? .easeOut(duration: 0.18)
-            : .spring(response: 0.46, dampingFraction: 0.72)
+            ? .easeOut(duration: IndicatorTiming.reduced)
+            : .spring(response: spring.response, dampingFraction: spring.damping)
         Task { @MainActor [state] in
             try? await Task.sleep(for: .milliseconds(16))
             guard state.outcome == nil else { return }
@@ -599,13 +599,15 @@ final class CorrectionStage {
         if restore { panel.orderFrontRegardless() }
     }
 
-    func settle(issue: String?) {
-        guard waiting else { return }
+    func settle(issue: String?) -> Bool {
+        guard waiting else { return false }
         waiting = false
         state.issue = issue
+        return true
     }
 
-    func leave(answer: CorrectionAnswer, waiting: Bool, done: @escaping @MainActor () -> Void) {
+    func leave(answer: CorrectionAnswer, waiting: Bool, folding: @escaping @MainActor () -> Void = {},
+               done: @escaping @MainActor () -> Void) {
         // Absorb the second half of a double-click so it can't reach the editor below.
         panel.closing = true
         let shield = ContinuousClock.now + .seconds(min(0.6, max(0.3, NSEvent.doubleClickInterval)))
@@ -629,7 +631,8 @@ final class CorrectionStage {
                 try? await Task.sleep(for: .milliseconds(700))
             }
             guard !Task.isCancelled, let self else { return }
-            let duration = reduce ? 0.2 : 0.3
+            let duration = reduce ? IndicatorTiming.reduced : IndicatorTiming.promptClose
+            folding()
             withAnimation(reduce ? .easeIn(duration: duration) : .timingCurve(0.5, 0, 0.75, 0.4, duration: duration)) {
                 self.state.progress = 0
             }

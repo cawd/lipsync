@@ -11,7 +11,7 @@ const point = ({ nativeEvent: e }: GestureResponderEvent): Point => ({ x: e.loca
  * touches through, except controls that act on them.
  */
 export function TouchSurface() {
-  const { reading, snapshots } = useSession();
+  const { reading, snapshots, feel } = useSession();
   const [tracker] = useState(() => new TouchTracker(reading.handle));
   const size = useRef({ width: 0, height: 0 });
 
@@ -42,10 +42,16 @@ export function TouchSurface() {
         size.current = { width: layout.width, height: layout.height };
       }}
       onTouchStart={(e) => {
-        const { touches, changedTouches } = e.nativeEvent;
-        tracker.down(point(e), Math.max(1, touches?.length ?? 0, changedTouches?.length ?? 0));
+        const { touches, changedTouches, force } = e.nativeEvent;
+        const at = point(e);
+        feel.landingAt(at, force);
+        tracker.down(at, Math.max(1, touches?.length ?? 0, changedTouches?.length ?? 0));
+        feel.landed();
       }}
-      onTouchMove={(e) => tracker.move(point(e))}
+      onTouchMove={(e) => {
+        tracker.move(point(e));
+        feel.moved(e.nativeEvent.force);
+      }}
       onTouchEnd={(e) => tracker.up(point(e))}
       onTouchCancel={() => tracker.interrupt()}
     />

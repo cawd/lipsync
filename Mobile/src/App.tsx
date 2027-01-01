@@ -18,12 +18,13 @@ export default function App({ source, environment, metrics }: Props) {
   useMarkHealthy();
   const [chosen] = useState(() => source ?? defaultSource());
   const session = useCreateSession(chosen);
-  const system = useSystemEnvironment(useReducedMotion());
+  const system = useSystemEnvironment(useReducedMotion(), chosen.bindings.core.info.capabilities);
+  const value = environment ? { ...system, ...environment } : system;
   return (
     <SafeAreaProvider initialMetrics={metrics ?? initialWindowMetrics}>
-      <StatusBar style="light" />
+      <StatusBar style={value.scheme === 'light' ? 'dark' : 'light'} />
       <SessionContext.Provider value={session}>
-        <EnvironmentContext.Provider value={environment ? { ...system, ...environment } : system}>
+        <EnvironmentContext.Provider value={value}>
           <CaptureScreen />
         </EnvironmentContext.Provider>
       </SessionContext.Provider>

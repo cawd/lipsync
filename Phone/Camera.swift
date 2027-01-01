@@ -233,6 +233,15 @@ final class Camera {
             state = .running
             tracked = true
             if !discovering { link = .reading(sharing: false) }
+            if completesPairing {
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(900))
+                    guard let self, approvedPrompt else { return }
+                    discovering = false
+                    remembersMac = true
+                    link = .reading(sharing: false)
+                }
+            }
             return
         }
         #endif
@@ -348,6 +357,7 @@ final class Camera {
     @ObservationIgnored private var previewing = false
     /// Fixtures answer commands themselves, with no camera or Mac.
     @ObservationIgnored private var simulated = false
+    @ObservationIgnored private var completesPairing = false
 
     private func simulateStop() {
         link = .finishing
@@ -380,8 +390,9 @@ final class Camera {
         case "searching":
             camera.discovering = true
             camera.link = .listening
-        case "consent", "approved":
+        case "consent", "approved", "pair":
             let request = UUID()
+            camera.completesPairing = name == "pair"
             camera.discovering = true
             camera.link = .compare(PairingPrompt(request: request, macName: "MacBook Pro", code: "482915"))
             if name == "approved" { camera.approval.allow(request, on: camera.link) }

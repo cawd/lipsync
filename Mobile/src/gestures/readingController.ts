@@ -1,5 +1,5 @@
 import type { LipSyncModule, Snapshot } from 'lipsync/contract';
-import { theme } from '../theme';
+import { ReadingHaptics } from './haptics';
 import type { Point, TouchEvent, TouchMode } from './readingGesture';
 
 export type LightPhase =
@@ -10,7 +10,6 @@ export type LightPhase =
 export interface ReadingState { phase: LightPhase; mode: TouchMode }
 
 type Commands = Pick<LipSyncModule, 'startReading' | 'lockReading' | 'stopReading' | 'haptic' | 'getSnapshot'>;
-type Haptic = Parameters<LipSyncModule['haptic']>[0];
 
 /** How long to wait for native state after an accepted start before giving up. */
 const confirmTimeoutMs = 1500;
@@ -19,10 +18,6 @@ const idle: LightPhase = { kind: 'idle' };
 const locked: LightPhase = { kind: 'locked' };
 
 const inProgress = (s: Snapshot) => s.reading.phase === 'starting' || s.reading.phase === 'active';
-
-function buzz(core: Commands, kind: Haptic | null) {
-  if (kind) core.haptic(kind);
-}
 
 /**
  * Keeps the visible reading phase in step with native state. Contact shows
@@ -42,8 +37,15 @@ export class ReadingController {
   /** Set after a local stop until native leaves the stopped reading. */
   private released: { id: number | null } | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private haptics: ReadingHaptics;
 
-  constructor(private core: Commands, private fallbackTouch: () => { point: Point; progress: number }) {
+  constructor(
+    private core: Commands,
+    private fallbackTouch: () => { point: Point; progress: number },
+    /** Measured strength of the touch that just landed, for feedback only. */
+    private strength: () => number | null = () => null,
+  ) {
+    this.haptics = new ReadingHaptics(core);
     this.snapshot = core.getSnapshot();
     this.state = { phase: idle, mode: 'disabled' };
     this.reconcile(this.snapshot);
@@ -59,7 +61,10 @@ export class ReadingController {
   sync(next: Snapshot) {
     const was = this.snapshot.reading.phase === 'active';
     const is = next.reading.phase === 'active';
-    if (was !== is) buzz(this.core, is ? theme.haptics.start : theme.haptics.stop);
+    if (was !== is) {
+      if (is) this.haptics.started();
+      else this.haptics.stopped();
+    }
     this.snapshot = next;
     this.reconcile(next);
     this.publish();
@@ -69,25 +74,36 @@ export class ReadingController {
     const mode = this.mode();
     switch (event.type) {
       case 'began':
-        if (mode === 'idle') this.phase = { kind: 'holding', point: event.point, progress: 0 };
+        if (mode === 'idle') {
+          this.phase = { kind: 'holding', point: event.point, progress: 0 };
+          this.haptics.press(this.strength());
+        }
         break;
       case 'hold':
         if (mode === 'holding') this.request('hold');
         break;
       case 'moved':
-        if (mode === 'holding') this.phase = { kind: 'holding', point: event.point, progress: event.progress };
+        if (mode === 'holding') {
+          this.phase = { kind: 'holding', point: event.point, progress: event.progress };
+          this.haptics.slide(event.progress);
+        }
         break;
       case 'locked':
         if (mode === 'holding') {
           this.phase = locked;
-          buzz(this.core, theme.haptics.lock);
           this.core.lockReading().catch(() => false);
+          this.haptics.lock();
         }
         break;
       case 'stop':
       case 'ended':
       case 'cancelled':
-        if (mode === (event.type === 'stop' ? 'locked' : 'holding')) this.release(event.type === 'cancelled');
+        if (mode === (event.type === 'stop' ? 'locked' : 'holding')) {
+          const felt = this.requested && event.type !== 'cancelled';
+          if (felt) this.haptics.expectStop();
+          this.release(event.type === 'cancelled');
+          if (felt) this.haptics.release(event.type === 'stop');
+        }
         break;
     }
     this.publish();
@@ -97,6 +113,7 @@ export class ReadingController {
     const mode = this.mode();
     if (mode === 'idle') {
       this.phase = locked;
+      this.haptics.reset();
       this.request('handsFree');
       this.publish();
     } else if (mode === 'locked') {
@@ -104,7 +121,13 @@ export class ReadingController {
     }
   };
 
+  /** The held finger pressed harder. Feedback only. */
+  pressedFirmly() {
+    if (this.phase.kind === 'holding' && this.confirmed) this.haptics.firm();
+  }
+
   dispose() {
+    this.haptics.reset();
     if (this.phase.kind === 'holding') this.release(true);
     this.clearTimer();
     this.publish();
@@ -216,6 +239,7 @@ export class ReadingController {
       this.requested = true;
       this.confirmed = true;
       this.readingId = reading.id;
+      this.haptics.reset();
       this.phase = reading.mode === 'hold' ? { kind: 'holding', ...this.fallbackTouch() } : locked;
     }
   }

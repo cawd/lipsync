@@ -1,44 +1,21 @@
 import type { LightPhase } from '../gestures/readingController';
 import type { Point } from '../gestures/readingGesture';
-import { theme, type GradientStop } from '../theme';
+import { palettes, theme, type GradientStop, type Palette } from '../theme';
 
 const light = theme.light;
 
 export interface Frame { width: number; height: number; left: number; top: number }
-export type Curve = { kind: 'none' } | { kind: 'smooth' | 'easeOut'; ms: number };
-export interface LightTarget { center: Point | null; reach: number; curve: Curve }
 
 /** Maps a touch inside the safe area onto the full screen, in 0..1. */
 export function anchor(point: Point, frame: Frame): Point {
   return { x: (point.x + frame.left) / Math.max(1, frame.width), y: (point.y + frame.top) / Math.max(1, frame.height) };
 }
 
-export function holdReach(progress: number): number {
-  const lift = Math.min(1, Math.max(0, progress));
-  return light.contact + light.liftGain * lift * lift;
-}
-
-/** Where the light goes next. A null center keeps the current one. */
-export function lightTarget(from: LightPhase['kind'], to: LightPhase, frame: Frame): LightTarget {
-  const t = light.timing;
-  switch (to.kind) {
-    case 'idle': {
-      const fall = from === 'locked';
-      return { center: fall ? light.rest : null, reach: 0, curve: { kind: 'smooth', ms: fall ? t.fall : t.release } };
-    }
-    case 'holding':
-      // Follow the finger directly. Only the initial touch eases in.
-      return { center: anchor(to.point, frame), reach: holdReach(to.progress), curve: from === 'idle' ? { kind: 'easeOut', ms: t.contact } : { kind: 'none' } };
-    case 'locked':
-      return { center: light.settled, reach: 1, curve: { kind: 'smooth', ms: t.settle } };
-  }
-}
-
 /** Reduce Motion only cross-fades between contact and the settled field. */
-export function stillTarget(to: LightPhase, frame: Frame): LightTarget | null {
+export function stillTarget(to: LightPhase, frame: Frame): { center: Point; reach: number } | null {
   if (to.kind === 'idle') return null;
-  if (to.kind === 'holding') return { center: anchor(to.point, frame), reach: light.contact, curve: { kind: 'none' } };
-  return { center: light.settled, reach: 1, curve: { kind: 'none' } };
+  if (to.kind === 'holding') return { center: anchor(to.point, frame), reach: light.contact };
+  return { center: light.settled, reach: 1 };
 }
 
 type Rgb = [number, number, number];
@@ -101,32 +78,116 @@ function ramp(name: string, stops: readonly GradientStop[]): string {
   return `float4 ${name}(float t) {\n  ${body}  return c;\n}\n`;
 }
 
+const rgb = ([r, g, b]: readonly [number, number, number]) => `float3(${f(r)}, ${f(g)}, ${f(b)})`;
+
 /**
  * Split the cool highlight away from the iris as the light spreads.
  * Both gradients settle completely when the gesture ends.
+ * While a finger is down, a core, its trail and a ripple sit on top.
  */
-export function lightShader(): string {
+export function lightShader({ field, glint, touch }: Pick<Palette, 'field' | 'glint' | 'touch'> = palettes.dark): string {
+  const [, br, bg, bb] = field[field.length - 1];
+  const onLight = br + bg + bb > 1.5;
   return `
 uniform float2 size;
 uniform float2 center;
+uniform float2 halo;
 uniform float reach;
 uniform float fade;
-${ramp('field', perceptualStops(light.field))}
-${ramp('glint', perceptualStops(light.glint))}
+uniform float2 stretch;
+uniform float4 touch;
+uniform float depth;
+uniform float3 trail;
+uniform float4 ring;
+${ramp('field', perceptualStops(field))}
+${ramp('glint', perceptualStops(glint))}
+float3 coreColor() { return ${rgb(touch.core)}; }
+float3 rimColor() { return ${rgb(touch.rim)}; }
+
+float4 over(float4 under, float3 color, float alpha) {
+  float a = clamp(alpha, 0.0, 1.0);
+  return float4(color * a, a) + under * (1.0 - a);
+}
+
+// Lengthens distances along the direction of travel.
+float2 smear(float2 d, float amount) {
+  float k = length(stretch) * amount;
+  if (k < 0.001) return d;
+  float2 axis = stretch / length(stretch);
+  float along = dot(d, axis);
+  return (d - axis * along) * (1.0 + 0.35 * k) + axis * along / (1.0 + k);
+}
+
+float band(float d, float r, float w) {
+  float u = (d - r) / w;
+  return exp(-u * u);
+}
+
+// How far a color stands out from the background, in approximate luminance.
+float gapOf(float4 c) {
+  float3 seen = c.rgb + ${rgb([br, bg, bb])} * (1.0 - c.a);
+  float lum = dot(seen * seen, float3(0.2126, 0.7152, 0.0722));
+  return ${onLight ? '1.0 - lum' : 'lum'};
+}
+
+// Eases added light into a ceiling, so captions over it keep their contrast.
+float4 tame(float4 under, float4 c) {
+  float room = ${f(onLight ? 1 - touch.limit : touch.limit)};
+  float g0 = gapOf(under);
+  float added = gapOf(c) - g0;
+  if (added <= 0.0001) return c;
+  float left = max(room - g0, 0.0);
+  float eased = left * (1.0 - exp(-added / max(left, 0.0001)));
+  return mix(under, c, eased / added);
+}
 half4 main(float2 p) {
-  if (reach <= 0.0) return half4(0.0);
-  float contact = ${f(light.contact)};
-  float radius = length(size) * ${f(light.radius)} * reach;
-  float lift = max(0.0, (reach - contact) / (1.0 - contact));
-  float spread = lift * lift;
-  float visibility = min(1.0, reach / contact);
-  float2 c = center * size;
-  float2 g = float2(center.x * (1.0 - spread), center.y + ${f(light.glintDrop)} * spread) * size;
-  float4 base = field(length(p - c) / radius);
-  float4 glow = glint(length(p - g) / (radius * ${f(light.glintRadius)}));
-  float a0 = base.a * visibility;
-  float a1 = glow.a * visibility * (1.0 - ${f(light.glintFade)} * reach);
-  float3 rgb = glow.rgb * a1 + base.rgb * a0 * (1.0 - a1);
-  return half4(float4(rgb, a1 + a0 * (1.0 - a1)) * fade);
+  float4 c4 = float4(0.0);
+  if (reach > 0.0) {
+    float contact = ${f(light.contact)};
+    float radius = length(size) * ${f(light.radius)} * reach;
+    float up = max(0.0, (reach - contact) / (1.0 - contact));
+    float spread = min(1.0, up * up);
+    float visibility = min(1.0, reach / (contact * ${f(theme.feel.glow.light)}));
+    float2 c = center * size;
+    float2 g = float2(halo.x * (1.0 - spread), halo.y + ${f(light.glintDrop)} * spread) * size;
+    float4 base = field(length(smear(p - c, 0.6)) / radius);
+    float4 glow = glint(length(smear(p - g, 1.0)) / (radius * ${f(light.glintRadius)}));
+    float a0 = base.a * visibility;
+    float a1 = glow.a * visibility * (1.0 - ${f(light.glintFade)} * min(reach, 1.0));
+    c4 = float4(glow.rgb * a1 + base.rgb * a0 * (1.0 - a1), a1 + a0 * (1.0 - a1));
+  }
+
+  float4 under = c4;
+  if (trail.z > 0.001) {
+    float2 seg = touch.xy - trail.xy;
+    float t = clamp(dot(p - trail.xy, seg) / max(dot(seg, seg), 1.0), 0.0, 1.0);
+    float wake = band(length(p - trail.xy - seg * t), 0.0, max(touch.z, 1.0) * (0.3 + 0.45 * t));
+    c4 = over(c4, coreColor(), wake * t * trail.z * ${f(touch.trailAlpha)});
+  }
+
+  if (touch.w > 0.001) {
+    float d = length(smear(p - touch.xy, 0.5));
+    float r = max(touch.z, 1.0);
+    float u = d / r;
+    float bloom = exp(-u * u * 0.3) * ${f(touch.deepen)} * (0.1 + 0.32 * depth);
+    c4 = over(c4, coreColor(), bloom * touch.w);
+    // A soft pad of light. Pressing harder fills it in and melts its edge.
+    float body = exp(-u * u * (1.5 - 0.3 * depth)) * (0.7 + 0.3 * depth);
+    float rim = band(d, r * 0.85, r * (0.32 + 0.2 * depth)) * (1.0 - 0.7 * depth);
+    c4 = over(c4, coreColor(), body * ${f(touch.coreAlpha)} * touch.w);
+    c4 = over(c4, rimColor(), rim * ${f(touch.rimAlpha)} * touch.w);
+  }
+
+  if (ring.w > 0.001) {
+    // A ripple of light: broad, and filled in faintly behind its crest.
+    float d = length(p - ring.xy);
+    float crest = band(d, ring.z, 8.0 + ring.z * 0.3);
+    float wash = (1.0 - smoothstep(0.0, ring.z, d)) * 0.35;
+    c4 = over(c4, rimColor(), (crest + wash) * ring.w * ${f(touch.rimAlpha * 1.6)});
+  }
+
+  float touched = max(max(touch.w, ring.w), trail.z);
+  if (touched > 0.001) c4 = tame(under, c4);
+  return half4(c4 * fade);
 }`;
 }

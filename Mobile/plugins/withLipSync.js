@@ -15,8 +15,7 @@ module.exports = function withLipSync(config) {
       'UIInterfaceOrientationLandscapeLeft',
       'UIInterfaceOrientationLandscapeRight',
     ];
-    plist.UIUserInterfaceStyle = 'Dark';
-    plist.UIStatusBarStyle = 'UIStatusBarStyleLightContent';
+    plist.UIUserInterfaceStyle = 'Automatic';
     // The app opens no links of its own.
     delete plist.CFBundleURLTypes;
     delete plist.LSMinimumSystemVersion;

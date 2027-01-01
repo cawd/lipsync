@@ -148,7 +148,7 @@ struct PreferencesView: View {
 
     @ViewBuilder private var keyboardHint: some View {
         if !preferences.shortcutEnabled {
-            Text("Click the pill or hold the iPhone screen to read.")
+            Text("Hold the iPhone screen or use the menu bar icon to read.")
         } else if preferences.recordingShortcut {
             Text(invalidShortcut ? "Try another key with ⌃, ⌥ or ⌘. Esc cancels." : "Press ⌃, ⌥ or ⌘ with a key. Esc cancels.")
         } else if let error = preferences.shortcutError {

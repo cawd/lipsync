@@ -36,6 +36,13 @@ final class ReadingSession {
     private(set) var insertedCount = 0
     private(set) var insertionIssue: String?
     var canStart: Bool { phase == .ready && generation != nil }
+    /// Something the user should hear about briefly, even with no window open.
+    /// `problem` marks text that may not have reached the editor.
+    @ObservationIgnored var onNotice: (_ text: String, _ problem: Bool) -> Void = { _, _ in }
+    @ObservationIgnored private var announcedRefusal: String?
+    /// Set while the user ends the connection on this Mac.
+    @ObservationIgnored var quietDisconnect = false
+    static let discardedNotice = "Phrase discarded."
     /// The notice explains an early stop and outranks the framing hint.
     private(set) var stoppedEarly = false
 
@@ -326,6 +333,10 @@ final class ReadingSession {
 
     static let cancelledOnPhone = "Pairing was cancelled on your iPhone."
     static let declinedOnPhone = "Your iPhone skipped this Mac. Try again to pair with it."
+    static let pairingTimedOut = "Pairing timed out. Try again."
+    static let noOtherPhoneMessage = "No other iPhone is ready to pair."
+    static let limitedOnPhone = "That iPhone has had too many pairing attempts. Try again later."
+    static let cameraDeniedOnPhone = "Allow camera access for \(PairingChannel.current.appName) in Settings on your iPhone, then try again."
 
     func seekPhone() {
         guard phase == .off else { return }
@@ -375,7 +386,7 @@ final class ReadingSession {
     func skipPhone() {
         guard seeksPhone, case .pairing = phase, let exchange else { return }
         _ = receiver?.sendControl(exchange.end(.declined))
-        skipReason = "No other iPhone is ready to pair."
+        skipReason = Self.noOtherPhoneMessage
         dropPhone(skip: true, notice: "Looking for another iPhone.")
     }
 
@@ -410,11 +421,11 @@ final class ReadingSession {
             dropPhone(skip: true, notice: "Looking for another iPhone.")
         case .busy: dropPhone(notice: "An iPhone nearby is pairing with another Mac.")
         case .limited:
-            skipReason = "That iPhone has had too many pairing attempts. Try again later."
+            skipReason = Self.limitedOnPhone
             dropPhone(skip: true)
-        case .timedOut: stopSeeking(nil, "Pairing timed out. Try again.")
+        case .timedOut: stopSeeking(nil, Self.pairingTimedOut)
         case .cameraDenied:
-            stopSeeking(nil, "Allow camera access for \(PairingChannel.current.appName) in Settings on your iPhone, then try again.")
+            stopSeeking(nil, Self.cameraDeniedOnPhone)
         case .failed: stopSeeking(nil, "Your iPhone couldn’t finish pairing. Try again.")
         }
     }
@@ -422,7 +433,7 @@ final class ReadingSession {
     /// Every iPhone in reach was skipped.
     func noOtherPhone() {
         guard seeksPhone, phase == .off, exchange == nil else { return }
-        stopSeeking(nil, skipReason ?? "No other iPhone is ready to pair.")
+        stopSeeking(nil, skipReason ?? Self.noOtherPhoneMessage)
     }
 
     /// Returns true when the packet belonged to this search.
@@ -460,7 +471,7 @@ final class ReadingSession {
                 approvedOnPhone = false
                 pairingNotice = nil
                 phase = .pairing(code)
-                schedule(approvalTime) { $0.stopSeeking(.timedOut, "Pairing timed out. Try again.") }
+                schedule(approvalTime) { $0.stopSeeking(.timedOut, Self.pairingTimedOut) }
             } else {
                 try exchange.acceptApproval(payload)
                 approvedOnPhone = true
@@ -675,9 +686,15 @@ final class ReadingSession {
         disable(refusal.message)
         updateRequired = refusal
         insertionIssue = refusal.message
+        // Reconnect attempts repeat the same refusal.
+        if announcedRefusal != refusal.message {
+            announcedRefusal = refusal.message
+            onNotice(refusal.message, true)
+        }
     }
 
     private func clearUpdateRequired() {
+        announcedRefusal = nil
         guard let updateRequired else { return }
         if insertionIssue == updateRequired.message { insertionIssue = savedNotice }
         self.updateRequired = nil
@@ -732,6 +749,8 @@ final class ReadingSession {
     }
 
     func disable(_ reason: String? = nil, keepIdleReader: Bool = false) {
+        let cutShort = holdID != nil && !discarded && !settled && !quitting && !quietDisconnect
+        let earlier = interruption
         dropReview()
         deferredIssue = nil
         pendingResume = nil
@@ -769,6 +788,10 @@ final class ReadingSession {
             reader.retire()
         }
         discardFrames()
+        if cutShort, let reason {
+            if let savedNotice { onNotice(savedNotice, true) }
+            else { onNotice(earlier ?? (reason == Self.connectionEnded ? "Reading stopped. The connection ended." : reason), false) }
+        }
         if seeksPhone {
             endSeeking()
             if reason == Self.connectionEnded { message = "The connection was interrupted. Try again." }
@@ -948,7 +971,7 @@ final class ReadingSession {
                 try channel.confirmPairing()
                 phase = .pairing(code)
                 onPairing()
-                schedule(.seconds(90)) { session in session.disable("Pairing timed out. Try again.") }
+                schedule(.seconds(90)) { session in session.disable(Self.pairingTimedOut) }
             case .allow, .allowCaptions:
                 guard case .pairing = phase else { return failConnection() }
                 guard !nearby || channel.captions else { return failConnection() }
@@ -1181,7 +1204,7 @@ final class ReadingSession {
         schedule(.seconds(bridgesGaps || awaitingAcceptance ? 6 : 2)) { $0.failConnection() }
     }
 
-    func cancelHold(_ reason: String = "Phrase discarded.") {
+    func cancelHold(_ reason: String = ReadingSession.discardedNotice) {
         guard phase == .recording || phase == .finishing, holdID != nil, !discarded else { return }
         // Drain packets already in flight. Ignore any outstanding draft reply.
         transcript = ""
@@ -1199,7 +1222,7 @@ final class ReadingSession {
         guard canDiscard, phase == .decoding else { return cancelHold() }
         discarded = true
         transcript = ""
-        message = "Phrase discarded."
+        message = Self.discardedNotice
         finishReading()
     }
 
@@ -1351,6 +1374,8 @@ final class ReadingSession {
         // The notice would seem to describe a newer reading.
         guard !leftover.superseded else { return }
         savedNotice = notice(leftover.reason)
+        // `disable` reports its own, and a reading in progress reports at its end.
+        if holdID == nil && !quitting { onNotice(notice(leftover.reason), true) }
         if phase == .ready {
             insertionIssue = savedNotice
             stoppedEarly = true
@@ -1708,6 +1733,7 @@ final class ReadingSession {
                 self?.feedbackCount += 1
             } else if let self, self.phase == .ready, self.message == nil, case .correct = feedback {
                 self.message = "Couldn’t learn from that correction."
+                self.onNotice("Couldn’t learn from that correction.", false)
             }
         }
     }
@@ -1751,6 +1777,8 @@ final class ReadingSession {
             insertionIssue = insertionIssue ?? deferredIssue
             self.deferredIssue = nil
         }
+        if let insertionIssue { onNotice(insertionIssue, true) }
+        else if let message, !message.isEmpty, message != Self.discardedNotice { onNotice(message, false) }
     }
 
     private func discardFrames() {

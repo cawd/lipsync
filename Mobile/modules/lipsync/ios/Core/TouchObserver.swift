@@ -21,7 +21,10 @@ final class TouchObserver {
         }
     }
 
-    func reset() { gate.reset() }
+    func reset() {
+        gate.reset()
+        CoreCache.shared.store(touch: [])
+    }
 
     fileprivate func began(_ touches: Set<UITouch>) {
         let now = ProcessInfo.processInfo.systemUptime
@@ -51,6 +54,22 @@ final class TouchObserver {
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
             live.formUnion(touches)
             owner?.began(touches)
+            sample()
+        }
+
+        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) { sample() }
+
+        /// Exposes how a lone finger presses, for drawing only. Consent and fallback windows stay private.
+        private func sample() {
+            guard live.count == 1, let touch = live.first, touch.type == .direct,
+                  (view as? UIWindow)?.windowLevel == .normal else {
+                CoreCache.shared.store(touch: [])
+                return
+            }
+            let radius = Double(touch.majorRadius)
+            let limit = Double(touch.maximumPossibleForce)
+            let force = limit > 0 ? Double(touch.force) / limit : 0
+            CoreCache.shared.store(touch: [radius.isFinite ? radius : 0, force.isFinite ? min(1, max(0, force)) : 0])
         }
 
         override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { finish(touches) }
@@ -59,6 +78,7 @@ final class TouchObserver {
         private func finish(_ touches: Set<UITouch>) {
             live.subtract(touches)
             owner?.ended(touches)
+            sample()
             if live.isEmpty { state = .failed }
         }
 
@@ -67,6 +87,7 @@ final class TouchObserver {
             if !live.isEmpty {
                 owner?.ended(live)
                 live = []
+                sample()
             }
         }
 

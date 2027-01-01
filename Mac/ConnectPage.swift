@@ -73,16 +73,18 @@ struct ConnectPage: View {
             hero
                 .frame(width: 324, height: awaitingCode ? ClipCode.size : 96)
             VStack(spacing: 0) {
-                detail
-                    .font(.system(size: 14))
-                    .contentTransition(.opacity)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: displayingCode)
-                    .lineSpacing(3)
-                    .multilineTextAlignment(.center)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: 380, minHeight: showsClip ? 18 : 40, alignment: .top)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, showsClip ? 16 : 9)
+                if let detail {
+                    detail
+                        .font(.system(size: 14))
+                        .contentTransition(.opacity)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: displayingCode)
+                        .lineSpacing(3)
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: 380, minHeight: showsClip ? 18 : 40, alignment: .top)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, showsClip ? 16 : 9)
+                }
                 if hasActions {
                     VStack(spacing: 8) {
                         if let access, needsAccess, stage == .typing || showsClip {
@@ -197,8 +199,8 @@ struct ConnectPage: View {
 
     private var title: String {
         switch stage {
-        case .typing: "Type at cursor"
-        case .welcome where showsClip: needsAccess ? "Type at cursor" : "Connect your iPhone"
+        case .typing: "Setup \(appName)"
+        case .welcome where showsClip: needsAccess ? "Setup \(appName)" : "Connect your iPhone"
         case .welcome where nearby && Self.automatic: "Pair another iPhone"
         case .welcome: "LipSync"
         case .searching: nearby ? "Looking for your iPhone" : "Connect your iPhone"
@@ -216,21 +218,20 @@ struct ConnectPage: View {
         }
     }
 
-    private var detail: Text {
+    private var detail: Text? {
         switch stage {
         case .typing:
-            Text(access?.settingsError ?? "Allow LipSync in \(TypingAccess.pane)\nto type in other apps.")
+            access?.settingsError.map { Text($0) }
         case .welcome where showsClip, .searching where showsClip:
             #if LIPSYNC_CLIP_PREVIEW
-            Text(needsAccess ? "Allow LipSync to type in other apps." :
-                    awaitingCode && !displayingCode ? "" : ClipCode.preview.instruction)
+            needsAccess ? nil : Text(awaitingCode && !displayingCode ? "" : ClipCode.preview.instruction)
             #else
             if !findsNearby {
                 Text("Scan the code and tap **Open**.")
             } else if needsAccess {
-                Text("Allow LipSync to type in other apps.")
-            } else if let store = Self.installStore {
-                Text("Scan to get **\(appName)** from \(store == "App Store" ? "the App Store" : store),\nthen open it. Your iPhone connects automatically.")
+                nil
+            } else if Self.installStore != nil {
+                Text("Scan to get the **\(appName)** app")
             } else {
                 Text("Install **\(appName)** on your iPhone and open it.\nYour devices find each other automatically.")
             }

@@ -8,7 +8,7 @@ export type Json = null | boolean | number | string | Json[] | { [k: string]: Js
 // ---------- LipSync ----------
 export interface AppInfo {
   apiVersion: 1;
-  capabilities: string[];          // e.g. "data.mesh", "data.channel", "ui.swarm"
+  capabilities: string[];          // e.g. "data.mesh", "data.channel", "ui.swarm", "ui.appearance", "core.touch"
   channel: "release" | "lab";
   appName: string;                 // "LipSync" | "LipSync Lab"
   version: string; build: string; bundleId: string;
@@ -94,6 +94,10 @@ export interface LipSyncModule {
   haptic(kind: "start" | "stop" | "light" | "medium" | "heavy" | "soft" | "rigid"
              | "selection" | "success" | "warning" | "error", intensity?: number): void;
 
+  // [contact radius in points, force 0..1] of a lone finger; empty without one. Needs "core.touch".
+  // Force is 0 on hardware that can't measure it.
+  getTouch?(): number[];
+
   addListener(e: "onSnapshot", f: (s: Snapshot) => void): Subscription;
   addListener(e: "onCaption", f: (c: Caption) => void): Subscription;
 }
@@ -142,6 +146,7 @@ export interface SwarmViewProps {
   gain?: number; speed?: number;     // multipliers, default 1
   hue?: number;                      // degrees of hue rotation, default 0
   intensity?: number;                // default 1
+  onLight?: boolean;                 // ink for a light background; needs "ui.appearance"
   fps?: number;                      // 15..60, default 30
   reduceMotion?: boolean;            // default: system setting
 }

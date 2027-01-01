@@ -27,9 +27,13 @@ scripts/testflight                         # archive, check and upload to App St
 
 `--archive` stops if the native fingerprint doesn't match `Mobile/runtime.json`. Uploading is described in [releasing.md](releasing.md#ship-the-iphone-app-through-testflight).
 
-Signing and the bundle ID prefix come from `Config/Local.xcconfig` and `Config/release.env`. Interface states are listed in `Mobile/modules/lipsync/src/mock/fixtures.ts`. `--preview native-consent`, `native-paused` and `native-ready` drive the real native code instead. Pairing consent always appears on a native screen of its own, which only `native-consent` shows.
+Signing and the bundle ID prefix come from `Config/Local.xcconfig` and `Config/release.env`. Interface states are listed in `Mobile/modules/lipsync/src/mock/fixtures.ts`. `--preview native-consent`, `native-paused` and `native-ready` drive the real native code instead. Pairing consent always appears on a native screen of its own, which only `native-consent` and `native-pair` show. Approving `native-pair` connects.
 
 The interface lives in `Mobile/src/`. `Mobile/modules/lipsync/src/contract.ts` describes what native code offers. Run `npm run typecheck` and `npm test` in `Mobile/`.
+
+The app follows the system's light or dark appearance. Colors live in `palettes` in `Mobile/src/theme/index.ts`. Builds without the `ui.appearance` capability are locked dark, so keep every screen working in dark.
+
+The reading light estimates how hard a finger presses. Builds with the `core.touch` capability report the contact radius and, where the hardware has it, force. Earlier builds estimate it from hold time and movement. Tuning for the light and its haptics is in `Mobile/src/theme/index.ts`.
 
 ## One-time setup
 

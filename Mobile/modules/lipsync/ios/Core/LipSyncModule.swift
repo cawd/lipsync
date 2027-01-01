@@ -95,6 +95,7 @@ public final class LipSyncModule: Module {
             }
         }
         AsyncFunction("share") { (text: String, p: Promise) in command(p) { $0.share(text) } }
+        Function("getTouch") { CoreCache.shared.touch }
         Function("haptic") { (kind: String, intensity: Double?) in onMain { _ in Haptics.play(kind, intensity: intensity) } }
     }
 }

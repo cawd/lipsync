@@ -43,6 +43,18 @@ struct UpdateConfigurationTests {
         #expect(configuration(["SUFeedURL": "http://localhost.example.com/a.xml"]).feed == nil)
     }
 
+    @Test func readsNewestBuildFromFeed() {
+        func feed(_ items: String) -> Data {
+            Data("""
+            <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel>\(items)</channel></rss>
+            """.utf8)
+        }
+        let items = "<item><sparkle:version>99</sparkle:version></item><item><sparkle:version> 100 </sparkle:version></item>"
+        #expect(UpdateFeed.newestBuild(in: feed(items)) == "100")
+        #expect(UpdateFeed.newestBuild(in: feed("<version>5</version>")) == nil)
+        #expect(UpdateFeed.newestBuild(in: Data("<html".utf8)) == nil)
+    }
+
     @Test func sameVersionShowsBuild() {
         let config = UpdateConfiguration(info: info)
         #expect(next.label(replacing: config) == "1.3.0")
@@ -58,6 +70,11 @@ private final class FakeBackend: UpdateBackend {
     var broken = false
     func start() throws { if broken { throw CocoaError(.featureUnsupported) } }
     func check() { checks += 1 }
+    var backgroundChecks = 0
+    var canPrepareAhead = false
+    var newest: String?
+    func checkInBackground() { backgroundChecks += 1 }
+    func newestBuild() async -> String? { newest }
 }
 
 @MainActor
@@ -69,7 +86,7 @@ private final class Harness {
 
     init() {
         updater = AppUpdater(configuration: UpdateConfiguration(info: info), backend: backend)
-        updater.timing = .init(poll: .milliseconds(5), settle: .milliseconds(40), hold: .seconds(5))
+        updater.timing = .init(poll: .milliseconds(5), settle: .milliseconds(40), hold: .seconds(5), discard: .milliseconds(10))
         updater.isReading = { [unowned self] in self.reading }
         updater.start()
     }
@@ -77,6 +94,12 @@ private final class Harness {
     func offer(_ update: AvailableUpdate = next) {
         updater.found(update) { self.choices.append($0) }
         updater.cycleEnded()
+    }
+
+    func offerAhead(_ update: AvailableUpdate = next) {
+        backend.canPrepareAhead = true
+        backend.canCheck = false
+        updater.found(update) { self.choices.append($0) }
     }
 
     func ready() { updater.readyToRelaunch { self.choices.append($0) } }
@@ -287,5 +310,119 @@ struct AppUpdaterTests {
         #expect(opened == [page] && h.backend.checks == 0)
         h.offer(AvailableUpdate(version: "2.0.0", build: "50", page: URL(string: "file:///etc"), informational: true))
         #expect(!h.updater.showsButton)
+    }
+
+    @Test func preparedUpdateRelaunchesAtOnce() {
+        let h = Harness()
+        h.offerAhead()
+        #expect(h.choices == [.install] && h.updater.phase == .available)
+        h.updater.downloadStarted()
+        h.updater.downloadExpects(100)
+        h.updater.downloadReceived(50)
+        h.updater.preparing()
+        #expect(h.updater.phase == .available && !h.updater.isPrepared)
+        h.ready()
+        #expect(h.choices == [.install] && h.updater.isPrepared && !h.updater.holdsReadings)
+        #expect(h.updater.status == "Version 1.3.0 is ready to install.")
+        h.updater.install()
+        #expect(h.choices == [.install, .install] && h.backend.checks == 0)
+        #expect(h.updater.phase == .relaunching)
+    }
+
+    @Test func preparedUpdateWaitsForReading() async {
+        let h = Harness()
+        h.offerAhead()
+        h.ready()
+        h.reading = true
+        h.updater.install()
+        #expect(h.updater.phase == .waitingForReading && h.choices == [.install])
+        h.reading = false
+        await h.wait { h.choices.count == 2 }
+        #expect(h.choices == [.install, .install])
+    }
+
+    @Test func clickJoinsPreparationInProgress() {
+        let h = Harness()
+        h.offerAhead()
+        h.updater.downloadStarted()
+        h.updater.downloadExpects(100)
+        h.updater.downloadReceived(40)
+        h.updater.install()
+        #expect(h.updater.phase == .downloading(0.4) && h.backend.checks == 0)
+        h.updater.downloadReceived(20)
+        #expect(h.updater.phase == .downloading(0.6))
+        h.updater.preparing()
+        h.ready()
+        #expect(h.choices == [.install, .install])
+    }
+
+    @Test func preparationWaitsForReadingToEnd() async {
+        let h = Harness()
+        h.reading = true
+        h.offerAhead()
+        #expect(h.choices.isEmpty && h.updater.phase == .available)
+        h.reading = false
+        await h.wait { !h.choices.isEmpty }
+        #expect(h.choices == [.install])
+    }
+
+    @Test func failedPreparationIsQuietAndNotRepeated() {
+        let h = Harness()
+        h.offerAhead()
+        h.updater.failed(.download)
+        h.backend.canCheck = true
+        h.updater.cycleEnded(failure: .download)
+        #expect(h.updater.phase == .available && h.updater.failure == nil)
+        h.offer()
+        #expect(h.choices == [.install, .later])
+        h.updater.install()
+        #expect(h.backend.checks == 1)
+    }
+
+    @Test func newerBuildReplacesPreparedOne() async {
+        let h = Harness()
+        h.updater.timing.recheck = .milliseconds(10)
+        h.backend.newest = "41"
+        h.offerAhead()
+        h.ready()
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(h.choices == [.install])
+        h.backend.newest = "42"
+        await h.wait { h.choices.count == 2 }
+        #expect(h.choices == [.install, .discard] && !h.updater.isPrepared)
+        h.backend.canCheck = true
+        h.updater.cycleEnded()
+        await h.wait { h.backend.backgroundChecks == 1 }
+        #expect(h.backend.backgroundChecks == 1)
+        // The engine kept the same build, so don't discard it again.
+        h.offerAhead()
+        h.ready()
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(h.choices == [.install, .discard, .install])
+    }
+
+    @Test func turningChecksOffDiscardsPreparation() async {
+        let h = Harness()
+        h.offerAhead()
+        var cancelled = false
+        h.updater.downloadStarted { cancelled = true }
+        h.updater.setAutomaticallyChecks(false)
+        #expect(cancelled)
+        h.backend.canCheck = true
+        h.updater.cycleEnded()
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(h.updater.phase == .available && h.backend.backgroundChecks == 0)
+
+        h.updater.setAutomaticallyChecks(true)
+        h.offerAhead()
+        h.updater.preparing()
+        h.updater.setAutomaticallyChecks(false)
+        h.updater.install()
+        h.ready()
+        #expect(h.choices.last == .discard)
+        h.backend.canCheck = true
+        h.updater.cycleEnded()
+        await h.wait { h.backend.checks == 1 }
+        #expect(h.backend.checks == 1)
     }
 }

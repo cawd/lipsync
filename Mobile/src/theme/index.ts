@@ -4,7 +4,9 @@ import type { FontSpec, TypeSize, Weight } from './typography';
 
 export * from './typography';
 
-type Haptic = Parameters<LipSyncModule['haptic']>[0];
+export type Haptic = Parameters<LipSyncModule['haptic']>[0];
+/** A tap and its strength in 0..1. */
+export type Pulse = readonly [kind: Haptic, intensity: number];
 type SymbolName = Extract<ImageProps['source'], `sf:${string}`>;
 
 export interface SymbolSpec {
@@ -22,9 +24,45 @@ export type GradientStop = readonly [location: number, r: number, g: number, b: 
 
 const white = '#FFFFFF';
 const secondary = 'rgba(235, 235, 245, 0.6)';
+const ink = '#1F1F1F';
 
-export const theme = {
-  colors: {
+export type Scheme = 'light' | 'dark';
+
+export interface Palette {
+  scheme: Scheme;
+  background: string;
+  primary: string;
+  secondary: string;
+  spinner: string;
+  guideIdle: string;
+  guideActive: string;
+  caption: string;
+  buttonText: string;
+  /** Fill whenever the button isn't glass. */
+  buttonFill: string;
+  buttonGlass: boolean;
+  buttonGlassTint: string | undefined;
+  /** The reading light. The last field stop matches `background`. */
+  field: GradientStop[];
+  glint: GradientStop[];
+  /** The light right under the finger. */
+  touch: {
+    core: readonly [number, number, number];
+    rim: readonly [number, number, number];
+    /** Opacity of the core, its rim and ripples, and the trail left while sliding. */
+    coreAlpha: number;
+    rimAlpha: number;
+    trailAlpha: number;
+    /** How much a firmer press deepens the glow on a light background. */
+    deepen: number;
+    /** Approximate luminance the light under a finger eases toward, so text over it stays legible. */
+    limit: number;
+  };
+}
+
+export const palettes: Record<Scheme, Palette> = {
+  dark: {
+    scheme: 'dark',
     background: '#000000',
     primary: white,
     secondary,
@@ -33,11 +71,59 @@ export const theme = {
     guideActive: 'rgba(255, 255, 255, 0.96)',
     caption: white,
     buttonText: white,
-    /** Fallback fill before iOS 26, and whenever `button.style` is "filled". */
     buttonFill: 'rgba(255, 255, 255, 0.18)',
-    buttonGlassTint: undefined as string | undefined,
+    buttonGlass: true,
+    buttonGlassTint: undefined,
+    field: [
+      [0, 0.21, 0.15, 0.46, 1],
+      [0.22, 0.13, 0.09, 0.3, 1],
+      [0.45, 0.04, 0.06, 0.17, 1],
+      [0.68, 0.02, 0.03, 0.09, 1],
+      [1, 0, 0, 0, 1],
+    ],
+    glint: [
+      [0, 0.26, 0.44, 0.79, 1],
+      [0.23, 0.1, 0.36, 0.64, 0.89],
+      [0.57, 0.05, 0.3, 0.61, 0.35],
+      [1, 0.05, 0.3, 0.61, 0],
+    ],
+    touch: { core: [0.42, 0.62, 1], rim: [0.5, 0.68, 1], coreAlpha: 0.85, rimAlpha: 0.4, trailAlpha: 0.35, deepen: 0, limit: 0.27 },
   },
+  // Ink and soft tints from the consent screen and Mac setup.
+  light: {
+    scheme: 'light',
+    background: white,
+    primary: ink,
+    secondary: 'rgba(0, 0, 0, 0.6)',
+    spinner: '#3C3C43',
+    guideIdle: 'rgba(0, 0, 0, 0.72)',
+    guideActive: 'rgba(0, 0, 0, 0.88)',
+    caption: ink,
+    buttonText: white,
+    buttonFill: ink,
+    buttonGlass: false,
+    buttonGlassTint: undefined,
+    field: [
+      [0, 0.8, 0.74, 1, 1],
+      [0.22, 0.86, 0.83, 1, 1],
+      [0.45, 0.92, 0.92, 1, 1],
+      [0.68, 0.96, 0.96, 1, 1],
+      [1, 1, 1, 1, 1],
+    ],
+    glint: [
+      [0, 0.62, 0.82, 1, 1],
+      [0.23, 0.7, 0.87, 1, 0.89],
+      [0.57, 0.78, 0.91, 1, 0.35],
+      [1, 0.78, 0.91, 1, 0],
+    ],
+    touch: { core: [0.36, 0.6, 1], rim: [0.36, 0.58, 1], coreAlpha: 0.75, rimAlpha: 0.35, trailAlpha: 0.35, deepen: 1, limit: 0.42 },
+  },
+};
 
+/** A spring described as SwiftUI does: response in seconds and damping ratio. */
+const spring = (response: number, damping: number): readonly [number, number] => [response, damping];
+
+export const theme = {
   fonts: {
     status: { style: 'subheadline', weight: 'medium' },
     body: { style: 'subheadline', weight: 'regular' },
@@ -97,7 +183,6 @@ export const theme = {
   },
 
   button: {
-    style: 'glass' as 'glass' | 'filled',
     minWidth: 142,
     minHeight: 34,
     innerPadding: 5,
@@ -120,7 +205,7 @@ export const theme = {
     bottomClearance: 0.65,
     captionGap: { max: 86, ratio: 0.19 },
     /** Passed to the native swarm. Leave empty for the default look. */
-    swarm: {} as Omit<SwarmViewProps, 'style' | 'expanded' | 'live' | 'reduceMotion'>,
+    swarm: {} as Omit<SwarmViewProps, 'style' | 'expanded' | 'live' | 'reduceMotion' | 'onLight'>,
   },
 
   caption: {
@@ -138,6 +223,9 @@ export const theme = {
     paddingHorizontal: 24,
     paddingVertical: 8,
     iconLift: 12,
+    iconGrow: 0.18,
+    /** Scale the lock glyph springs from. */
+    lockPop: 0.55,
     noticeLines: 4,
     /** A thumb landing this close to the bottom raises the hint. */
     raiseZone: 178,
@@ -151,10 +239,53 @@ export const theme = {
     guide: 200,
   },
 
+  // SwiftUI's "start" and "stop" feedback only play on Apple Watch, so every tap here is an impact.
   haptics: {
-    start: 'start' as Haptic | null,
-    stop: 'stop' as Haptic | null,
-    lock: 'medium' as Haptic | null,
+    /** The finger lands. Strength follows the press between these bounds. */
+    press: { kind: 'soft' as Haptic, min: 0.5, max: 0.9 },
+    /** Reading began. */
+    start: ['medium', 0.75] as Pulse,
+    /** The finger lifted. */
+    release: ['light', 0.7] as Pulse,
+    /** A tap ended a locked reading. */
+    unlock: ['medium', 0.6] as Pulse,
+    /** Reading ended elsewhere, or was interrupted. */
+    stop: ['soft', 0.6] as Pulse,
+    /** A latch: a crisp click, then the weight settling behind it. */
+    lock: ['rigid', 1] as Pulse,
+    lockSettle: ['medium', 0.55] as Pulse,
+    lockSettleMs: 75,
+    /** Detents on the way up to the lock. */
+    slide: [[0.3, ['light', 0.35]], [0.55, ['light', 0.5]], [0.8, ['rigid', 0.45]]] as [number, Pulse][],
+    slideBack: ['light', 0.3] as Pulse,
+    /** How far back past a detent before it can tick again. */
+    slideHysteresis: 0.12,
+    /** A measured press that turns firm. */
+    firm: ['soft', 0.8] as Pulse,
+    /** Taps closer than this blur together. */
+    gapMs: 60,
+  },
+
+  /** Estimating how hard a finger presses. */
+  pressure: {
+    /** Share of the estimate that builds with hold time, and its time constants in seconds. */
+    hold: 0.62,
+    holdFast: 0.16,
+    holdSlow: 1.6,
+    /** Weight of a measured signal against the estimate. */
+    measured: 0.75,
+    /** Force, as a share of the maximum, that counts as a full press. */
+    fullForce: 0.5,
+    /** Contact radius in points: plausible bounds, and the span from a light fingertip to a flat thumb. */
+    radius: { min: 6, max: 120, light: 14, firm: 60 },
+    /** Growth over this touch's own baseline that counts as a full press. */
+    growth: 0.7,
+    settleMs: 120,
+    /** How much fast movement lightens the press. */
+    glide: 0.25,
+    firmOn: 0.82,
+    firmOff: 0.6,
+    sampleMs: 33,
   },
 
   light: {
@@ -168,20 +299,41 @@ export const theme = {
     glintRadius: 0.53,
     glintDrop: 0.2,
     glintFade: 0.44,
-    field: [
-      [0, 0.21, 0.15, 0.46, 1],
-      [0.22, 0.13, 0.09, 0.3, 1],
-      [0.45, 0.04, 0.06, 0.17, 1],
-      [0.68, 0.02, 0.03, 0.09, 1],
-      [1, 0, 0, 0, 1],
-    ] as GradientStop[],
-    glint: [
-      [0, 0.26, 0.44, 0.79, 1],
-      [0.23, 0.1, 0.36, 0.64, 0.89],
-      [0.57, 0.05, 0.3, 0.61, 0.35],
-      [1, 0.05, 0.3, 0.61, 0],
-    ] as GradientStop[],
-    timing: { contact: 140, release: 240, settle: 440, fall: 540, crossfade: 140 },
+    timing: { crossfade: 140 },
+  },
+
+  /** Physics of the light under a finger. Springs are [response in seconds, damping ratio]. */
+  feel: {
+    /** Radius of the core in points, from the lightest to the firmest press. */
+    core: { light: 28, firm: 54 },
+    /** Scale of the glow from the lightest to the firmest press. */
+    glow: { light: 0.7, firm: 1.45 },
+    /** Longest stretch of the glow while moving, and the speed in points per second that reaches it. */
+    stretch: 0.32,
+    stretchSpeed: 1400,
+    /** Farthest the glow trails the finger, in points. */
+    trail: 70,
+    /** The trail behind an upward slide appears over this span of progress. */
+    trailIn: { from: 0.06, to: 0.4 },
+    /** How much the core tightens as the lock nears. */
+    tension: 0.18,
+    ring: { from: 28, to: 130, seconds: 0.6 },
+    breath: { amount: 0.025, seconds: 3.2 },
+    springs: {
+      core: spring(0.07, 0.9),
+      halo: spring(0.2, 0.72),
+      field: spring(0.34, 0.8),
+      press: spring(0.3, 0.62),
+      bloom: spring(0.42, 0.7),
+      pressure: spring(0.28, 0.85),
+      lift: spring(0.22, 0.8),
+      release: spring(0.26, 1),
+      settle: spring(0.62, 0.78),
+      drift: spring(0.6, 1),
+      fall: spring(0.54, 1),
+    },
+    /** Kicks, in units per second. */
+    kick: { engage: 5, lock: 9, lockBloom: 1.6 },
   },
 };
 

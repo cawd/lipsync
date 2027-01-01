@@ -17,7 +17,7 @@ uvx --from actionlint-py==1.7.12.25 --with shellcheck-py==0.12.0.1 actionlint
 
 step "Website"
 if command -v node >/dev/null; then
-    for file in site/*.js; do node --check "$file"; done
+    for file in site/*.js Config/dmg/*.mjs; do node --check "$file"; done
 else
     echo "node is not installed; skipped"
 fi

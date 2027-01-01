@@ -131,7 +131,7 @@ def load(folder):
 def stale_lab_assets(names, keep=KEEP_LAB_BUILDS):
     builds = []
     for name in names:
-        stem = name[:-4] if name.endswith(".zip") else ""
+        stem = name[:-4] if name.endswith((".aar", ".zip")) else ""
         number = stem.rsplit("-", 1)[-1]
         if stem.startswith("LipSync-Lab-") and number.isdigit():
             builds.append((int(number), name))

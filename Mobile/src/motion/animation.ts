@@ -29,3 +29,10 @@ export function useFollow(target: number, animate: (to: number) => number, insta
   }, [target, instant]);
   return value;
 }
+
+/** A spring with some give. `response` is in seconds; a damping ratio below 1 overshoots. */
+export function bounce(to: number, response: number, ratio: number): number {
+  'worklet';
+  const omega = (2 * Math.PI) / response;
+  return withSpring(to, { mass: 1, stiffness: omega * omega, damping: 2 * ratio * omega, reduceMotion: ReduceMotion.Never });
+}

@@ -1,38 +1,48 @@
 {
   "runtime": 1,
-  "fingerprint": "24ccf1ba8eb93e6a211f0b01d33df858144b99a591f7e05b15236e0ff53f91f3",
+  "fingerprint": "4be9e36574cbdccf7a181b9f9846ec9028b0c600ebd867233890676f6a587d78",
   "keys": {
     "release": "07e1a2cbb83e6b33",
     "lab": "19dcebb1aa6319a9"
   },
+  "accepted": [
+    {
+      "fingerprint": "24ccf1ba8eb93e6a211f0b01d33df858144b99a591f7e05b15236e0ff53f91f3",
+      "reason": "Light and dark appearance and a restyled consent screen; JavaScript checks ui.appearance and stays dark on earlier builds"
+    },
+    {
+      "fingerprint": "f9460175636280956d5d4a773c99625ff87e014ddf7af08e2114136c0eed509c",
+      "reason": "Adds getTouch for drawing press intensity and keeps haptic generators ready; JavaScript checks core.touch and estimates intensity on earlier builds"
+    }
+  ],
   "sources": {
     "expoAutolinkingConfig:ios": "108ebd71ef",
     "expoConfig": "fe3bb410b0",
     "Mobile/modules/lipsync/expo-module.config.json": "4490c3b305",
-    "Mobile/modules/lipsync/ios/Core/ConsentScreen.swift": "70e516e1fe",
-    "Mobile/modules/lipsync/ios/Core/CoreController.swift": "579e7e4ce9",
+    "Mobile/modules/lipsync/ios/Core/ConsentScreen.swift": "ae15de9a29",
+    "Mobile/modules/lipsync/ios/Core/CoreController.swift": "e992d1e62e",
     "Mobile/modules/lipsync/ios/Core/Egress.swift": "02cbe4201a",
-    "Mobile/modules/lipsync/ios/Core/Haptics.swift": "ca7b3ab970",
+    "Mobile/modules/lipsync/ios/Core/Haptics.swift": "8f3c23fdb2",
     "Mobile/modules/lipsync/ios/Core/LSEgressHooks.h": "9d9e4e6fab",
     "Mobile/modules/lipsync/ios/Core/LSEgressHooks.m": "bab884957b",
-    "Mobile/modules/lipsync/ios/Core/LipSyncAppDelegate.swift": "5f2b4e94cb",
+    "Mobile/modules/lipsync/ios/Core/LipSyncAppDelegate.swift": "474f1b7f61",
     "Mobile/modules/lipsync/ios/Core/LipSyncCore.swift": "88e2ca4266",
-    "Mobile/modules/lipsync/ios/Core/LipSyncModule.swift": "bcf43429df",
-    "Mobile/modules/lipsync/ios/Core/TouchObserver.swift": "96a69130fd",
+    "Mobile/modules/lipsync/ios/Core/LipSyncModule.swift": "3384a49902",
+    "Mobile/modules/lipsync/ios/Core/TouchObserver.swift": "5b196bfc8a",
     "Mobile/modules/lipsync/ios/Data/DataBridge.swift": "92e7020fbf",
     "Mobile/modules/lipsync/ios/Data/DataHub.swift": "268ed66477",
-    "Mobile/modules/lipsync/ios/Data/DataViews.swift": "10b48fbc4c",
-    "Mobile/modules/lipsync/ios/Data/LipSyncDataModule.swift": "15d07fcb91",
+    "Mobile/modules/lipsync/ios/Data/DataViews.swift": "ad9133cdec",
+    "Mobile/modules/lipsync/ios/Data/LipSyncDataModule.swift": "110db2c49c",
     "Mobile/modules/lipsync/ios/LipSyncNative.podspec": "8cb64c6aa7",
     "Mobile/modules/lipsync/ios/Updates/LaunchGuard.swift": "ceef919c4a",
     "Mobile/modules/lipsync/ios/Updates/LipSyncUpdatesHooks.swift": "10a1a846e5",
     "Mobile/modules/lipsync/ios/Updates/LipSyncUpdatesModule.swift": "daa7139bb5",
     "Mobile/modules/lipsync/ios/Updates/UpdatesCoordinator.swift": "7e93e69bf3",
-    "Mobile/modules/lipsync/ios/Updates/UpdatesFallbackScreen.swift": "bd3f3dd7f0",
-    "Mobile/patches/expo-updates+58.0.25.patch": "d1527da9e2",
+    "Mobile/modules/lipsync/ios/Updates/UpdatesFallbackScreen.swift": "02ad08f761",
+    "Mobile/patches/expo-updates+58.0.25.patch": "d128d06997",
     "Mobile/scripts/prepare-native.sh": "a2f29e302f",
-    "Phone/Camera.swift": "e0cabb22c7",
-    "Phone/Core/BridgeContract.swift": "3470c270ac",
+    "Phone/Camera.swift": "b3f17e0062",
+    "Phone/Core/BridgeContract.swift": "c927dbd287",
     "Phone/Core/BridgeDisclosure.swift": "3e59b97644",
     "Phone/Core/BridgeEgress.swift": "71fa38c358",
     "Phone/Core/BridgeGate.swift": "a8e57f49ba",
@@ -42,7 +52,7 @@
     "Phone/FaceCapture.swift": "92fe720093",
     "Phone/PhoneStream.swift": "c0bf449ca9",
     "Phone/ReadingTouch.swift": "74f59c417d",
-    "Phone/SignalSwarm.swift": "53b75d8e73",
+    "Phone/SignalSwarm.swift": "a83f279cb6",
     "Shared/DepthFit.swift": "532f6b5483",
     "Shared/EyeMesh.swift": "62b6677981",
     "Shared/FaceFrame.swift": "ef25fe0b6e",
@@ -113,7 +123,7 @@
     "package:react-native-screens": "5639e0b8b2",
     "package:react-native-svg": "3d3fab6ac1",
     "package:react-native-worklets": "e9b9f13d5c",
-    "plugins/withLipSync.js": "4839e649a5",
+    "plugins/withLipSync.js": "2fed38687b",
     "rncoreAutolinkingConfig:ios": "5aabd8bcea"
   }
 }

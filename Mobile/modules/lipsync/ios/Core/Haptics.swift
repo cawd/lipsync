@@ -35,11 +35,25 @@ enum Haptics {
         return false
     }
 
-    static func prepare() { _ = installHost() }
+    /// Kept ready, so a tap lands with the finger.
+    private static var impacts: [Int: UIImpactFeedbackGenerator] = [:]
+
+    private static func prepared(_ style: UIImpactFeedbackGenerator.FeedbackStyle) -> UIImpactFeedbackGenerator {
+        if let known = impacts[style.rawValue] { return known }
+        let made = UIImpactFeedbackGenerator(style: style)
+        impacts[style.rawValue] = made
+        return made
+    }
+
+    static func prepare() {
+        _ = installHost()
+        for style in [UIImpactFeedbackGenerator.FeedbackStyle.soft, .light, .medium, .rigid] { prepared(style).prepare() }
+    }
 
     static func play(_ kind: String, intensity: Double?) {
         func impact(_ style: UIImpactFeedbackGenerator.FeedbackStyle) {
-            let generator = UIImpactFeedbackGenerator(style: style)
+            let generator = prepared(style)
+            defer { generator.prepare() }
             if let intensity, intensity.isFinite {
                 generator.impactOccurred(intensity: min(1, max(0, intensity)))
             } else {

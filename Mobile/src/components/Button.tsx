@@ -1,21 +1,23 @@
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import { useTypeSize } from '../state/environment';
+import { usePalette, useTypeSize } from '../state/environment';
 import { lineBox, theme } from '../theme';
 import { Label } from './primitives';
 
 const b = theme.button;
-const glass = b.style === 'glass' && isLiquidGlassAvailable();
+const liquidGlass = isLiquidGlassAvailable();
 
 export function PrimaryButton({ label, onPress }: { label: string; onPress: () => void }) {
   const size = useTypeSize();
+  const colors = usePalette();
+  const glass = colors.buttonGlass && liquidGlass;
   const [height, setHeight] = useState<number | null>(null);
   // A capsule: half the height, which grows when the label wraps.
   const shape = [styles.shape, { borderRadius: b.radius ?? (height ?? Math.max(b.minHeight, lineBox(theme.fonts.button, size)) + 2 * b.paddingVertical) / 2 }];
   const content = (
     <View style={styles.content}>
-      <Label font="button" color={theme.colors.buttonText}>{label}</Label>
+      <Label font="button" color={colors.buttonText}>{label}</Label>
     </View>
   );
   return (
@@ -27,9 +29,9 @@ export function PrimaryButton({ label, onPress }: { label: string; onPress: () =
       style={({ pressed }) => [styles.outer, pressed && !glass && { opacity: b.pressedOpacity }]}
     >
       {glass ? (
-        <GlassView isInteractive glassEffectStyle="regular" colorScheme="dark" tintColor={theme.colors.buttonGlassTint} style={shape}>{content}</GlassView>
+        <GlassView isInteractive glassEffectStyle="regular" colorScheme={colors.scheme} tintColor={colors.buttonGlassTint} style={shape}>{content}</GlassView>
       ) : (
-        <View style={[shape, { backgroundColor: theme.colors.buttonFill }]}>{content}</View>
+        <View style={[shape, { backgroundColor: colors.buttonFill }]}>{content}</View>
       )}
     </Pressable>
   );

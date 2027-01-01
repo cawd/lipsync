@@ -131,8 +131,8 @@ The workflow then:
 2. Runs the tests and builds the app.
 3. Signs every binary with Developer ID, the hardened runtime and a secure timestamp.
 4. Notarizes and staples the app.
-5. Creates `LipSync-X.Y.Z.zip` for Sparkle and `LipSync.dmg`, which is signed, notarized and stapled too.
-6. Signs the zip with the Sparkle key, confirms it matches the public key in the app, and writes `appcast.xml`.
+5. Creates `LipSync-X.Y.Z.aar` for Sparkle and `LipSync.dmg`, which is signed, notarized and stapled too.
+6. Signs the `.aar` with the Sparkle key, confirms it matches the public key in the app, and writes `appcast.xml`.
 7. Uploads everything to a draft release and publishes it as the latest.
 
 The stable download link is `https://github.com/cawd/lipsync/releases/latest/download/LipSync.dmg`. After the first release, put it in `site/release.js`.
@@ -203,4 +203,18 @@ Both answers live in `Mobile/app.config.ts`.
 - Public releases use the default pairing flow. They leave out the legacy `LipSyncClipURL`, refuse `LIPSYNC_CLIP_PREVIEW` and other development flags, and ignore the `LIPSYNC_ENGINE` and `LIPSYNC_MODELS` overrides.
 - A distributable build must contain Sparkle and the first-run model setup files.
 
+### Update archives
+
+Sparkle updates ship as an LZMA-compressed Apple Archive (`.aar`). `aa` unpacks the thousands of files in the bundled engine in parallel, much faster than `ditto` unpacks a zip, and the download is about half the size. The build unpacks each archive once and verifies the app's signature before publishing. Notarization still uploads a zip.
+
+Sparkle installs `.aar` updates only when `SUVerifyUpdateBeforeExtraction` is on in the installed app. Every release since 1.0.0 has it, and the build refuses to ship an app without it. Once an installed app finds an update, it downloads, verifies and unpacks it in the background, so clicking the update button only relaunches. `log show --last 1h --predicate 'subsystem == "LipSync" AND category == "Updates"'` shows how long each step took.
+
 To update the pinned Python, change `LIPSYNC_PYTHON_VERSION`. To update the Sparkle signing tools, change `LIPSYNC_SPARKLE_VERSION` and `LIPSYNC_SPARKLE_SHA256` together.
+
+### Disk image window
+
+The disk image opens to the app, an arrow and the Applications folder, with no toolbar or sidebar. `make_dmg` in `scripts/lib/lipsync_build.py` runs [dmgbuild](https://github.com/dmgbuild/dmgbuild) through uv, pinned with hashes in `Config/dmg/requirements.txt`. dmgbuild writes the Finder layout directly, so it needs no Finder session or automation permission.
+
+- `Config/dmg/layout.json` holds the window size and icon positions. `settings.py` and `background.html` both read it.
+- `background.html` draws the light from `site/light.js`. After changing the design, run `node Config/dmg/render.mjs` on a Mac with Google Chrome and commit `background.png` and `background@2x.png`. Builds use only the committed images.
+- Finder chooses black or white icon names itself. The plates behind them keep at least 4:1 contrast with both, and a test checks that.

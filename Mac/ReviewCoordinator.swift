@@ -5,6 +5,7 @@ import AppKit
 final class ReviewCoordinator {
     private let session: ReadingSession
     private let anchor: () -> NSRect?
+    private let attach: (Bool) -> Void
     private var shown: UUID?
     private var answering: UUID?
     private var monitor: Any?
@@ -13,6 +14,8 @@ final class ReviewCoordinator {
     private lazy var prompt: CorrectionPrompt = {
         let prompt = CorrectionPrompt()
         prompt.awaitsRevision = true
+        prompt.pillAnchor = { [weak self] in self?.anchor() }
+        prompt.onAttachment = { [weak self] in self?.attach($0) }
         // The edit chord is a global hot key, so the event monitor misses it.
         prompt.onBeginEditing = { [weak self] in
             guard let self, self.shown != nil else { return }
@@ -25,16 +28,25 @@ final class ReviewCoordinator {
         return prompt
     }()
 
-    init(session: ReadingSession, anchor: @escaping () -> NSRect?) {
+    /// `attach` keeps the pill on screen for as long as the prompt needs it.
+    init(session: ReadingSession, anchor: @escaping () -> NSRect?, attach: @escaping (Bool) -> Void = { _ in }) {
         self.session = session
         self.anchor = anchor
+        self.attach = attach
         session.onReview = { [weak self] in self?.present($0) }
         session.onReviewEnded = { [weak self] in self?.close() }
         session.onRevised = { [weak self] id, issue in
-            guard let self, self.answering == id else { return }
-            self.answering = nil
-            self.prompt.settle(issue: issue)
-            if let issue {
+            guard let self else { return }
+            var seen = false
+            if self.answering == id {
+                self.answering = nil
+                seen = self.prompt.settle(issue: issue)
+            }
+            // A reading in progress reports this when it ends.
+            if let issue, !seen, self.session.phase == .ready {
+                self.session.onNotice(self.session.insertionIssue ?? issue, true)
+            }
+            if let issue, seen {
                 NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
                     .announcement: issue, .priority: NSAccessibilityPriorityLevel.high.rawValue
                 ])
@@ -42,6 +54,10 @@ final class ReviewCoordinator {
         }
         // Let the closing panel release the keyboard to the editor.
         session.settleReview = { try? await Task.sleep(for: .milliseconds(80)) }
+    }
+
+    func follow(_ frame: NSRect) {
+        if shown != nil { prompt.move(anchor: frame) }
     }
 
     func suspendShortcuts(_ suspended: Bool) {

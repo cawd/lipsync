@@ -26,13 +26,25 @@ jest.mock('react-native-reanimated', () => {
   };
 });
 
+jest.mock('react-native-worklets', () => ({
+  scheduleOnUI: (f: (...args: unknown[]) => void, ...args: unknown[]) => f(...args),
+}));
+
 jest.mock('@shopify/react-native-skia', () => {
   const React = require('react');
   const { View } = require('react-native');
   const host = (testID: string) => ({ children, uniforms }: { children?: unknown; uniforms?: { value: unknown } }) =>
     React.createElement(View, { testID, uniforms: uniforms?.value }, children);
+  const Shader = ({ source, uniforms }: { source: { source: string }; uniforms?: { value: unknown } }) =>
+    React.createElement(View, { testID: 'skia-shader', uniforms: uniforms?.value, shader: source.source });
+  // Like Skia, the canvas renders its children without the surrounding context.
+  const Canvas = ({ children }: { children?: unknown }) => {
+    const { EnvironmentContext } = require('../state/environment');
+    return React.createElement(View, { testID: 'skia-canvas' },
+      React.createElement(EnvironmentContext.Provider, { value: { typeSize: 3, largeType: false, reduceMotion: false, voiceOver: false, scheme: 'dark' } }, children));
+  };
   return {
-    Canvas: host('skia-canvas'), Fill: host('skia-fill'), Shader: host('skia-shader'), Points: host('skia-points'),
+    Canvas, Fill: host('skia-fill'), Shader, Points: host('skia-points'),
     Skia: { RuntimeEffect: { Make: (source: string) => ({ source }) } },
     vec: (x: number, y: number) => ({ x, y }),
   };
