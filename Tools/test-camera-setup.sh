@@ -9,7 +9,7 @@ xcrun swiftc -swift-version 6 -target "$(uname -m)-apple-macosx15.0" \
     Shared/FaceFrame.swift Shared/FaceWire.swift Shared/TongueMesh.swift \
     Shared/LipMotion.swift Shared/ReadingWire.swift Shared/PairingStore.swift Shared/NearbyPairing.swift \
     Mac/USBReceiver.swift Mac/NearbyReceiver.swift Phone/ReadingTouch.swift \
-    Phone/CaptureApp.swift Phone/PhoneStream.swift Tools/TestPairingStore.swift \
+    Phone/Camera.swift Phone/PhoneStream.swift Tools/TestPairingStore.swift \
     Tools/CameraSetupCheck.swift -o "$work/check"
 # Each Clip launch owns a single temporary invitation.
 for scenario in permissionFirst foregroundFirst cameraInterrupt cancel deny disconnect; do

@@ -61,6 +61,24 @@ struct ScanApproval {
     var canResume: Bool { granted && receivedFrame && PhoneStream.hasSetupKey }
 }
 
+/// Observers for the scriptable iPhone interface. All are inert by default.
+struct PhoneStreamHooks: Sendable {
+    /// Added to the features offered in negotiation.
+    var extraFeatures: [String] = []
+    var onSession: @Sendable (ProtocolAgreement?, _ legacy: Bool) -> Void = { _, _ in }
+    var onSettings: @Sendable (PhoneSettings) -> Void = { _ in }
+    var onExtension: @Sendable (UInt8, Data) -> Void = { _, _ in }
+    var onEvent: @Sendable (PhoneStreamEvent) -> Void = { _ in }
+}
+
+enum PhoneStreamEvent: Equatable, Sendable {
+    case began(phoneStarted: Bool, continuous: Bool)
+    case ended
+    case caption(final: Bool)
+    case preview(Bool)
+    case stats(fps: Double, samples: Int, dropped: Int, queued: Int)
+}
+
 /// One listener at a time. USB uses the phone's loopback interface.
 /// Nearby only sends authenticated sensor records.
 final class PhoneStream: Sendable {
@@ -278,6 +296,12 @@ final class PhoneStream: Sendable {
     }
 
     deinit { close() }
+
+    /// Stub. Replaced by the data channel implementation.
+    func attach(_ hooks: PhoneStreamHooks) {}
+
+    /// Stub. Sends an optional extension message on a negotiated session.
+    func sendExtension(tag: UInt8, body: Data) -> Bool { false }
 
     // All transitions run on the stream queue. The UI can lag the socket,
     // so validate commands against this state before sending anything.
