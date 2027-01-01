@@ -19,3 +19,6 @@ __pycache__/
 .pytest_cache/
 *.npz
 Config/release.local.env
+
+# Local files left in existing checkouts after the archive was removed.
+/Reference/

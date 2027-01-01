@@ -187,7 +187,7 @@ struct VisualCropperTests {
                              shapes: shapes, vertices: vertices, indices: [])
         }
         // The virtual 96-square lips use the current center, and the mean
-        // inter-eye vector of the last two exposures as in MouthCropper.
+        // inter-eye vector of the last two exposures.
         _ = try #require(pair(first))
         let next = try #require(pair(moved(generation: nil)))
         let start = 88 * 88 + 44 * 88
