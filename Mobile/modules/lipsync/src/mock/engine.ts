@@ -333,6 +333,7 @@ export function createMock(options: MockOptions = {}): MockEngine {
   const stopMotion = () => { if (motionTimer) clearInterval(motionTimer); motionTimer = null; };
   const watchers = new Set<ReturnType<typeof setInterval>>();
   let streaming = false;
+  const sharing = () => snapshot.capture.state === 'running' && snapshot.reading.phase === 'active';
   const channelOpen = () => !!snapshot.session?.features.includes('jsChannel');
 
   function motion(o: MotionOptions): MotionFrame {
@@ -356,7 +357,7 @@ export function createMock(options: MockOptions = {}): MockEngine {
       stopMotion();
       const hz = Math.min(30, Math.max(1, o.hz ?? 15));
       motionTimer = setInterval(() => {
-        if (snapshot.capture.state === 'running') {
+        if (sharing()) {
           streaming = true;
           dataEvents.emit('onMotion', motion(o));
         } else if (streaming) {
@@ -368,8 +369,8 @@ export function createMock(options: MockOptions = {}): MockEngine {
     }),
     unsubscribeMotion: async () => { calls.push({ name: 'unsubscribeMotion', args: [] }); stopMotion(); },
     signalNames: () => [...signalNames],
-    getMesh: () => (snapshot.capture.tracked ? makeMesh(clock()) : null),
-    getMeshIndices: () => (snapshot.capture.tracked ? makeIndices() : null),
+    getMesh: () => (sharing() && snapshot.capture.tracked ? makeMesh(clock()) : null),
+    getMeshIndices: () => (sharing() && snapshot.capture.tracked ? makeIndices() : null),
     getStats: () => (snapshot.capture.state === 'running' ? { fps: 25, samples: 250, dropped: 0, queued: 0, thermal: 'nominal' } : null),
     setFeatures: command('setFeatures', (list: string[]) => {
       if (list.length > 32 || !list.every((f) => /^js\.[a-z0-9.-]{1,40}$/.test(f))) return false;

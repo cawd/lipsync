@@ -40,3 +40,18 @@ it('subscribes to motion while enabled', async () => {
   expect(engine.calls.map((c) => c.name)).toEqual(['subscribeMotion', 'unsubscribeMotion']);
   jest.useRealTimers();
 });
+
+it('shares face data only during a reading', async () => {
+  jest.useFakeTimers();
+  const idle = createMockBindings({ fixture: 'ready' }).bindings.data;
+  const active = createMockBindings({ fixture: 'locked' }).bindings.data;
+  const seen: unknown[] = [];
+  idle.addListener('onMotion', (m) => seen.push(m));
+  await idle.subscribeMotion({});
+  jest.advanceTimersByTime(200);
+  await idle.unsubscribeMotion();
+  expect(seen).toEqual([]);
+  expect(idle.getMesh()).toBeNull();
+  expect(active.getMesh()).not.toBeNull();
+  jest.useRealTimers();
+});

@@ -31,7 +31,7 @@ const config: ExpoConfig = {
       ...(storeURL ? { LipSyncAppStoreURL: storeURL } : {}),
       NSBonjourServices: [lab ? '_lipsync-lab._tcp' : '_lipsync._tcp'],
       NSCameraUsageDescription:
-        'TrueDepth tracks your face. While connected, your Mac can receive your face’s shape and movements. It receives encrypted face and lip images only while you read.',
+        'TrueDepth tracks your face. Your Mac receives face motion and images only while you read.',
       NSLocalNetworkUsageDescription: 'Find your Mac nearby and connect directly for lip reading.',
     },
   },

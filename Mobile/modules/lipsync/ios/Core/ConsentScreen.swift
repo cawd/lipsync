@@ -88,7 +88,7 @@ private struct ConsentScreen: View {
                     .lineLimit(1).minimumScaleFactor(0.35)
                     .accessibilityLabel("Code \(prompt.code.map(String.init).joined(separator: " "))")
             }
-            Text("Shares face shape and motion, plus face images while reading."
+            Text("Share face motion and images while reading."
                  + (replaces ? " Replaces your old Mac." : ""))
                 .font(.footnote)
             VStack(spacing: 4) {

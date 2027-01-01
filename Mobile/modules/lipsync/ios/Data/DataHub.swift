@@ -248,8 +248,13 @@ final class DataLink: Sendable {
         return frame
     }
 
+    /// A reading is in progress, the only time script may see the face.
+    var sharing: Bool { state.withLock { $0.stream }?.visualRequest() != nil }
+
+    private func shared() -> FaceFrame? { sharing ? latest() : nil }
+
     func mesh() -> DataValue.Content {
-        guard let frame = latest(), frame.isTracked, !frame.vertices.isEmpty else { return .null }
+        guard let frame = shared(), frame.isTracked, !frame.vertices.isEmpty else { return .null }
         var values = [Float]()
         values.reserveCapacity(frame.vertices.count * 3)
         for point in frame.vertices { values.append(point.x); values.append(point.y); values.append(point.z) }
@@ -257,7 +262,7 @@ final class DataLink: Sendable {
     }
 
     func indices() -> DataValue.Content {
-        guard let frame = latest(), frame.isTracked, !frame.indices.isEmpty else { return .null }
+        guard let frame = shared(), frame.isTracked, !frame.indices.isEmpty else { return .null }
         return .indices(frame.indices)
     }
 
@@ -298,6 +303,7 @@ final class DataHub {
     private var timer: Timer?
     private var envelope = LipMotion()
     private var lastSent = -Double.infinity
+    private var gate = ChannelMotionGate()
 
     func install() {
         guard !installed else { return }
@@ -340,14 +346,14 @@ final class DataHub {
         follow()
         let running = LipSyncCore.camera.state == .running
         if !running {
-            let wasTracked = frame.isTracked
             frame = .absent(at: frame.timestamp)
             motion = .init()
             envelope = LipMotion()
             DataLink.shared.store(nil, capturing: false)
-            if wasTracked { deliver(frame, motion) }
+            deliver(frame, motion)
         } else {
             DataLink.shared.store(frame.timestamp > 0 ? frame : nil, capturing: true)
+            if !DataLink.shared.sharing { deliver(frame, motion) }
         }
         notify()
     }
@@ -383,6 +389,7 @@ final class DataHub {
         options = next
         envelope = LipMotion()
         lastSent = -.infinity
+        gate = ChannelMotionGate()
         guard let next else { return }
         pacer = ChannelMotionPacer(rate: next.rate)
         guard next.needsFasterFrames else { return }
@@ -402,9 +409,18 @@ final class DataHub {
     }
 
     private func deliver(_ frame: FaceFrame, _ motion: LipMotion.Response) {
-        guard let options, DataLink.shared.hearsMotion,
-              pacer.admits(frame.timestamp, tracked: frame.isTracked) else { return }
-        lastSent = frame.timestamp
+        guard let options, DataLink.shared.hearsMotion else { return }
+        var (frame, motion) = (frame, motion)
+        switch gate.decide(reading: DataLink.shared.sharing) {
+        case .skip: return
+        case .clear:
+            frame = .absent(at: frame.timestamp)
+            motion = .init()
+            pacer = ChannelMotionPacer(rate: options.rate)
+        case .share:
+            guard pacer.admits(frame.timestamp, tracked: frame.isTracked) else { return }
+            lastSent = frame.timestamp
+        }
         var fields: [(String, DataValue.Content)] = [
             ("timestamp", .number(frame.timestamp)), ("tracked", .bool(frame.isTracked)),
             ("activity", .number(motion.activity)), ("opening", .number(Double(motion.opening))),

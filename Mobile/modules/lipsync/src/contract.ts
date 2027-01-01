@@ -113,10 +113,11 @@ export interface RawMessage { tag: number; base64: string }
 export interface CaptureStats { fps: number; samples: number; dropped: number; queued: number; thermal: string }
 
 export interface LipSyncDataModule {
+  // Motion and mesh reach script only during an active reading.
   subscribeMotion(o: MotionOptions): Promise<boolean>;  // one subscription; replaces the last
   unsubscribeMotion(): Promise<void>;
   signalNames(): string[];
-  getMesh(): MeshFrame | null;       // latest frame, pulled on demand
+  getMesh(): MeshFrame | null;       // latest frame of an active reading, pulled on demand
   getMeshIndices(): Uint16Array | null;
   getStats(): CaptureStats | null;
 

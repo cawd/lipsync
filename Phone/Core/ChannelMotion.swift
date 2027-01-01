@@ -61,6 +61,18 @@ struct ChannelMotionPacer {
     }
 }
 
+/// Script sees face data only during a reading, as the consent text promises.
+/// One empty frame closes each reading.
+struct ChannelMotionGate {
+    enum Decision { case share, clear, skip }
+    private var open = false
+
+    mutating func decide(reading: Bool) -> Decision {
+        defer { open = reading }
+        return reading ? .share : open ? .clear : .skip
+    }
+}
+
 enum ChannelSignals {
     /// ARKit's blend shapes, in the spelling `FaceFrame.signal` accepts.
     static let standard: [String] = {

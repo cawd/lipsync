@@ -419,6 +419,7 @@ private enum PhoneLoopback {
         precondition(back == payload)
 
         // Samples keep their order and cadence while channel records flow.
+        precondition(phone.visualRequest() == nil, "Face data would be shared before a reading")
         try mac.send(.begin(31, studyMode: false))
         try wait(for: .reading(sharing: true))
         guard let token = phone.visualRequest() else { throw Failure("Missing active hold.") }
@@ -454,6 +455,7 @@ private enum PhoneLoopback {
             delivered += 1
             try confirm()
         }
+        precondition(phone.visualRequest() == nil, "Face data would be shared after a reading")
         try mac.send(.caption(holdID: 31, text: "Done", final: true))
         try mac.send(.ready)
         try wait(for: .reading(sharing: false))

@@ -106,3 +106,9 @@ struct ChannelTests {
 
 /// Evaluates a mutating call before `#expect` inspects it.
 private func now<T>(_ value: T) -> T { value }
+
+@Test func motionReachesScriptOnlyWhileReading() {
+    var gate = ChannelMotionGate()
+    let seen = [false, true, true, false, false, true].map { gate.decide(reading: $0) }
+    #expect(seen == [.skip, .share, .share, .clear, .skip, .share])
+}
