@@ -66,17 +66,23 @@ if ! command -v pod >/dev/null && [ -x "$HOME/.local/share/lipsync-pods/bin/pod"
 fi
 export PATH LANG=${LANG:-en_US.UTF-8}
 
-settings=$(/usr/bin/python3 -B - "$root" "$channel" <<'PY'
+settings=$(/usr/bin/python3 -B - "$root" "$channel" "$archive" <<'PY'
 import shlex, sys
 sys.path.insert(0, sys.argv[1] + "/scripts/lib")
 from lipsync_build import Config, Failure
 try:
     config, channel = Config(), sys.argv[2]
+    team = config.get("APPLE_TEAM_ID") or config.xcconfig.get("DEVELOPMENT_TEAM", "")
+    pinned = config.get("LIPSYNC_PHONE_TEAM_ID")
+    if channel == "release" and sys.argv[3] == "1" and pinned:
+        if team and team != pinned:
+            raise Failure(f"Team {team} differs from LIPSYNC_PHONE_TEAM_ID={pinned} in Config/release.env")
+        team = pinned
     values = {
         "LIPSYNC_BUNDLE_ID_PREFIX": config.bundle_id(channel).split(".lipsync.viewer")[0],
         "LIPSYNC_APP_STORE_URL": config.app_store_url(channel),
         "LIPSYNC_VERSION": config.get("LIPSYNC_VERSION", "1.0.0"),
-        "APPLE_TEAM_ID": config.get("APPLE_TEAM_ID") or config.xcconfig.get("DEVELOPMENT_TEAM", ""),
+        "APPLE_TEAM_ID": team,
     }
 except Failure as error:
     sys.exit(str(error))
@@ -86,7 +92,16 @@ PY
 )
 eval "$settings"
 export LIPSYNC_CHANNEL=$channel
-if [ "$archive" = 1 ]; then export LIPSYNC_BUILD=${LIPSYNC_BUILD:-$(date +%s)}; fi
+if [ "$archive" = 1 ]; then
+    export LIPSYNC_BUILD=${LIPSYNC_BUILD:-$(date +%s)}
+    [[ $LIPSYNC_BUILD =~ ^[1-9][0-9]*$ ]] || fail "LIPSYNC_BUILD must be a positive integer"
+    [[ $LIPSYNC_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "LIPSYNC_VERSION must look like 1.2.3"
+    [ "${LIPSYNC_OTA_TEST:-}" != 1 ] || fail "LIPSYNC_OTA_TEST is for simulator tests only"
+    # These are inlined into the bundle. scripts/ota strips them too.
+    for key in $(env | awk -F= '$1 ~ /^EXPO_PUBLIC_/ {print $1}'); do unset "$key"; done
+    export EXPO_NO_DOTENV=1
+    unset APPLE_API_KEY_P8
+fi
 
 cd Mobile
 if [ ! -f node_modules/.package-lock.json ] || [ package-lock.json -nt node_modules/.package-lock.json ] \
@@ -100,7 +115,7 @@ command -v pod >/dev/null || fail "CocoaPods is required (gem install --user-ins
 
 sh scripts/prepare-native.sh
 stamp=$( { env | grep -E '^(LIPSYNC_|APPLE_TEAM_ID=)' | sort; cat app.config.ts plugins/* ota/*.* runtime.json \
-    certs/* patches/* modules/lipsync/expo-module.config.json modules/lipsync/ios/*.podspec package-lock.json 2>/dev/null || true
+    certs/* patches/* modules/lipsync/expo-module.config.json modules/lipsync/ios/*.podspec package.json package-lock.json 2>/dev/null || true
     find modules/lipsync/ios -type f | sort; } | shasum | cut -d' ' -f1)
 if [ "$clean" = 1 ] || [ "$(cat ios/.lipsync-stamp 2>/dev/null || true)" != "$stamp" ]; then
     CI=1 npx expo prebuild --platform ios --clean --no-install
@@ -128,8 +143,13 @@ if [ "$archive" = 1 ]; then
         signing=(CODE_SIGNING_ALLOWED=NO)
     else
         [ -n "$APPLE_TEAM_ID" ] || fail "Set APPLE_TEAM_ID or DEVELOPMENT_TEAM in Config/Local.xcconfig"
-        signing=(-allowProvisioningUpdates DEVELOPMENT_TEAM="$APPLE_TEAM_ID")
+        signing=(-allowProvisioningUpdates DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic)
+        if [ -n "${APPLE_API_KEY_PATH:-}" ]; then
+            signing+=(-authenticationKeyPath "$APPLE_API_KEY_PATH" -authenticationKeyID "${APPLE_API_KEY_ID:?}"
+                -authenticationKeyIssuerID "${APPLE_API_ISSUER_ID:?}")
+        fi
     fi
+    rm -rf "${out:?}/${scheme:?}.xcarchive"
     xcodebuild -workspace "$workspace" -scheme "$scheme" -configuration Release \
         -destination 'generic/platform=iOS' -archivePath "$out/$scheme.xcarchive" \
         "${signing[@]}" archive

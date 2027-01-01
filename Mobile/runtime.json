@@ -1,9 +1,9 @@
 {
   "runtime": 1,
-  "fingerprint": "b4644e55d90814d7026f170692fd0326b9e52ff29a54d018c22f4afbb88e861a",
+  "fingerprint": "24ccf1ba8eb93e6a211f0b01d33df858144b99a591f7e05b15236e0ff53f91f3",
   "sources": {
-    "expoAutolinkingConfig:ios": "b8990f8e32",
-    "expoConfig": "e7ab790301",
+    "expoAutolinkingConfig:ios": "108ebd71ef",
+    "expoConfig": "fe3bb410b0",
     "Mobile/modules/lipsync/expo-module.config.json": "4490c3b305",
     "Mobile/modules/lipsync/ios/Core/ConsentScreen.swift": "70e516e1fe",
     "Mobile/modules/lipsync/ios/Core/CoreController.swift": "579e7e4ce9",

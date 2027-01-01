@@ -161,6 +161,39 @@ The script only picks a Developer ID certificate from `APPLE_TEAM_ID`, or from `
 
 `Config/release.local.env` is ignored by Git and overrides `Config/release.env`. Environment variables override both.
 
+## Ship the iPhone app through TestFlight
+
+`scripts/testflight` archives the public iPhone app from `Mobile/`, checks it and uploads it to App Store Connect. It runs on a Mac with Xcode, Node and CocoaPods.
+
+### One-time setup
+
+1. Confirm `LIPSYNC_BUNDLE_ID_PREFIX` and `LIPSYNC_PHONE_TEAM_ID` in `Config/release.env`. The bundle ID is `<prefix>.lipsync.capture` and can't change after the first upload. The script signs only with that team and stops if `APPLE_TEAM_ID` or `DEVELOPMENT_TEAM` names another, because one Apple login can belong to several teams.
+2. In [App Store Connect](https://appstoreconnect.apple.com/apps), choose that team and create an iOS app with that bundle ID. If the bundle ID isn't listed, register it under **Certificates, Identifiers & Profiles → Identifiers** first.
+3. Sign in to Xcode with an account on that team. Xcode creates the provisioning profile and uses cloud-managed distribution signing, so no local distribution certificate is needed. To use an App Store Connect API team key with the Admin role instead, set `APPLE_API_KEY_PATH`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER_ID` in the environment or in `Config/release.local.env`. `APPLE_API_KEY_P8` in the environment also works.
+4. Set up over-the-air updates ([ota.md](ota.md)) and commit `Mobile/certs/`. A build without the certificate can never receive updates, so uploads refuse it unless you pass `--without-updates`.
+
+### Upload a build
+
+```sh
+scripts/testflight --dry-run          # export a signed .ipa and upload no binary
+scripts/testflight                    # build from origin/main and upload
+scripts/testflight --internal-only    # internal testers only; any committed branch
+```
+
+`--version X.Y.Z` defaults to `LIPSYNC_VERSION`. `--build` defaults to the Unix time, as on the Mac, and Xcode doesn't renumber it. `--allow-branch` uploads a public build from a commit that isn't on `main`. `--archive PATH` reuses an archive this script made, for example after a failed upload.
+
+Before uploading, the script checks the bundle ID, versions, channel, privacy manifest, export compliance answer, update feed and signing certificate, that the pinned team signed the archive, and that no model weights are inside. A dry run also checks the distribution signature of the exported app. Xcode reserves that build number in App Store Connect during a dry run, but no binary is sent. Uploaded archives are kept in `.build/phone/release/archives/` for their debug symbols.
+
+After Apple processes the build, add it to a TestFlight group. Internal testers get it right away. A public link needs an external group, test information and Beta App Review. Then set `LIPSYNC_APP_STORE_URL` as described above. TestFlight builds expire after 90 days.
+
+### Privacy and export compliance
+
+Both answers live in `Mobile/app.config.ts`.
+
+- `ITSAppUsesNonExemptEncryption` is false. Pairing and transport use X25519, HKDF and AES-GCM through Apple's CryptoKit, and updates use the system's TLS and signature checks. Apple asks for no documentation when encryption is limited to what the operating system provides. Revisit this before adding another implementation, such as SQLCipher.
+- The privacy manifest declares no tracking and no collected data. Face data and transcripts go only to the user's own Mac, and update downloads carry no identifier. It lists the required-reason APIs used by the native core and by statically linked libraries. Update it, and the App Privacy answers in App Store Connect, if the app starts sending data to a server.
+- `Mobile/package.json` builds `expo-image` from source. Its precompiled `SDWebImage.framework` has no privacy manifest, which App Store Connect rejects in a new app.
+
 ## How the app is packaged
 
 - `scripts/lib/lipsync_build.py` writes `LipSyncChannel`, `SUFeedURL`, `SUPublicEDKey`, the bundle ID, name and versions into the built `Info.plist`. Without a public key both Sparkle keys are left out and the updater stays off.
