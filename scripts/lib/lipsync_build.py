@@ -706,23 +706,33 @@ def make_zip(app, target):
     run("ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", app, target)
 
 
+def dmg_command(app, target, volume):
+    """dmgbuild lays out the drag-to-install window described in Config/dmg."""
+    folder = ROOT / "Config" / "dmg"
+    return ["uv", "tool", "run", "--quiet", "--no-config", "--managed-python", "--python", "3.12",
+            "--from", "dmgbuild", "--with-requirements", folder / "requirements.txt", "dmgbuild",
+            "--settings", folder / "settings.py", "--detach-retries", "8",
+            "-D", f"here={folder}", "-D", f"app={Path(app).resolve()}", volume, Path(target).resolve()]
+
+
 def make_dmg(app, target, volume):
     log(f"Creating {Path(target).name}")
-    remove(target)
+    need("uv", "Install it from https://docs.astral.sh/uv/")
+    env = clean_env()
+    for name in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT", "PYTHONPATH", "PYTHONHOME"):
+        env.pop(name, None)
     with tempfile.TemporaryDirectory(dir=BUILD) as temp:
-        stage = Path(temp) / "root"
-        stage.mkdir()
-        run("ditto", app, stage / Path(app).name)
-        (stage / "Applications").symlink_to("/Applications")
+        image = Path(temp) / "image.dmg"
         for attempt in range(4):
-            # hdiutil intermittently reports "Resource busy" on CI runners.
-            result = run("hdiutil", "create", "-volname", volume, "-srcfolder", stage, "-fs", "HFS+",
-                         "-format", "ULFO", "-ov", "-quiet", target, capture=True, check=False)
+            # Disk images intermittently report "Resource busy" on CI runners.
+            result = run(*dmg_command(app, image, volume), capture=True, check=False, env=env)
             if result.returncode == 0:
                 break
             if attempt == 3:
-                raise Failure(f"hdiutil failed: {result.stderr}")
+                raise Failure(f"dmgbuild failed: {(result.stdout + result.stderr).strip()}")
             time.sleep(5 * (attempt + 1))
+        remove(target)
+        shutil.move(str(image), str(target))
     run("hdiutil", "verify", "-quiet", target, capture=True)
 
 

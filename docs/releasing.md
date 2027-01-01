@@ -204,3 +204,11 @@ Both answers live in `Mobile/app.config.ts`.
 - A distributable build must contain Sparkle and the first-run model setup files.
 
 To update the pinned Python, change `LIPSYNC_PYTHON_VERSION`. To update the Sparkle signing tools, change `LIPSYNC_SPARKLE_VERSION` and `LIPSYNC_SPARKLE_SHA256` together.
+
+### Disk image window
+
+The disk image opens to the app, an arrow and the Applications folder, with no toolbar or sidebar. `make_dmg` in `scripts/lib/lipsync_build.py` runs [dmgbuild](https://github.com/dmgbuild/dmgbuild) through uv, pinned with hashes in `Config/dmg/requirements.txt`. dmgbuild writes the Finder layout directly, so it needs no Finder session or automation permission.
+
+- `Config/dmg/layout.json` holds the window size and icon positions. `settings.py` and `background.html` both read it.
+- `background.html` draws the light from `site/light.js`. After changing the design, run `node Config/dmg/render.mjs` on a Mac with Google Chrome and commit `background.png` and `background@2x.png`. Builds use only the committed images.
+- Finder chooses black or white icon names itself. The plates behind them keep at least 4:1 contrast with both, and a test checks that.
