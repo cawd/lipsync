@@ -10,10 +10,17 @@ protocol UpdateBackend: AnyObject {
     var canCheck: Bool { get }
     func start() throws
     func check()
+    func checkInBackground()
+    /// Whether an update can be downloaded and unpacked ahead of time
+    /// without prompting for permission or using a metered connection.
+    var canPrepareAhead: Bool { get }
+    /// The newest build the feed lists, or nil when it can't be read.
+    func newestBuild() async -> String?
 }
 
-/// Finds updates quietly and installs one only when asked. A relaunch
-/// always waits for an active reading to finish.
+/// Finds updates quietly, downloads and unpacks them in the background, and
+/// relaunches only when asked. A relaunch always waits for an active reading
+/// to finish.
 @MainActor @Observable
 final class AppUpdater {
     enum Phase: Equatable {
@@ -29,7 +36,8 @@ final class AppUpdater {
         case failed(String)
     }
 
-    enum Choice { case install, later }
+    /// `discard` cancels an update that was already unpacked.
+    enum Choice { case install, later, discard }
 
     struct Timing {
         var poll = Duration.milliseconds(250)
@@ -37,6 +45,9 @@ final class AppUpdater {
         var settle = Duration.seconds(3)
         /// How long new readings are held back once a relaunch is committed.
         var hold = Duration.seconds(10)
+        /// How often to look for a newer release while one is prepared.
+        var recheck: Duration?
+        var discard = Duration.seconds(3)
     }
 
     let configuration: UpdateConfiguration
@@ -57,6 +68,26 @@ final class AppUpdater {
     @ObservationIgnored private var heldUntil: ContinuousClock.Instant?
     @ObservationIgnored private var expected: UInt64 = 0
     @ObservationIgnored private var received: UInt64 = 0
+
+    // Work done before anyone asks. The engine's session stays open for it.
+    private enum Ahead {
+        case none
+        case deferred((Choice) -> Void)
+        case downloading(Double?)
+        case preparing
+        case ready((Choice) -> Void)
+        case discarding
+    }
+    @ObservationIgnored private var ahead = Ahead.none
+    @ObservationIgnored private var aheadTask: Task<Void, Never>?
+    @ObservationIgnored private var cancelDownload: (() -> Void)?
+    @ObservationIgnored private var recheckAfterDiscard = false
+    /// A build that failed to prepare ahead is left for the user to start.
+    @ObservationIgnored private var failedAhead: String?
+    /// The feed build that last replaced prepared work, so a build the
+    /// engine passes over causes only one more check.
+    @ObservationIgnored private var supersededBy: String?
+    private(set) var isPrepared = false
 
     /// Without a backend or a feed the updater stays inactive.
     init(configuration: UpdateConfiguration, backend: (any UpdateBackend)? = nil) {
@@ -100,7 +131,7 @@ final class AppUpdater {
         case .idle: automaticallyChecks ? "Checks for updates automatically." : "Automatic checks are off."
         case .checking: "Checking for updates…"
         case .upToDate(let note): note ?? "\(configuration.name) is up to date."
-        case .available: "Version \(updateLabel) is available."
+        case .available: isPrepared ? "Version \(updateLabel) is ready to install." : "Version \(updateLabel) is available."
         case .downloading(let progress):
             "Downloading \(updateLabel)…" + (progress.map { " \(Int(($0 * 100).rounded(.down)))%" } ?? "")
         case .preparing: "Preparing \(updateLabel)…"
@@ -116,6 +147,8 @@ final class AppUpdater {
         guard let backend else { return }
         backend.automaticallyChecks = enabled
         automaticallyChecks = backend.automaticallyChecks
+        // Turning checks off also drops work nobody asked for.
+        if !automaticallyChecks { discardAhead(recheck: false) }
     }
 
     func checkForUpdates() {
@@ -130,10 +163,37 @@ final class AppUpdater {
             if let page = update.page { openPage(page) }
             return
         }
-        expected = 0
-        received = 0
-        phase = .downloading(nil)
-        begin(.install)
+        switch ahead {
+        case .none, .discarding:
+            expected = 0
+            received = 0
+            phase = .downloading(nil)
+            begin(.install)
+        case .deferred(let reply):
+            takeOver(.downloading(nil))
+            reply(.install)
+        case .downloading(let progress):
+            takeOver(.downloading(progress))
+        case .preparing:
+            takeOver(.preparing)
+        case .ready(let reply):
+            takeOver(.preparing)
+            relaunchWhenIdle { reply(.install) }
+        }
+    }
+
+    private func takeOver(_ next: Phase) {
+        request = .install
+        clearAhead()
+        phase = next
+    }
+
+    private func clearAhead() {
+        ahead = .none
+        aheadTask?.cancel()
+        aheadTask = nil
+        cancelDownload = nil
+        isPrepared = false
     }
 
     /// True for the moment between committing to a relaunch and quitting.
@@ -145,7 +205,7 @@ final class AppUpdater {
     private func begin(_ next: Request) {
         request = next
         guard let backend else { return }
-        if backend.canCheck {
+        if backend.canCheck, aheadTask == nil {
             backend.check()
             return
         }
@@ -162,7 +222,7 @@ final class AppUpdater {
     }
 
     private func startQueued() {
-        guard queued, let backend, backend.canCheck else { return }
+        guard queued, aheadTask == nil, let backend, backend.canCheck else { return }
         queued = false
         queue?.cancel()
         queue = nil
@@ -195,7 +255,9 @@ final class AppUpdater {
         guard request == .install, !found.informational else {
             finish()
             phase = .available
-            reply(.later)
+            guard !found.informational, found.stage != .installing, found.build != failedAhead,
+                  backend?.canPrepareAhead == true else { return reply(.later) }
+            prepareAhead(found.stage, reply)
             return
         }
         // Take over the running session, even one the engine started.
@@ -220,7 +282,16 @@ final class AppUpdater {
         phase = .upToDate(note)
     }
 
-    func downloadStarted() {
+    func downloadStarted(cancel: (() -> Void)? = nil) {
+        switch ahead {
+        case .downloading, .preparing:
+            expected = 0
+            received = 0
+            ahead = .downloading(nil)
+            cancelDownload = cancel
+            return
+        default: break
+        }
         guard request == .install else { return }
         expected = 0
         received = 0
@@ -239,19 +310,42 @@ final class AppUpdater {
     }
 
     private func reportProgress() {
-        guard case .downloading(let shown) = phase, expected > 0 else { return }
+        guard expected > 0 else { return }
         let progress = min(1, Double(received) / Double(expected))
         // Whole percents are enough to redraw.
-        if let shown, progress < 1, Int(progress * 100) == Int(shown * 100) { return }
-        phase = .downloading(progress)
+        func changed(_ shown: Double?) -> Bool {
+            guard let shown, progress < 1 else { return true }
+            return Int(progress * 100) != Int(shown * 100)
+        }
+        if case .downloading(let shown) = ahead {
+            if changed(shown) { ahead = .downloading(progress) }
+        } else if case .downloading(let shown) = phase, changed(shown) {
+            phase = .downloading(progress)
+        }
     }
 
     func preparing() {
+        if case .downloading = ahead {
+            ahead = .preparing
+            cancelDownload = nil
+            return
+        }
         guard request == .install else { return }
         phase = .preparing
     }
 
     func readyToRelaunch(reply: @escaping (Choice) -> Void) {
+        switch ahead {
+        case .downloading, .preparing:
+            ahead = .ready(reply)
+            cancelDownload = nil
+            isPrepared = true
+            watchForNewerBuild()
+            return
+        case .discarding:
+            return reply(.discard)
+        case .none, .deferred, .ready: break
+        }
         guard request == .install else { return reply(.later) }
         relaunchWhenIdle { reply(.install) }
     }
@@ -275,6 +369,27 @@ final class AppUpdater {
 
     /// Every engine session ends here, including silent background ones.
     func cycleEnded(failure: UpdateFailure? = nil) {
+        switch ahead {
+        case .none: break
+        case .discarding:
+            clearAhead()
+            let recheck = recheckAfterDiscard
+            recheckAfterDiscard = false
+            // Give the cancelled installer a moment to exit, or the next
+            // check would try to resume it.
+            aheadTask = Task { [weak self, delay = timing.discard] in
+                do { try await Task.sleep(for: delay) } catch { return }
+                guard let self else { return }
+                self.aheadTask = nil
+                if self.queued { self.startQueued() } else if recheck { self.backend?.checkInBackground() }
+            }
+            return
+        default:
+            // Stay quiet. Clicking tries again and reports any failure.
+            failedAhead = update?.build
+            clearAhead()
+            return
+        }
         if queued {
             if let failure, request == .check { failed(afterQueue: failure) } else { startQueued() }
             return
@@ -291,6 +406,73 @@ final class AppUpdater {
     private func failed(afterQueue failure: UpdateFailure) {
         finish()
         phase = .failed(failure.message(installing: false))
+    }
+
+    // MARK: Preparing ahead
+
+    private func prepareAhead(_ stage: AvailableUpdate.Stage, _ reply: @escaping (Choice) -> Void) {
+        expected = 0
+        received = 0
+        let next: Ahead = stage == .downloaded ? .preparing : .downloading(nil)
+        guard isReading() else {
+            ahead = next
+            reply(.install)
+            return
+        }
+        // Keep the work off the machine until the reading ends.
+        ahead = .deferred(reply)
+        aheadTask = Task { [weak self, poll = timing.poll] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: poll) } catch { return }
+                guard let self else { return }
+                guard case .deferred(let reply) = self.ahead else { return }
+                if self.isReading() { continue }
+                self.aheadTask = nil
+                self.ahead = next
+                reply(.install)
+                return
+            }
+        }
+    }
+
+    /// The engine can't check again while it holds a prepared update, so
+    /// watch the feed and hand a changed one back to the engine.
+    private func watchForNewerBuild() {
+        let interval = timing.recheck ?? .seconds(configuration.checkInterval)
+        aheadTask?.cancel()
+        aheadTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: interval) } catch { return }
+                guard let backend = self?.backend else { return }
+                guard self?.automaticallyChecks == true, let newest = await backend.newestBuild() else { continue }
+                guard !Task.isCancelled, let self, case .ready = self.ahead else { return }
+                if newest != self.update?.build, newest != self.supersededBy {
+                    self.supersededBy = newest
+                    self.aheadTask = nil
+                    self.discardAhead(recheck: true)
+                    return
+                }
+            }
+        }
+    }
+
+    private func discardAhead(recheck: Bool) {
+        let current = ahead
+        let cancel = cancelDownload
+        switch current {
+        case .none, .discarding: return
+        default: break
+        }
+        clearAhead()
+        ahead = .discarding
+        recheckAfterDiscard = recheck
+        switch current {
+        case .deferred(let reply): reply(.later)
+        case .ready(let reply): reply(.discard)
+        case .downloading: cancel?()
+        // Unpacking can't be stopped. It is discarded once ready.
+        case .preparing, .none, .discarding: break
+        }
     }
 
     // MARK: Relaunch gate

@@ -131,8 +131,8 @@ The workflow then:
 2. Runs the tests and builds the app.
 3. Signs every binary with Developer ID, the hardened runtime and a secure timestamp.
 4. Notarizes and staples the app.
-5. Creates `LipSync-X.Y.Z.zip` for Sparkle and `LipSync.dmg`, which is signed, notarized and stapled too.
-6. Signs the zip with the Sparkle key, confirms it matches the public key in the app, and writes `appcast.xml`.
+5. Creates `LipSync-X.Y.Z.aar` for Sparkle and `LipSync.dmg`, which is signed, notarized and stapled too.
+6. Signs the `.aar` with the Sparkle key, confirms it matches the public key in the app, and writes `appcast.xml`.
 7. Uploads everything to a draft release and publishes it as the latest.
 
 The stable download link is `https://github.com/cawd/lipsync/releases/latest/download/LipSync.dmg`. After the first release, put it in `site/release.js`.
@@ -202,6 +202,12 @@ Both answers live in `Mobile/app.config.ts`.
 - Each binary is signed individually, from the inside out, including Sparkle's helpers. `Config/Entitlements/` holds the entitlements for the app and for Python. Both are empty because everything is signed by the same team. Ad hoc builds add `disable-library-validation`, since ad hoc code has no team.
 - Public releases use the default pairing flow. They leave out the legacy `LipSyncClipURL`, refuse `LIPSYNC_CLIP_PREVIEW` and other development flags, and ignore the `LIPSYNC_ENGINE` and `LIPSYNC_MODELS` overrides.
 - A distributable build must contain Sparkle and the first-run model setup files.
+
+### Update archives
+
+Sparkle updates ship as an LZMA-compressed Apple Archive (`.aar`). `aa` unpacks the thousands of files in the bundled engine in parallel, much faster than `ditto` unpacks a zip, and the download is about half the size. The build unpacks each archive once and verifies the app's signature before publishing. Notarization still uploads a zip.
+
+Sparkle installs `.aar` updates only when `SUVerifyUpdateBeforeExtraction` is on in the installed app. Every release since 1.0.0 has it, and the build refuses to ship an app without it. Once an installed app finds an update, it downloads, verifies and unpacks it in the background, so clicking the update button only relaunches. `log show --last 1h --predicate 'subsystem == "LipSync" AND category == "Updates"'` shows how long each step took.
 
 To update the pinned Python, change `LIPSYNC_PYTHON_VERSION`. To update the Sparkle signing tools, change `LIPSYNC_SPARKLE_VERSION` and `LIPSYNC_SPARKLE_SHA256` together.
 

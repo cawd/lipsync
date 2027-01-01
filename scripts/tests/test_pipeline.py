@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import shutil
 import struct
 import subprocess
 import sys
@@ -168,7 +169,36 @@ class SigningTests(unittest.TestCase):
                 path = app / "Contents/Resources/Engine" / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.touch()
+            with self.assertRaisesRegex(lb.Failure, "SUVerifyUpdateBeforeExtraction"):
+                lb.check_distributable(app)
+            info = lb.read_plist(lb.ROOT / "Config/Mac-Info.plist")
+            lb.write_plist(app / "Contents/Info.plist", info)
             lb.check_distributable(app)
+
+    @unittest.skipUnless(os.path.exists("/usr/bin/aa"), "needs Apple Archive")
+    def test_update_archive_round_trip(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            app = root / "LipSync Lab.app"
+            (app / "Contents/MacOS").mkdir(parents=True)
+            (app / "Contents/Resources").mkdir()
+            shutil.copy("/usr/bin/true", app / "Contents/MacOS/LipSync")
+            lb.write_plist(app / "Contents/Info.plist", {
+                "CFBundleIdentifier": "dev.lipsync.archivetest", "CFBundleExecutable": "LipSync",
+                "CFBundlePackageType": "APPL"})
+            (app / "Contents/Resources/.hidden").write_text("x")
+            (app / "Contents/Resources/link").symlink_to(".hidden")
+            subprocess.run(["codesign", "--force", "--sign", "-", app], check=True, capture_output=True)
+            archive = root / "update.aar"
+            with mock.patch.object(lb, "BUILD", root):
+                lb.make_update_archive(app, archive)
+                out = root / "out"
+                out.mkdir()
+                subprocess.run(["/usr/bin/aa", "extract", "-d", out, "-i", archive], check=True)
+                self.assertEqual(os.readlink(out / "LipSync Lab.app/Contents/Resources/link"), ".hidden")
+                (app / "Contents/Resources/.hidden").write_text("tampered")
+                with self.assertRaises(lb.Failure):
+                    lb.make_update_archive(app, archive)
 
 
 class AppcastTests(unittest.TestCase):
@@ -305,6 +335,14 @@ class PublishTests(unittest.TestCase):
             publish.check("o/r", "lab", "ota-lab")
         with self.assertRaises(lb.Failure):
             lb.parse_version("ota-v1.2.3")
+
+
+class StaleAssetTests(unittest.TestCase):
+    def test_both_archive_formats_age_out(self):
+        names = ["LipSync-Lab-1.0.0-1.zip", "LipSync-Lab-1.0.0-2.aar", "LipSync-Lab-1.0.0-3.aar",
+                 "LipSync-Lab-1.0.0-4.aar", "LipSync-Lab.dmg"]
+        self.assertEqual(publish.stale_lab_assets(names), names[:1])
+        self.assertEqual(publish.stale_lab_assets(names, keep=2), [names[1], names[0]])
 
 
 class CliTests(unittest.TestCase):
