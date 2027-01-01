@@ -52,6 +52,15 @@ final class UpdatesStatusBox: @unchecked Sendable {
     }
 }
 
+/// Numbers each launch so a late error from a replaced runtime can be dropped.
+final class LaunchGeneration: @unchecked Sendable {
+    static let shared = LaunchGeneration()
+    private let lock = NSLock()
+    private var value = 0
+    var current: Int { lock.withLock { value } }
+    func advance() -> Int { lock.withLock { value += 1; return value } }
+}
+
 /// Runs the launch guard and decides when updates are fetched and applied.
 @MainActor
 final class UpdatesCoordinator {
@@ -69,11 +78,12 @@ final class UpdatesCoordinator {
     private var relaunching = false
     private var timer: Timer?
     private var lastTick = ProcessInfo.processInfo.systemUptime
-    private var applyWindow: Date?
+    private var applyOnReturn = false
     private var urgent = false
     private var observers: [NSObjectProtocol] = []
     private let fallback = UpdatesFallbackScreen()
     private var away = false
+    private var generation = 0
     private var refreshQueued = false
 
     private let file: URL = {
@@ -107,8 +117,14 @@ final class UpdatesCoordinator {
 
         let enabled = bridge.install(
             quarantined: guardian.record.quarantined,
-            willLaunch: { update in Self.onMain { $0.willLaunch(update) } },
-            fatal: { message in Self.onMain { $0.reportFatal(message) } },
+            willLaunch: { update in
+                let generation = LaunchGeneration.shared.advance()
+                Self.onMain { $0.willLaunch(update, generation: generation) }
+            },
+            fatal: { message in
+                let generation = LaunchGeneration.shared.current
+                DispatchQueue.main.async { UpdatesCoordinator.shared.reportFatal(message, generation: generation) }
+            },
             changed: { DispatchQueue.main.async { UpdatesCoordinator.shared.queueRefresh() } }
         )
         snapshot.enabled = enabled
@@ -119,6 +135,7 @@ final class UpdatesCoordinator {
         schedule.lastCheck = Date() // expo-updates checks at launch.
         observe(UIApplication.didEnterBackgroundNotification) { $0.enteredBackground() }
         observe(UIApplication.willEnterForegroundNotification) { $0.enteringForeground() }
+        observe(UIApplication.didBecomeActiveNotification) { $0.applyIfDue() }
         observe(UIApplication.willTerminateNotification) { $0.guardian.enteredBackground(); $0.save() }
         let timer = Timer(timeInterval: 0.5, repeats: true) { _ in
             MainActor.assumeIsolated { UpdatesCoordinator.shared.tick() }
@@ -156,7 +173,8 @@ final class UpdatesCoordinator {
 
     // MARK: Launch guard
 
-    private func willLaunch(_ update: LipSyncLaunchedUpdate) {
+    private func willLaunch(_ update: LipSyncLaunchedUpdate, generation: Int) {
+        self.generation = generation
         // UIKit reports .background until the first scene connects, so track it here.
         guardian.launch(id: update.id, embedded: update.embedded, foreground: !away)
         save()
@@ -173,12 +191,13 @@ final class UpdatesCoordinator {
         UpdatesStatusBox.shared.set(snapshot)
     }
 
-    func markHealthy() {
+    func markHealthy(generation: Int) {
+        guard generation == self.generation else { return }
         guardian.markHealthy()
     }
 
-    func reportFatal(_ message: String) {
-        guard snapshot.enabled else { return }
+    func reportFatal(_ message: String, generation: Int) {
+        guard snapshot.enabled, generation == self.generation, !guardian.failed else { return }
         // Messages can contain private text, so keep them out of public logs.
         Self.log.error("Fatal error in \(self.guardian.current ?? "?", privacy: .public): \(message, privacy: .private)")
         perform(guardian.fail())
@@ -195,11 +214,14 @@ final class UpdatesCoordinator {
             save()
             perform(action)
         }
-        if pending, !relaunching, !LipSyncCore.isBusy, state == .active {
-            if urgent || (applyWindow.map { Date() < $0 } ?? false) {
-                Task { await applyNow() }
-            }
-        }
+        applyIfDue()
+    }
+
+    private func applyIfDue() {
+        guard urgent || applyOnReturn, UIApplication.shared.applicationState == .active else { return }
+        // One chance per return, so an update never interrupts later use.
+        applyOnReturn = false
+        if pending, !relaunching, !LipSyncCore.isBusy { Task { await applyNow() } }
     }
 
     private func perform(_ action: LaunchGuard.Action) {
@@ -211,6 +233,8 @@ final class UpdatesCoordinator {
             Self.log.error("Quarantined \(id, privacy: .public)")
             bridge.quarantine(id)
             Task {
+                // One failure often raises several errors. Let them arrive before the next launch.
+                try? await Task.sleep(for: .milliseconds(500))
                 if !(await relaunch()) { showFallback() }
             }
         case .fallback:
@@ -287,7 +311,7 @@ final class UpdatesCoordinator {
         refresh()
         guard pending else { return false }
         urgent = false
-        applyWindow = nil
+        applyOnReturn = false
         return await relaunch()
     }
 
@@ -305,7 +329,7 @@ final class UpdatesCoordinator {
         guardian.enteredBackground()
         save()
         schedule.backgrounded = Date()
-        applyWindow = nil
+        applyOnReturn = false
     }
 
     private func enteringForeground() {
@@ -315,8 +339,7 @@ final class UpdatesCoordinator {
         lastTick = ProcessInfo.processInfo.systemUptime
         refresh()
         let now = Date()
-        // Allow a moment for the app to become active.
-        if schedule.returned(now: now), pending { applyWindow = now.addingTimeInterval(3) }
+        applyOnReturn = schedule.returned(now: now) && pending
         if schedule.shouldCheck(now: now) { Task { await check() } }
     }
 

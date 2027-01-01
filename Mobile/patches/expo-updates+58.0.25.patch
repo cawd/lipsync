@@ -502,6 +502,21 @@ index ca52648..4a9439d 100644
  
      delegate?.startupProcedureDidLaunch(self)
    }
+diff --git a/node_modules/expo-updates/ios/EXUpdates/SelectionPolicy/ReaperSelectionPolicyFilterAware.swift b/node_modules/expo-updates/ios/EXUpdates/SelectionPolicy/ReaperSelectionPolicyFilterAware.swift
+index 1d97809..46e6763 100644
+--- a/node_modules/expo-updates/ios/EXUpdates/SelectionPolicy/ReaperSelectionPolicyFilterAware.swift
++++ b/node_modules/expo-updates/ios/EXUpdates/SelectionPolicy/ReaperSelectionPolicyFilterAware.swift
+@@ -61,7 +61,9 @@ public final class ReaperSelectionPolicyFilterAware: NSObject, ReaperSelectionPo
+ 
+     // Embedded rows from previous binaries cannot be launched and must not occupy fallback slots.
+     let launchableOlderUpdates = olderUpdates.filter {
+-      $0.status != .StatusEmbedded || $0.updateId == embeddedUpdateId
++      ($0.status != .StatusEmbedded || $0.updateId == embeddedUpdateId) &&
++        // LipSync: quarantined updates must not push out a working fallback.
++        !LipSyncOTA.isQuarantined($0.updateId)
+     }
+     let maxOlderUpdatesToKeep = maxUpdatesToKeep - 1
+     let matchingUpdatesToKeep = launchableOlderUpdates
 diff --git a/node_modules/expo-updates/ios/lipsync-check.sh b/node_modules/expo-updates/ios/lipsync-check.sh
 new file mode 100644
 index 0000000..ff4ebe1

@@ -104,9 +104,9 @@ When upgrading `expo-updates`, recreate `Mobile/patches/expo-updates+<version>.p
 ## How updates reach the phone
 
 - The app checks at launch without waiting, and again on returning to the foreground if 15 minutes have passed.
-- A downloaded update applies on the next cold start, or on return after 30 seconds or more in the background. It never applies during a reading or pairing.
+- A downloaded update applies on the next cold start, or on return after 30 seconds or more in the background. If a reading or pairing is in progress, it waits for a later return or cold start.
 - If the Mac says the phone needs an update, the app checks at once and applies what it finds.
-- The phone keeps three updates and leaves them out of backups.
+- The phone keeps three working updates and leaves them out of backups.
 
 ## Rollback
 
@@ -196,3 +196,7 @@ xcrun simctl spawn booted log stream --predicate 'subsystem == "LipSync" AND cat
 ```
 
 `scripts/ota self-test` runs the publisher tests. They need no dependencies, secrets or network.
+
+`sh Mobile/ota/native-test/run.sh` tests the launch guard rules on a Mac, and `scripts/ci/mac-tests.sh` includes it.
+
+`Mobile/ota/native-test/e2e.sh` builds a Release simulator app with a stand-in interface and runs the whole flow against a local server: applying updates, rejecting each fault, rolling back by hand and after crashes, and recovering from a broken embedded bundle. It replaces `Mobile/ios/` and keeps its files in `.build/ota-e2e/`.

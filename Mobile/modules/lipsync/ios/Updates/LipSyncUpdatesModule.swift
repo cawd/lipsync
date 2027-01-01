@@ -28,11 +28,13 @@ public final class LipSyncUpdatesModule: Module {
             UpdatesStatusBox.shared.snapshot.dictionary
         }
         Function("markHealthy") {
-            DispatchQueue.main.async { UpdatesCoordinator.shared.markHealthy() }
+            let generation = LaunchGeneration.shared.current
+            DispatchQueue.main.async { UpdatesCoordinator.shared.markHealthy(generation: generation) }
         }
         Function("reportFatal") { (message: String) in
             let message = String(message.prefix(2000))
-            DispatchQueue.main.async { UpdatesCoordinator.shared.reportFatal(message) }
+            let generation = LaunchGeneration.shared.current
+            DispatchQueue.main.async { UpdatesCoordinator.shared.reportFatal(message, generation: generation) }
         }
         AsyncFunction("check") { (promise: Promise) in
             Task { @MainActor in
