@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, useWindowDimensions, View, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { easeInOut } from '../motion/animation';
-import { useEnvironment } from '../state/environment';
+import { useEnvironment, useTypeSize } from '../state/environment';
 import { header } from '../state/model';
 import { useReading, useSession, useSnapshot } from '../state/session';
-import { theme } from '../theme';
+import { fontSize, theme, type SymbolSpec } from '../theme';
 import { NativeMenu } from './NativeMenu';
-import { FittedLabel, Icon } from './primitives';
+import { hidden, Icon, Label } from './primitives';
 
 export function ConnectionHeader({ style }: { style?: StyleProp<ViewStyle> }) {
   const snapshot = useSnapshot();
@@ -34,11 +34,29 @@ export function ConnectionHeader({ style }: { style?: StyleProp<ViewStyle> }) {
   const fade = useAnimatedStyle(() => ({ opacity: opacity.value }));
 
   const connect = model.kind === 'connect';
+  const gap = connect ? s.connectIconGap : s.iconGap;
+
+  // Text measured inside a native menu can report a spurious second line and
+  // end up above the icons. Measure it outside the menu and fix its width.
+  const typeSize = useTypeSize();
+  const mac: SymbolSpec = theme.symbols.mac;
+  const iconWidth = model.icon ? (mac.size ?? fontSize(theme.fonts.status, typeSize)) * mac.width + gap : 0;
+  const room = Math.max(0, maxWidth - 2 * s.innerPadding - iconWidth);
+  const measureKey = `${model.title}|${room}|${typeSize}`;
+  const [measured, setMeasured] = useState<{ key: string; width: number; lines: number } | null>(null);
+  const fit = measured?.key === measureKey ? measured : null;
+
   const label = (
     <View style={[styles.label, { maxWidth }]} collapsable={false}>
-      <View style={[styles.row, { gap: connect ? theme.status.connectIconGap : theme.status.iconGap }]}>
+      <View style={[styles.row, { gap }]}>
         {model.icon && <Icon name="mac" font="status" color={color} />}
-        <FittedLabel font="status" color={color} style={styles.text} limit={maxWidth}>{model.title}</FittedLabel>
+        <Label
+          font="status" color={color}
+          numberOfLines={fit?.lines === 1 ? 1 : undefined}
+          style={fit ? { width: fit.width } : styles.text}
+        >
+          {model.title}
+        </Label>
       </View>
       {model.kind === 'menu' && (
         <View style={styles.chevron}><Icon name="menu" /></View>
@@ -52,6 +70,22 @@ export function ConnectionHeader({ style }: { style?: StyleProp<ViewStyle> }) {
       pointerEvents={model.kind === 'label' ? 'none' : 'box-none'}
       onLayout={({ nativeEvent }) => setAvailable(nativeEvent.layout.width)}
     >
+      {model.kind !== 'none' && (
+        <View style={[styles.measure, { width: Math.max(0, room - slack) }]} pointerEvents="none" {...hidden}>
+          <Label
+            key={measureKey}
+            testID="status-measure"
+            font="status"
+            onTextLayout={({ nativeEvent: { lines } }) => {
+              if (!lines?.length) return;
+              const width = Math.min(room, Math.ceil(Math.max(...lines.map((l) => l.width))) + slack);
+              setMeasured({ key: measureKey, width, lines: lines.length });
+            }}
+          >
+            {model.title}
+          </Label>
+        </View>
+      )}
       <Animated.View style={[styles.inner, fade]}>
         {model.kind === 'none' ? null : model.kind === 'label' ? (
           <View accessible accessibilityRole="text" accessibilityLabel={model.accessibilityLabel} testID="status">{label}</View>
@@ -89,11 +123,13 @@ export function ConnectionHeader({ style }: { style?: StyleProp<ViewStyle> }) {
 }
 
 const s = theme.status;
+const slack = 2;
 const styles = StyleSheet.create({
   outer: { alignSelf: 'stretch', alignItems: 'center', paddingHorizontal: s.outerPadding },
   inner: { maxWidth: '100%', minHeight: s.minHeight, justifyContent: 'center' },
   label: { minHeight: s.minHeight, paddingHorizontal: s.innerPadding, justifyContent: 'center' },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   text: { flexShrink: 1 },
+  measure: { position: 'absolute', top: 0, left: 0, opacity: 0, alignItems: 'flex-start' },
   chevron: { position: 'absolute', right: s.chevronInset, top: 0, bottom: 0, justifyContent: 'center' },
 });
