@@ -88,9 +88,9 @@ private struct ConsentScreen: View {
                     .lineLimit(1).minimumScaleFactor(0.35)
                     .accessibilityLabel("Code \(prompt.code.map(String.init).joined(separator: " "))")
             }
-            Text("Share face motion and images while reading or previewing."
-                 + (replaces ? " Replaces your old Mac." : ""))
+            Text(verbatim: BridgeDisclosure.text(replaces: replaces))
                 .font(.footnote)
+                .accessibilityLabel(BridgeDisclosure.spoken(replaces: replaces))
             VStack(spacing: 4) {
                 Button { if armed { allow() } } label: {
                     Text("Allow Lip Reading").font(.body.weight(.semibold))
