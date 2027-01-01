@@ -279,6 +279,7 @@ final class PhoneStream: Sendable {
         var outbox: ScriptChannel.Outbox?
         var pumping = false
         var writing = false
+        var blocked = false
         var credit = 4.0
         var credited = 0.0
         var latest: FaceFrame?
@@ -345,6 +346,9 @@ final class PhoneStream: Sendable {
         enqueue { $0.enqueue(message: payload) }
     }
 
+    /// Whether a message of about `bytes` would be queued now.
+    func admitsChannel(_ bytes: Int) -> Bool { session.withLock { $0.outbox?.admits(bytes) == true } }
+
     /// The newest camera frame, kept only while observers are attached.
     func latestFrame() -> FaceFrame? { session.withLock { $0.latest } }
 
@@ -400,13 +404,15 @@ final class PhoneStream: Sendable {
     private enum Pace { case idle, wait(Double), send(Data) }
 
     /// Releases channel records one at a time and only between samples.
-    /// The Mac's inbox holds 128 records, so bursts stay short.
+    /// The window keeps a stalled link or a busy Mac from collecting more
+    /// than a few of them in the Mac's inbox.
     private func pump(_ peer: NWConnection) {
         let now = ScriptChannel.now
         let pace = session.withLock { state -> Pace in
             guard state.peer === peer, !state.writing else { return .idle }
             guard state.outbox?.isEmpty == false else { state.pumping = false; return .idle }
-            let spacing = 0.02
+            guard state.outbox?.windowOpen == true else { state.blocked = true; return .idle }
+            let spacing = state.hold == nil ? 0.02 : 0.04
             let limit = state.hold == nil ? 4.0 : 1.0
             state.credit = min(limit, state.credit + (now - state.credited) / spacing)
             state.credited = now
@@ -815,7 +821,14 @@ final class PhoneStream: Sendable {
             onNotice(settings.shownNotice)
             observer?.onSettings(settings)
         case let .unknown(tag, body):
-            if ScriptChannel.carries(tag), session.withLock({ $0.outbox != nil }) {
+            if tag == ScriptChannel.tag, let total = ScriptChannel.receiptTotal(body) {
+                let resume = session.withLock { state in
+                    guard state.outbox?.confirm(total) == true, state.blocked else { return false }
+                    state.blocked = false
+                    return true
+                }
+                if resume { pump(peer) }
+            } else if ScriptChannel.carries(tag), session.withLock({ $0.outbox != nil }) {
                 observer?.onExtension(tag, body)
             }
         case .ready:

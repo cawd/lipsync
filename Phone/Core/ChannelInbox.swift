@@ -75,10 +75,55 @@ enum ChannelRaw {
     static let tags = 201...255
     static let maxBytes = 8 * 1024
 
+    static func plausible(tag: Double, base64: String) -> Bool {
+        guard let whole = Int(exactly: tag), tags.contains(whole) else { return false }
+        return base64.utf8.count <= (maxBytes + 2) / 3 * 4
+    }
+
     static func decode(tag: Double, base64: String) -> (tag: UInt8, body: Data)? {
-        guard let whole = Int(exactly: tag), tags.contains(whole),
-              base64.utf8.count <= (maxBytes + 2) / 3 * 4,
+        guard plausible(tag: tag, base64: base64), let whole = Int(exactly: tag),
               let body = Data(base64Encoded: base64), body.count <= maxBytes else { return nil }
         return (UInt8(whole), body)
     }
+}
+
+/// Bounds sends that wait to be encoded.
+struct ChannelSendGate {
+    static let maxCalls = 128
+    static let maxBytes = 1024 * 1024
+    static let maxTopicBytes = 256
+    private(set) var calls = 0
+    private(set) var bytes = 0
+
+    mutating func enter(_ size: Int) -> Bool {
+        guard calls < Self.maxCalls, bytes + size <= Self.maxBytes else { return false }
+        calls += 1
+        bytes += size
+        return true
+    }
+
+    mutating func leave(_ size: Int) {
+        calls -= 1
+        bytes -= size
+    }
+}
+
+/// Keeps only the newest value while one delivery is scheduled.
+struct ChannelLatest<Value> {
+    private var value: Value?
+    private var scheduled = false
+
+    /// True when the caller must schedule a delivery.
+    mutating func put(_ next: Value) -> Bool {
+        value = next
+        defer { scheduled = true }
+        return !scheduled
+    }
+
+    mutating func take() -> Value? {
+        defer { value = nil; scheduled = false }
+        return value
+    }
+
+    mutating func reset() { value = nil; scheduled = false }
 }

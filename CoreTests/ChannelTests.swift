@@ -45,6 +45,28 @@ struct ChannelTests {
         #expect(ChannelRaw.decode(tag: 201, base64: Data(count: 8193).base64EncodedString()) == nil)
     }
 
+    @Test func sendGateIsBounded() {
+        var gate = ChannelSendGate()
+        for _ in 0..<ChannelSendGate.maxCalls { #expect(now(gate.enter(10))) }
+        #expect(!now(gate.enter(10)))
+        gate.leave(10)
+        #expect(now(gate.enter(10)))
+        var heavy = ChannelSendGate()
+        for _ in 0..<4 { #expect(now(heavy.enter(256 * 1024))) }
+        #expect(!now(heavy.enter(1)))
+        #expect(!ChannelRaw.plausible(tag: 201, base64: String(repeating: "A", count: 20_000)))
+    }
+
+    @Test func latestValueWins() {
+        var latest = ChannelLatest<Int>()
+        #expect(now(latest.put(1)))
+        #expect(!now(latest.put(2)))
+        #expect(now(latest.take()) == 2)
+        #expect(now(latest.put(3)))
+        latest.reset()
+        #expect(now(latest.take()) == nil)
+    }
+
     @Test func motionOptions() throws {
         let plain = try #require(ChannelMotionOptions())
         #expect(plain.rate == 15 && !plain.needsFasterFrames && plain.select(["jawOpen": 1]) == nil)

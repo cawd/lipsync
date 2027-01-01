@@ -35,10 +35,49 @@ private final class PhoneSide: Sendable {
             self.sessions.withLock { $0.append(agreement) }
         }, onExtension: { tag, body in
             guard tag == ScriptChannel.tag else { return self.raw.withLock { $0.append((tag, body)) } }
-            if let payload = self.inbox.withLock({ $0.receive(body) }), let message = ScriptChannel.decode(payload) {
-                self.messages.withLock { $0.append(message) }
+            for payload in self.inbox.withLock({ $0.receiveAll(body) }) {
+                if let message = ScriptChannel.decode(payload) { self.messages.withLock { $0.append(message) } }
             }
         }, onEvent: { event in self.events.withLock { $0.append(event) } })
+    }
+}
+
+/// A slow link in front of the Mac: records cross one at a time in each
+/// direction, and the Mac side can be held back.
+@MainActor private final class SlowLink: ReadingReceiver {
+    var transport: NearbyReceiver!
+    weak var session: ReadingSession?
+    var delay = Duration.zero
+    var held = false
+    private var up = [Data](), down = [Data]()
+    private(set) var peak = 0
+    private var draining = false
+
+    func sendControl(_ packet: Data) -> Bool {
+        if delay == .zero && down.isEmpty { return transport.sendControl(packet) }
+        down.append(packet)
+        drain()
+        return true
+    }
+    func resetConnection() { transport.resetConnection() }
+    func arrive(_ record: Data) {
+        up.append(record)
+        peak = max(peak, up.count)
+        drain()
+    }
+    func resetPeak() { peak = up.count }
+
+    private func drain() {
+        guard !draining else { return }
+        draining = true
+        Task {
+            while !up.isEmpty || !down.isEmpty {
+                if delay > .zero || held { try? await Task.sleep(for: max(delay, .milliseconds(1))) }
+                if !down.isEmpty { _ = transport.sendControl(down.removeFirst()) }
+                if !held, !up.isEmpty { session?.receive(up.removeFirst()) }
+            }
+            draining = false
+        }
     }
 }
 
@@ -148,7 +187,17 @@ private final class PhoneSide: Sendable {
         try await wait(seconds: 12) { heardRaw.count == flood + 1 }
         precondition(session.phase == .ready)
 
-        // A continuous reading under channel load in both directions.
+        // A continuous reading under channel load in both directions,
+        // with tracking at the camera's 60 Hz.
+        let tracking = Task.detached {
+            while !Task.isCancelled {
+                phone.send(FaceFrame(timestamp: ScriptChannel.now - clock + 1, isTracked: true,
+                                     pose: matrix_identity_float4x4, shapes: ["fitGeneration": 1, "jawOpen": 0.5],
+                                     vertices: [.zero, .zero, .zero], indices: [0, 1, 2]))
+                try? await Task.sleep(for: .microseconds(16_667))
+            }
+        }
+        defer { tracking.cancel() }
         try await wait { phone.send(face()); return session.canStart }
         precondition(session.toggleIndicator())
         try await wait { phone.visualRequest() != nil }
@@ -156,23 +205,39 @@ private final class PhoneSide: Sendable {
         let crop = Data(repeating: 3, count: ReadingWire.cropBytes)
         let load = ChannelJSON.string(String(repeating: "x", count: 1000))
         let before = heard.count
-        let start = ScriptChannel.now
         let total = 100
-        var worstLag = 0
-        for n in 0..<total {
-            let due = start + Double(n) * 0.04
-            let pause = due - ScriptChannel.now
-            if pause > 0 { try await Task.sleep(for: .seconds(pause)) }
-            let frame = face()
-            phone.send(frame)
-            phone.sendVisual(token, frame.timestamp, UInt16.max, crop)
-            _ = phone.sendChannel(ScriptChannel.encode(topic: "load", data: load)!)
-            session.sendToPhone(topic: "load", data: load)
-            worstLag = max(worstLag, n + 1 - session.frameCount)
+        let small = ScriptChannel.encode(topic: "load", data: load)!
+        let capture = Task.detached {
+            let start = ScriptChannel.now
+            var accepted = 0
+            for n in 0..<total {
+                let pause = start + Double(n) * 0.04 - ScriptChannel.now
+                if pause > 0 { try? await Task.sleep(for: .seconds(pause)) }
+                phone.sendVisual(token, start - clock + 1 + Double(n) * 0.04, UInt16.max, crop)
+                for _ in 0..<2 where phone.sendChannel(small) { accepted += 1 }
+                _ = phone.sendExtension(tag: 241, body: Data([1]))
+            }
+            return accepted
         }
-        try await wait { session.frameCount == total }
+        let began = ScriptChannel.now
+        var worstLag = 0
+        var stalled = false
+        while session.frameCount < total {
+            precondition(ScriptChannel.now - began < 10 && session.phase == .recording, "Reading failed under load")
+            session.sendToPhone(topic: "load", data: load)
+            let elapsed = ScriptChannel.now - began
+            if !stalled && elapsed > 1.5 {
+                stalled = true
+                usleep(800_000) // A busy main thread in the middle of the reading.
+                try await Task.sleep(for: .milliseconds(200))
+                continue
+            }
+            worstLag = max(worstLag, min(total, Int(elapsed / 0.04)) - session.frameCount)
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        let accepted = await capture.value
         precondition(session.phase == .recording && worstLag < 15, "Samples lagged by \(worstLag)")
-        precondition(heard.count > before)
+        try await wait { heard.count == before + accepted }
         precondition(session.toggleIndicator())
         try await wait { side.state.withLock { $0 == .reading(sharing: false) } }
         precondition(session.history.first?.text == "Finished")
@@ -183,7 +248,8 @@ private final class PhoneSide: Sendable {
             if case let .stats(_, samples, dropped, _) = event { (samples, dropped) } else { nil }
         }
         precondition(counted.last! == (total, 0))
-        print("A continuous reading kept every sample under channel load")
+        print("A continuous reading kept every sample under channel load and a main-thread stall")
+        tracking.cancel()
 
         viewer.previewRequested = true
         try await wait { side.events.withLock { $0.contains(.preview(true)) } }
@@ -191,7 +257,77 @@ private final class PhoneSide: Sendable {
         try await disconnect(phone)
         precondition(!session.hasScriptChannel && !session.sendToPhone(topic: "late", data: 1))
         precondition(side.sessions.withLock { $0.last! == nil })
+        viewer.stop()
+        try await checkSlowLink(store: macStore, phoneStore: phoneStore)
         print("Script channel checks passed")
+    }
+
+    @MainActor private static func checkSlowLink(store: TestPairingStore, phoneStore: TestPairingStore) async throws {
+        let session = ReadingSession(pairingStore: store)
+        let link = SlowLink()
+        link.session = session
+        let (records, sink) = AsyncStream<Data>.makeStream()
+        link.transport = NearbyReceiver(onState: { _ in }, onReading: { sink.yield($0) })
+        let pump = Task { @MainActor in for await record in records { link.arrive(record) } }
+        defer { pump.cancel(); link.transport.stop() }
+        session.receiver = link
+        session.nearby = true
+        var heard = 0
+        session.onPhoneRaw = { _, _ in heard += 1 }
+        session.onPhoneMessage = { _, _ in heard += 1 }
+        let side = PhoneSide()
+        let phone = PhoneStream(pairingStore: phoneStore, limiter: PairingLimiter()) { status in
+            side.state.withLock { $0 = status }
+        } onCaption: { _ in }
+        phone.attach(side.hooks([]))
+        defer { phone.stop() }
+        func wait(_ line: Int = #line, until condition: () -> Bool) async throws {
+            let end = ContinuousClock.now + .seconds(15)
+            while !condition() {
+                precondition(ContinuousClock.now < end, "Timeout at \(line): \(session.phase)")
+                try await Task.sleep(for: .milliseconds(5))
+            }
+        }
+        phone.start(nearby: true)
+        try await wait { side.state.withLock { $0 == .listening } }
+        link.transport.start()
+        try await wait { if case .restoring = side.state.withLock({ $0 }) { true } else { false } }
+        guard case .restoring(let request) = side.state.withLock({ $0 }) else { fatalError() }
+        phone.resume(request)
+        try await wait { session.phase == .ready && side.state.withLock { $0 == .reading(sharing: false) } }
+
+        // Records pile up in front of the Mac only up to the window.
+        link.held = true
+        link.resetPeak()
+        for _ in 0..<200 { precondition(phone.sendExtension(tag: 220, body: Data(count: 64))) }
+        try await Task.sleep(for: .milliseconds(800))
+        precondition(link.peak == ScriptChannel.window, "\(link.peak) records waited")
+        link.delay = .milliseconds(4)
+        link.held = false
+        try await wait { heard == 200 }
+        precondition(link.peak <= ScriptChannel.window)
+
+        // A reading over the slow link while batched messages flow.
+        session.trackGeneration(1)
+        session.pressShortcut()
+        try await wait { phone.visualRequest() != nil }
+        let token = phone.visualRequest()!
+        link.delay = .milliseconds(8)
+        let small = ScriptChannel.encode(topic: "tick", data: ["v": 1])!
+        let start = ScriptChannel.now
+        for n in 0..<50 {
+            let pause = start + Double(n) * 0.04 - ScriptChannel.now
+            if pause > 0 { try await Task.sleep(for: .seconds(pause)) }
+            phone.sendVisual(token, 10 + Double(n) * 0.04, 1, Data(count: ReadingWire.cropBytes))
+            for _ in 0..<4 { precondition(phone.sendChannel(small)) }
+        }
+        try await wait { session.frameCount == 50 }
+        precondition(session.phase == .recording)
+        try await wait { heard == 400 }
+        phone.stopReading()
+        try await wait { session.history.count == 1 }
+        session.disable()
+        print("The window held on a slow link and batched messages all arrived")
     }
 }
 #endif

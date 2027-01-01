@@ -16,6 +16,8 @@ struct DataValue: AnyArgument, Sendable {
         case indices([UInt16])
         /// `{ topic, data }` from validated JSON text.
         case message(topic: String, json: String)
+        /// Resolved on the JS thread just before delivery. Nil drops the event.
+        case deferred(@Sendable () -> Content?)
     }
     let content: Content
 
@@ -67,6 +69,9 @@ extension DataValue.Content {
             return object.asValue()
         case .floats(let values): return try Self.typed("Float32Array", values, in: runtime)
         case .indices(let values): return try Self.typed("Uint16Array", values, in: runtime)
+        case .deferred(let resolve):
+            guard let content = resolve() else { throw invalidDataArgument("Dropped") }
+            return try content.build(in: runtime)
         case let .message(topic, json):
             let parse = try runtime.global().getPropertyAsObject("JSON").getPropertyAsFunction("parse")
             let object = runtime.createObject()

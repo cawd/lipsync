@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import LipSyncCore
 
@@ -180,6 +181,121 @@ struct ScriptChannelTests {
         var last: ScriptChannel.Outbox.Record?
         while let next = outbox.next() { last = next }
         #expect(last?.tag == 201)
+    }
+
+    @Test func boundsJSONBeforeParsing() throws {
+        func list(_ n: Int) -> ChannelJSON { .array(Array(repeating: .number(1), count: n - 1)) }
+        let full = try #require(ScriptChannel.encode(topic: "t", data: list(ChannelJSON.maxValues)))
+        #expect(ScriptChannel.decode(full) != nil)
+        #expect(ScriptChannel.encode(topic: "t", data: list(ChannelJSON.maxValues + 1)) == nil)
+        let over = #"{"topic":"t","data":["# + Array(repeating: "1", count: ChannelJSON.maxValues).joined(separator: ",") + "]}"
+        #expect(!ScriptChannel.isBounded(Data(over.utf8), envelope: true))
+
+        // Keys and punctuation inside strings don't count.
+        var fields = [String: ChannelJSON]()
+        for n in 0..<12_000 { fields["k\(n)"] = n % 2 == 0 ? "[{\":," : "\\" }
+        fields["rest"] = list(ChannelJSON.maxValues - 12_001)
+        let keyed = try #require(ScriptChannel.encode(topic: "t", data: .object(fields)))
+        #expect(ScriptChannel.decode(keyed)?.data == .object(fields))
+        #expect(ScriptChannel.encode(topic: "t", json: ScriptChannel.text(.object(fields))!) == keyed)
+
+        var deep: ChannelJSON = []
+        for _ in 0..<ChannelJSON.maxDepth { deep = [deep] }
+        let nested = try #require(ScriptChannel.encode(topic: "t", data: deep))
+        #expect(ScriptChannel.decode(nested)?.data == deep)
+        #expect(ScriptChannel.encode(topic: "t", json: ScriptChannel.text(deep)!) == nested)
+        let deeper = #"{"topic":"t","data":"# + String(repeating: "[", count: 66) + String(repeating: "]", count: 66) + "}"
+        #expect(!ScriptChannel.isBounded(Data(deeper.utf8), envelope: true))
+    }
+
+    @Test func batchesSmallMessages() throws {
+        var outbox = ScriptChannel.Outbox()
+        let payloads = (0..<100).map { message(100 + $0) }
+        for payload in payloads { #expect(now(outbox.enqueue(message: payload, now: 0))) }
+        #expect(now(outbox.enqueue(tag: 210, body: Data([1]), now: 0)))
+        let large = message(20_000)
+        #expect(now(outbox.enqueue(message: large, now: 0)))
+        var inbox = ScriptChannel.Reassembler()
+        var got = [Data](), records = [ScriptChannel.Outbox.Record]()
+        while let record = outbox.next() {
+            records.append(record)
+            #expect(record.body.count <= ReadingWire.maxExtensionBytes)
+            if record.tag == 200 { got += inbox.receiveAll(record.body, now: 0) }
+        }
+        #expect(got == payloads + [large])
+        #expect(records.count == 6 && records[2].tag == 210)
+
+        let batch = records[0].body
+        #expect(now(inbox.receiveAll(batch.dropLast(), now: 0)).isEmpty)
+        #expect(now(inbox.receiveAll(batch + Data([0]), now: 0)).isEmpty)
+        #expect(now(inbox.receiveAll(ScriptChannel.chunk(id: 0, index: 0, count: 65, Data([1, 0, 1]), kind: .batch),
+                                     now: 0)).isEmpty)
+    }
+
+    @Test func windowWaitsForReceipts() {
+        var outbox = ScriptChannel.Outbox()
+        #expect(!now(outbox.enqueue(tag: 200, body: ScriptChannel.receipt(1), now: 0)))
+        for _ in 0..<40 { _ = outbox.enqueue(tag: 201, body: Data(), now: 0) }
+        for _ in 0..<ScriptChannel.window { #expect(outbox.windowOpen); _ = outbox.next() }
+        #expect(!outbox.windowOpen)
+        #expect(!now(outbox.confirm(0)) && !now(outbox.confirm(17)))
+        #expect(ScriptChannel.receiptTotal(ScriptChannel.receipt(8)) == 8)
+        #expect(ScriptChannel.receiptTotal(ScriptChannel.receipt(8) + Data([0])) == nil)
+        #expect(now(outbox.confirm(8)) && outbox.windowOpen && outbox.unconfirmed == 8)
+    }
+
+    private final class Sink: Sendable {
+        let held = Mutex([(ScriptChannel.Incoming, ScriptChannel.Receiver<ScriptChannel.Incoming>.Ticket)]())
+        let release: Bool
+        init(release: Bool) { self.release = release }
+        func receiver() -> ScriptChannel.Receiver<ScriptChannel.Incoming> {
+            .init(prepare: { $0 }) { incoming, ticket in
+                self.held.withLock { $0.append((incoming, ticket)) }
+                if self.release { ticket.finish() }
+            }
+        }
+        var count: Int { held.withLock { $0.count } }
+    }
+
+    private func settle(_ done: () -> Bool) async throws {
+        for _ in 0..<400 where !done() { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(done())
+    }
+
+    @Test func receiverKeepsOrderAndBoundsBacklog() async throws {
+        typealias Receiver = ScriptChannel.Receiver<ScriptChannel.Incoming>
+        let sink = Sink(release: false)
+        let receiver = sink.receiver()
+        receiver.receive(tag: 200, body: Data([9]), now: 0)
+        receiver.receive(tag: 200, body: ScriptChannel.chunk(id: 0, index: 0, count: 1, Data("x".utf8)), now: 0)
+        receiver.receive(tag: 200, body: ScriptChannel.chunk(id: 1, index: 0, count: 1, message(50)), now: 0)
+        for _ in 0..<400 { receiver.receive(tag: 201, body: Data([1]), now: 0) }
+        try await settle { sink.count >= Receiver.maxBacklog - 1 }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(sink.count <= Receiver.maxBacklog && receiver.backlog == sink.count)
+        guard case .message = sink.held.withLock({ $0[0].0 }) else { Issue.record("Out of order"); return }
+        let ticket = sink.held.withLock { $0[0].1 }
+        let before = receiver.backlog
+        ticket.finish(); ticket.finish()
+        #expect(receiver.backlog == before - 1)
+        receiver.close()
+        #expect(!ticket.isCurrent)
+        receiver.receive(tag: 201, body: Data(), now: 0)
+        #expect(receiver.backlog == before - 1)
+    }
+
+    @Test func receiverLimitsTheRate() async throws {
+        let sink = Sink(release: true)
+        let receiver = sink.receiver()
+        let parts = try #require(ScriptChannel.chunks(message(ScriptChannel.maxMessageBytes), id: 0))
+        for round in 1...2 {
+            for part in parts { receiver.receive(tag: 200, body: part, now: 0) }
+            try await settle { sink.count == round && receiver.backlog == 0 }
+        }
+        for part in parts { receiver.receive(tag: 200, body: part, now: 0) }
+        #expect(receiver.backlog == 0)
+        for part in parts { receiver.receive(tag: 200, body: part, now: 2) }
+        try await settle { sink.count == 3 }
     }
 
     // MARK: Frozen
