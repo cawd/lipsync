@@ -53,8 +53,8 @@ final class CoreController {
         on(UIApplication.didBecomeActiveNotification) { $0.becameActive() }
         on(UIApplication.willResignActiveNotification) { $0.becameInactive() }
         on(UIApplication.didEnterBackgroundNotification) { $0.enteredBackground() }
-        on(UIWindow.didBecomeKeyNotification) { $0.touches.attachToWindows() }
-        on(UIWindow.didBecomeVisibleNotification) { $0.touches.attachToWindows() }
+        on(UIWindow.didBecomeKeyNotification) { ConsentWindow.darkenOthers(); $0.touches.attachToWindows() }
+        on(UIWindow.didBecomeVisibleNotification) { ConsentWindow.darkenOthers(); $0.touches.attachToWindows() }
         touches.onAllReleased = { [unowned self] in touchesReleased() }
         if UIApplication.shared.applicationState == .active { becameActive() }
         observe()
