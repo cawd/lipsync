@@ -244,7 +244,7 @@ final class UpdatesCoordinator {
     }
 
     private func showFallback() {
-        LipSyncCore.camera.stop()
+        LipSyncCore.suspend()
         fallback.show(
             retry: { [weak self] in
                 guard let self else { return }

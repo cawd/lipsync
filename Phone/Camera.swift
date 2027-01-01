@@ -383,7 +383,7 @@ final class Camera {
         case "consent", "approved":
             let request = UUID()
             camera.discovering = true
-            camera.link = .compare(PairingPrompt(request: request, macName: "Studio Mac", code: "482915"))
+            camera.link = .compare(PairingPrompt(request: request, macName: "MacBook Pro", code: "482915"))
             if name == "approved" { camera.approval.allow(request, on: camera.link) }
         case "denied": camera.state = .denied
         case "failed": camera.link = .failed(StreamState.pairingTimedOut)

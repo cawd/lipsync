@@ -50,7 +50,7 @@ function useSize() {
   return { size, onLayout };
 }
 
-const disclosure = 'While connected, that Mac knows whether your face is in view. It receives images of your face and lips while you read, and your face’s shape if you open Face preview.';
+const disclosure = 'While connected, that Mac can receive your face’s shape and movements. It receives images of your face and lips only while you read.';
 
 export function makeViews(engine: MockEngine) {
   function ConsentView({ promptId, theme = {}, onHeight, onApproved, style }: ConsentViewProps) {

@@ -87,7 +87,8 @@ export LIPSYNC_CHANNEL=$channel
 if [ "$archive" = 1 ]; then export LIPSYNC_BUILD=${LIPSYNC_BUILD:-$(date +%s)}; fi
 
 cd Mobile
-if [ ! -f node_modules/.package-lock.json ] || [ package-lock.json -nt node_modules/.package-lock.json ]; then
+if [ ! -f node_modules/.package-lock.json ] || [ package-lock.json -nt node_modules/.package-lock.json ] \
+    || [ -n "$(find patches -name '*.patch' -newer node_modules/.package-lock.json 2>/dev/null)" ]; then
     npm ci --no-audit --no-fund
     touch node_modules/.package-lock.json
 fi

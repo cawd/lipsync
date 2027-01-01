@@ -15,8 +15,21 @@ final class Egress: NSObject {
 
     @objc static func install() {
         #if !DEBUG
-        LSEgressHooks.installProtocol(EgressProtocol.self) { policy.allowsWebSocket($0) }
+        LSEgressHooks.installProtocol(
+            EgressProtocol.self,
+            webSocketAllowed: { policy.allowsWebSocket($0) },
+            mediaAllowed: { BridgeEgress().allows($0) },
+            linkAllowed: { url in
+                guard let url, BridgeEgress.isLink(url) else { return false }
+                return interacted()
+            },
+            shareAllowed: { interacted() })
         #endif
+    }
+
+    private static func interacted() -> Bool {
+        if Thread.isMainThread { return MainActor.assumeIsolated { CoreController.shared.interacted } }
+        return DispatchQueue.main.sync { MainActor.assumeIsolated { CoreController.shared.interacted } }
     }
 }
 

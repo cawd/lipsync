@@ -312,7 +312,7 @@ final class CoreController {
 
     // MARK: Commands
 
-    private var interacted: Bool {
+    var interacted: Bool {
         touches.gate.recent(at: now, assistive: TouchObserver.assistive)
     }
 
@@ -463,8 +463,7 @@ final class CoreController {
     }
 
     func open(_ text: String) async -> Bool {
-        guard interacted, text.utf8.count <= 2048, let url = URL(string: text),
-              url.scheme?.lowercased() == "https", url.host() != nil else { return false }
+        guard interacted, let url = URL(string: text), BridgeEgress.isLink(url) else { return false }
         return await UIApplication.shared.open(url)
     }
 

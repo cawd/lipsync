@@ -16,6 +16,11 @@ struct BridgeEgress: Sendable {
         return Self.hosts.contains(host)
     }
 
+    /// Links that may be handed to Safari after a touch.
+    static func isLink(_ url: URL) -> Bool {
+        url.absoluteString.utf8.count <= 2048 && url.scheme?.lowercased() == "https" && url.host() != nil
+    }
+
     func allowsWebSocket(_ url: URL?) -> Bool {
         guard let url, url.scheme?.lowercased() == "wss", let host = url.host()?.lowercased(),
               url.user() == nil, url.port == nil || url.port == 443 else { return false }

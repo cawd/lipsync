@@ -125,6 +125,12 @@ struct BridgeEgressTests {
         #expect(!egress.allowsWebSocket(URL(string: "wss://evil.com/s")))
     }
 
+    @Test func links() {
+        #expect(BridgeEgress.isLink(URL(string: "https://example.com")!))
+        #expect(!BridgeEgress.isLink(URL(string: "tel:123")!))
+        #expect(!BridgeEgress.isLink(URL(string: "http://example.com")!))
+    }
+
     @Test func updatesOnly() {
         let base = "https://github.com/cawd/lipsync-releases/releases/download/ota-release/"
         #expect(ok(base + "a.hbc"))

@@ -12,6 +12,22 @@ scripts/ota status             # see what is live
 
 An update can change screens, copy, layout, gestures, haptics, local storage and the messages the app exchanges with the Mac. New native modules, iOS permissions, capture formats, pairing and crypto, the fixed consent wording, the app icon and new network hosts still need an App Store build.
 
+## Build the app
+
+You need Xcode, Node 22.13 or newer and CocoaPods.
+
+```sh
+scripts/phone                              # LipSync Lab on a connected iPhone, with fast refresh
+scripts/phone --simulator                  # the same in a simulator
+scripts/phone --simulator --standalone     # embed the bundle, as a store build does
+scripts/phone --preview ready              # show a fixed interface state in a simulator
+scripts/phone --release --archive          # App Store archive in .build/phone/release/
+```
+
+Signing and the bundle ID prefix come from `Config/Local.xcconfig` and `Config/release.env`. Interface states are listed in `Mobile/modules/lipsync/src/mock/fixtures.ts`. `--preview native-consent`, `native-paused` and `native-ready` drive the real native views and touch checks instead.
+
+The interface lives in `Mobile/src/`. `Mobile/modules/lipsync/src/contract.ts` describes what native code offers. Run `npm run typecheck` and `npm test` in `Mobile/`.
+
 ## One-time setup
 
 Until setup is done, builds run their embedded bundle with updates off, CI stays green and the update workflow skips with a warning.
@@ -138,12 +154,26 @@ What app code must do:
 - [ ] It never evaluates remote or Mac-supplied strings as code.
 - [ ] It has no hidden switches that change behavior for App Review.
 - [ ] Data it stores can still be read by older versions.
+- [ ] It sends face data only to the paired Mac, and keeps transcripts and face data out of network requests.
 
 ## Network limits
 
-App code can see transcripts and face geometry, so release builds are meant to allow JavaScript network access only over HTTPS to hosts fixed in the binary: `cawd.dev` and `www.cawd.dev`. The limit covers React Native networking, image loading and WebSockets. Debug builds may also reach Metro. Adding a host takes an App Store build. The native updater downloads from GitHub on its own and sends no client id or error text.
+App code can see transcripts and face geometry, so release builds allow JavaScript network access only over HTTPS and secure WebSockets to hosts fixed in the binary: `cawd.dev` and `www.cawd.dev`. Adding a host takes an App Store build. Debug builds are not filtered, so Metro works.
 
-**Known gaps.** Enforcement lives in the native host under `Mobile/modules/lipsync/ios/Core/`. It has not been delivered or verified yet, so treat the limit as unenforced until this paragraph lists the covered paths and any remaining gaps. Before shipping, check `fetch`, `XMLHttpRequest`, WebSocket, `expo/fetch`, `expo-file-system` downloads, `expo-image`, Skia and Lottie remote sources, and redirects. `openURL`, `share` and `copyText` can still carry data out after a user touch.
+`Mobile/modules/lipsync/ios/Core/Egress.swift` and `LSEgressHooks.m` enforce this from process start. The rules are in `Phone/Core/BridgeEgress.swift`.
+
+- Every URL session in the process refuses other hosts, including redirects. This covers `fetch`, `expo/fetch`, `XMLHttpRequest`, worklet networking, `expo-file-system` transfers, `expo-asset`, React Native and `expo-image` images, Skia data and Lottie. Background transfers run in the foreground so the same filter applies.
+- WebSockets and Skia video follow the same host list.
+- `Linking.openURL`, `openURL`, `Share.share` and `share` need a touch within the last second. Links must use HTTPS.
+- The updater may make plain GET requests, without a query string, inside its own `ota-<channel>` release folder and follow GitHub's redirect to its asset hosts. It sends no client id or error text.
+
+**Known gaps.**
+
+- Anything sent to `cawd.dev` leaves the phone, so keep transcripts and face data out of those requests.
+- After a touch, app code can open any HTTPS link or offer text through the share sheet. `copyText` can put text on the clipboard at any time.
+- App code can make GET requests to file names inside the update folder on GitHub.
+- The paired Mac can receive whatever app code sends over the script channel, including face signals and mesh. The consent text says so.
+- The filter hooks system and library entry points. Recheck it when adding a native library or upgrading Expo.
 
 ## Format
 
@@ -185,7 +215,7 @@ scripts/ota status --test
 scripts/ota fault bad-signature        # until `scripts/ota fault none`
 ```
 
-Build a Release version for the simulator with `LIPSYNC_OTA_TEST=1` and `LIPSYNC_CHANNEL=lab` set for both `expo prebuild` and `xcodebuild`. Device builds refuse the local server. State lives in `.build/ota-test/`; change it with `LIPSYNC_OTA_TEST_DIR` and the port (8787) with `LIPSYNC_OTA_TEST_PORT`. Deleting that folder creates new keys, which needs a rebuild.
+Run `LIPSYNC_OTA_TEST=1 scripts/phone --simulator --standalone` to try it. Device builds refuse the local server. State lives in `.build/ota-test/`; change it with `LIPSYNC_OTA_TEST_DIR` and the port (8787) with `LIPSYNC_OTA_TEST_PORT`. Deleting that folder creates new keys, which needs a rebuild.
 
 Faults: `bad-signature`, `unsigned`, `wrong-channel`, `wrong-runtime`, `no-hash`, `tampered-asset`. The server logs `LEAKED` if a request carries an identifying header.
 

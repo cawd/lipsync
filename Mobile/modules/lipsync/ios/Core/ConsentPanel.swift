@@ -69,9 +69,13 @@ final class ConsentPanel: UIView {
     }
 
     func show(_ prompt: PairingPrompt, approved: Bool, replaces: Bool, theme: BridgeConsent.Theme) {
+        // Keeping the text style keeps the leading SwiftUI uses.
         func font(_ style: UIFont.TextStyle, _ weight: UIFont.Weight) -> UIFont {
-            let size = UIFont.preferredFont(forTextStyle: style).pointSize * theme.scale
-            return .systemFont(ofSize: size, weight: weight)
+            let base = UIFont.preferredFont(forTextStyle: style)
+            let size = base.pointSize * theme.scale
+            if weight == .regular { return theme.scale == 1 ? base : base.withSize(size) }
+            let descriptor = base.fontDescriptor.addingAttributes([.traits: [UIFontDescriptor.TraitKey.weight: weight]])
+            return UIFont(descriptor: descriptor, size: size)
         }
         backgroundColor = theme.background.color
         stack.alignment = theme.leading ? .leading : .center
@@ -92,7 +96,7 @@ final class ConsentPanel: UIView {
         instruction.font = font(.subheadline, .regular)
         disclosure.font = font(.footnote, .regular)
         disclosure.textColor = theme.secondary.color
-        disclosure.text = "While connected, that Mac knows whether your face is in view. It receives images of your face and lips while you read, and your face’s shape if you open Face preview."
+        disclosure.text = "While connected, that Mac can receive your face’s shape and movements. It receives images of your face and lips only while you read."
             + (replaces ? " This replaces the Mac you paired before." : "")
 
         if approved {

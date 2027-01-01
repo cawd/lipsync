@@ -57,6 +57,8 @@ export function ConnectionHeader({ style }: { style?: StyleProp<ViewStyle> }) {
           <View accessible accessibilityRole="text" accessibilityLabel={model.accessibilityLabel} testID="status">{label}</View>
         ) : (
           <View
+            // A fresh view per kind, so no accessibility traits carry over.
+            key={model.kind}
             testID="status"
             {...(connect ? {
               accessible: true,
@@ -71,7 +73,6 @@ export function ConnectionHeader({ style }: { style?: StyleProp<ViewStyle> }) {
             } : null)}
           >
             <NativeMenu
-              key={model.kind}
               actions={model.actions}
               onSelect={run}
               onPress={connect ? () => run('resume') : undefined}
