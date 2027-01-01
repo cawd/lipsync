@@ -449,7 +449,8 @@ struct NearbySetupView: View {
                                           removal: .opacity.animation(.easeIn(duration: 0.1))))
                 }
             }
-            .animation(reduceMotion ? SetupMotion.fade : .smooth(duration: 0.3), value: access.openedSettings)
+            // Reduce Motion moves the button at once. The Finder button keeps its own fade.
+            .animation(reduceMotion ? .linear(duration: 0.001) : .smooth(duration: 0.3), value: access.openedSettings)
         case .searching:
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small).scaleEffect(0.85)
