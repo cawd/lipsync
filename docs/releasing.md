@@ -36,19 +36,21 @@ The script compiles the app, bundles the Python and MLX engine, signs everything
 | Workflow | Runs when | Runner |
 | --- | --- | --- |
 | `ci.yml` | Every branch push, and pull requests from forks | Linux |
-| `mac.yml` | Pushes to `main` that touch app, engine or build files; pull requests labeled `mac-build`; manual runs; optional nightly | macOS |
+| `mac.yml` | Nightly when `main` has changed; pull requests labeled `mac-build`; manual runs | macOS |
 | `release.yml` | `vX.Y.Z` tags; manual runs do an unsigned dry run | Linux, then macOS |
 
 `ci.yml` needs no secrets. It checks syntax, configuration, shell scripts, workflows, the website scripts, the build scripts and every engine test that runs without MLX.
 
-By default `mac.yml` runs the Swift and model setup tests and uploads an ad hoc signed DMG as a workflow artifact for seven days. Ad hoc downloads from CI are blocked by Gatekeeper until you allow them in System Settings. To get a Mac build for a pull request, add the `mac-build` label. To build any branch, run `gh workflow run mac.yml --ref BRANCH`.
+Ordinary pushes to `main` use only Linux. `mac.yml` checks once a night at 08:17 UTC and builds only if `main` has moved since its last successful build. A failed build is tried again the next night. Tags still build on a Mac through `release.yml`.
+
+`mac.yml` runs the Swift and model setup tests and uploads an ad hoc signed DMG as a workflow artifact for seven days. Ad hoc downloads from CI are blocked by Gatekeeper until you allow them in System Settings. To get a Mac build for a pull request, add the `mac-build` label. To build any branch, run `gh workflow run mac.yml --ref BRANCH`.
 
 These repository variables adjust CI:
 
 | Variable | Effect |
 | --- | --- |
-| `LIPSYNC_MAC_ON_PUSH=false` | Stop building on every push to `main` |
-| `LIPSYNC_NIGHTLY=true` | Build nightly when `main` has changed |
+| `LIPSYNC_NIGHTLY=false` | Turn off the nightly Mac build |
+| `LIPSYNC_MAC_ON_PUSH=true` | Also build on every push to `main` that touches app, engine or build files |
 | `LIPSYNC_PUBLISH_LAB=true` | Sign, notarize and publish automatic `main` builds to the lab feed |
 | `LIPSYNC_MAC_RUNNER` | Runner label, `xcode-27` by default |
 | `LIPSYNC_XCODE_VERSION` | Xcode version, `27.3` by default |
@@ -143,9 +145,12 @@ Run `gh workflow run mac.yml --ref main -f publish=true`, or set `LIPSYNC_PUBLIS
 ```sh
 xcrun notarytool store-credentials lipsync   # once
 echo LIPSYNC_NOTARY_PROFILE=lipsync >> Config/release.local.env
+echo APPLE_TEAM_ID=YOURTEAMID >> Config/release.local.env
 SPARKLE_PRIVATE_KEY_FILE=/path/to/sparkle.key scripts/release --version 1.0.0
 /usr/bin/python3 scripts/lib/publish.py upload .build/lipsync/release
 ```
+
+The script only picks a Developer ID certificate from `APPLE_TEAM_ID`, or from `DEVELOPMENT_TEAM` in `Config/Local.xcconfig`. With neither set it stops, unless you name a certificate with `--identity`.
 
 `Config/release.local.env` is ignored by Git and overrides `Config/release.env`. Environment variables override both.
 

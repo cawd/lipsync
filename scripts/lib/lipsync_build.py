@@ -500,11 +500,14 @@ def choose_identity(config, kind, requested=""):
         return matches[0]
     if kind == "developer-id":
         team = config.get("APPLE_TEAM_ID") or config.xcconfig.get("DEVELOPMENT_TEAM", "")
+        if not team:
+            # Never guess: the only certificate on this Mac may belong to another team.
+            raise Failure("Set APPLE_TEAM_ID to choose a Developer ID Application identity, "
+                          "or name one with LIPSYNC_SIGN_IDENTITY. See docs/releasing.md.")
         matches = [i for i in available if i[1].startswith("Developer ID Application:")
-                   and (not team or i[1].endswith(f"({team})"))]
+                   and i[1].endswith(f"({team})")]
         if len(matches) != 1:
-            scope = f" for team {team}" if team else ""
-            raise Failure(f"Expected one Developer ID Application identity{scope}, found {len(matches)}. "
+            raise Failure(f"Expected one Developer ID Application identity for team {team}, found {len(matches)}. "
                           "Set APPLE_TEAM_ID or LIPSYNC_SIGN_IDENTITY. See docs/releasing.md.")
         return matches[0]
     matches = [i for i in available if i[1].startswith("Apple Development:")]

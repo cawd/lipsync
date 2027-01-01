@@ -129,6 +129,8 @@ class SigningTests(unittest.TestCase):
             self.assertEqual(lb.choose_identity(config(APPLE_TEAM_ID="OTHERTEAM1"), "developer-id"), ids[0])
             with self.assertRaises(lb.Failure):
                 lb.choose_identity(config(), "developer-id", "-")
+            with self.assertRaisesRegex(lb.Failure, "APPLE_TEAM_ID"):
+                lb.choose_identity(config(), "developer-id")
 
     def test_load_commands(self):
         text = ("Load command 1\n cmd LC_ID_DYLIB\n name /own (offset 24)\n"

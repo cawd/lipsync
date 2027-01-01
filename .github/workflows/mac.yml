@@ -1,6 +1,7 @@
 name: LipSync Lab
 
 on:
+  # Off unless LIPSYNC_MAC_ON_PUSH is true. See docs/releasing.md.
   push:
     branches: [main]
     paths:
@@ -50,8 +51,8 @@ jobs:
     name: Plan
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' && vars.LIPSYNC_MAC_ON_PUSH != 'false') ||
-      (github.event_name == 'schedule' && vars.LIPSYNC_NIGHTLY == 'true') ||
+      (github.event_name == 'push' && vars.LIPSYNC_MAC_ON_PUSH == 'true') ||
+      (github.event_name == 'schedule' && vars.LIPSYNC_NIGHTLY != 'false') ||
       (github.event_name == 'pull_request' &&
         contains(github.event.pull_request.labels.*.name, 'mac-build') &&
         (github.event.action != 'labeled' || github.event.label.name == 'mac-build'))
