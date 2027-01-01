@@ -343,7 +343,8 @@ struct NearbySetupView: View {
         case .code(let code):
             // Sized for the settled pose, so it holds still as the iPhone arrives.
             let room = m.stage - consentTop(m) - 6 - 30
-            ConsentArt(macName: macName, code: code, scale: min(1, max(0.4, (room - 28) / ConsentArt.height)))
+            ConsentArt(macName: macName, code: code, scale: min(1, max(0.4, (room - 40) / ConsentArt.height)))
+                .padding(.bottom, 12)
                 .frame(height: max(0, room))
                 .padding(.top, 30)
             .transition(reduceMotion ? SetupMotion.text(true)

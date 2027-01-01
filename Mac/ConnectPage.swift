@@ -230,8 +230,8 @@ struct ConnectPage: View {
                 Text("Scan the code and tap **Open**.")
             } else if needsAccess {
                 nil
-            } else if let store = Self.installStore {
-                Text("Scan to get **\(appName)** from \(store == "App Store" ? "the App Store" : store),\nthen open it. Your iPhone connects automatically.")
+            } else if Self.installStore != nil {
+                Text("Scan to get the **\(appName)** app")
             } else {
                 Text("Install **\(appName)** on your iPhone and open it.\nYour devices find each other automatically.")
             }

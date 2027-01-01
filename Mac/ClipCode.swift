@@ -48,7 +48,7 @@ import SwiftUI
 
     #if !LIPSYNC_CLIP_PREVIEW
     private static var label: String {
-        if legacy == nil, let install { return "QR code. Scan with your iPhone to get \(PairingChannel.current.appName) from \(install.storeName)." }
+        if legacy == nil, install != nil { return "QR code. Scan to get the \(PairingChannel.current.appName) app." }
         return "Scan with your iPhone to open LipSync."
     }
     private static let legacy: Symbol? = {

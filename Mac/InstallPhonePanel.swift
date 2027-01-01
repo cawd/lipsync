@@ -9,8 +9,8 @@ struct InstallPhonePanel: View {
         EmptyView()
         #else
         Group {
-            if let link = ClipCode.install, ConnectPage.installStore != nil {
-                Text("Scan to get \(appName)\nfrom \(link.store == .appStore ? "the App Store" : link.storeName)")
+            if ConnectPage.installStore != nil {
+                Text("Scan to get the\n\(appName) app")
             } else {
                 Text("Get \(appName) for iPhone while you wait")
             }
