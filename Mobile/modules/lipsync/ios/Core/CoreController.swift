@@ -11,6 +11,11 @@ final class CoreCache: Sendable {
     var caption: BridgeCaption { state.withLock { $0.caption } }
     func store(_ snapshot: BridgeSnapshot) { state.withLock { $0.snapshot = snapshot } }
     func store(_ caption: BridgeCaption) { state.withLock { $0.caption = caption } }
+
+    private let contact = Mutex<[Double]>([])
+    /// [contact radius in points, force in 0...1] of a lone finger, or empty.
+    var touch: [Double] { contact.withLock { $0 } }
+    func store(touch: [Double]) { contact.withLock { $0 = touch } }
 }
 
 /// Owns the app lifecycle and translates between Camera and script.

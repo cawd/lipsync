@@ -6,6 +6,7 @@ import type { SwarmViewProps } from 'lipsync/contract';
 import { useEffect } from 'react';
 import { Alert, AppState, StyleSheet, View } from 'react-native';
 import App from '../App';
+import { HOLDING, IDLE, LOCKED } from '../motion/physics';
 import { header } from '../state/model';
 import { useMarkHealthy } from '../updates';
 
@@ -278,8 +279,25 @@ describe('accessibility', () => {
   it('animates the light normally', async () => {
     const { engine } = await show('ready');
     await fireEvent.layout(byId('reading-light'), { width: 402, height: 874 });
+    const light = () => (globalThis as any).lipsyncLight;
+    expect(light().body.mode).toBe(IDLE);
     await change(() => engine.beginFromMac());
+    expect(light().body.mode).toBe(LOCKED);
+    expect(light().running).toBe(true);
     expect(animations).toContainEqual({ kind: 'spring', to: 1 });
+  });
+
+  it('starts the light under the finger', async () => {
+    await show('ready');
+    await fireEvent.layout(byId('reading-light'), { width: 402, height: 874 });
+    await touch('Start', 120, 400);
+    const { body } = (globalThis as any).lipsyncLight;
+    expect(body.mode).toBe(HOLDING);
+    expect([body.coreX.x, body.coreY.x]).toEqual([120, 462]);
+    await touch('Move', 130, 380);
+    expect([body.tx, body.ty]).toEqual([130, 442]);
+    await touch('End', 130, 380);
+    expect(body.mode).toBe(IDLE);
   });
 
   it('only cross-fades under Reduce Motion', async () => {
@@ -288,6 +306,7 @@ describe('accessibility', () => {
     await change(() => engine.beginFromMac());
     await change(() => engine.setCaption('hello'));
     expect(animations).toEqual([{ kind: 'timing', to: 0 }, { kind: 'timing', to: 1 }]);
+    expect((globalThis as any).lipsyncLight ?? null).toBeNull();
   });
 
   it('passes Reduce Motion to the swarm', async () => {

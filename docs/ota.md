@@ -33,6 +33,8 @@ The interface lives in `Mobile/src/`. `Mobile/modules/lipsync/src/contract.ts` d
 
 The app follows the system's light or dark appearance. Colors live in `palettes` in `Mobile/src/theme/index.ts`. Builds without the `ui.appearance` capability are locked dark, so keep every screen working in dark.
 
+The reading light estimates how hard a finger presses. Builds with the `core.touch` capability report the contact radius and, where the hardware has it, force. Earlier builds estimate it from hold time and movement. Tuning for the light and its haptics is in `Mobile/src/theme/index.ts`.
+
 ## One-time setup
 
 Until setup is done, builds run their embedded bundle with updates off, CI stays green and the update workflow skips with a warning.

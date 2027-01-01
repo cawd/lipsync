@@ -8,7 +8,7 @@ export type Json = null | boolean | number | string | Json[] | { [k: string]: Js
 // ---------- LipSync ----------
 export interface AppInfo {
   apiVersion: 1;
-  capabilities: string[];          // e.g. "data.mesh", "data.channel", "ui.swarm", "ui.appearance"
+  capabilities: string[];          // e.g. "data.mesh", "data.channel", "ui.swarm", "ui.appearance", "core.touch"
   channel: "release" | "lab";
   appName: string;                 // "LipSync" | "LipSync Lab"
   version: string; build: string; bundleId: string;
@@ -93,6 +93,10 @@ export interface LipSyncModule {
   share(text: string): Promise<boolean>;   // gated*; system share sheet
   haptic(kind: "start" | "stop" | "light" | "medium" | "heavy" | "soft" | "rigid"
              | "selection" | "success" | "warning" | "error", intensity?: number): void;
+
+  // [contact radius in points, force 0..1] of a lone finger; empty without one. Needs "core.touch".
+  // Force is 0 on hardware that can't measure it.
+  getTouch?(): number[];
 
   addListener(e: "onSnapshot", f: (s: Snapshot) => void): Subscription;
   addListener(e: "onCaption", f: (c: Caption) => void): Subscription;

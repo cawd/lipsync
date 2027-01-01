@@ -40,9 +40,11 @@ it('starts on hold and stops on release, with haptics', async () => {
   expect(controller.getState().phase).toEqual({ kind: 'holding', point, progress: 0.4 });
   controller.handle({ type: 'ended' });
   expect(mode()).toBe('disabled');
+  // Release is felt before native confirms it.
+  expect(haptics()).toEqual(['soft', 'medium', 'light', 'light']);
   await flush();
   expect(commands()).toEqual(['startReading hold', 'stopReading false']);
-  expect(haptics()).toEqual(['start', 'stop']);
+  expect(haptics()).toEqual(['soft', 'medium', 'light', 'light']);
   jest.advanceTimersByTime(1000);
   expect(mode()).toBe('idle');
 });
@@ -52,6 +54,7 @@ it('discards a cancelled hold', async () => {
   controller.handle({ type: 'cancelled' });
   await flush();
   expect(commands()).toEqual(['startReading hold', 'stopReading true']);
+  expect(haptics()).toEqual(['soft', 'medium', 'soft']);
   expect(mode()).toBe('idle');
 });
 
@@ -60,12 +63,14 @@ it('locks and stops on the next tap', async () => {
   controller.handle({ type: 'locked' });
   await flush();
   expect(mode()).toBe('locked');
-  expect(haptics()).toEqual(['start', 'medium']);
+  jest.advanceTimersByTime(100);
+  expect(haptics()).toEqual(['soft', 'medium', 'rigid', 'medium']);
   controller.handle({ type: 'ended' });
   expect(mode()).toBe('locked');
   controller.handle({ type: 'stop' });
   await flush();
   expect(commands()).toEqual(['startReading hold', 'lockReading', 'stopReading false']);
+  expect(haptics()).toEqual(['soft', 'medium', 'rigid', 'medium', 'medium']);
 });
 
 it('locks a flick before native confirms the start', async () => {
@@ -76,6 +81,8 @@ it('locks a flick before native confirms the start', async () => {
   jest.advanceTimersByTime(200);
   expect(mode()).toBe('locked');
   expect(engine.core.getSnapshot().reading).toMatchObject({ phase: 'active', mode: 'handsFree' });
+  // The latch stands in for the late start.
+  expect(haptics()).toEqual(['soft', 'rigid', 'medium']);
 });
 
 it('returns to idle when native refuses to start', async () => {
@@ -102,13 +109,14 @@ it('toggles hands-free reading', async () => {
   controller.toggleHandsFree();
   await flush();
   expect(commands()).toEqual(['startReading handsFree', 'stopReading false']);
-  expect(haptics()).toEqual(['start', 'stop']);
+  expect(haptics()).toEqual(['medium', 'medium']);
 });
 
 it('adopts a reading started on the Mac, even during an uncommitted touch', () => {
   controller.handle({ type: 'began', point });
   engine.beginFromMac();
   expect(mode()).toBe('locked');
+  expect(haptics()).toEqual(['soft', 'medium']);
 });
 
 it('adopts a reading already running at launch', () => {
@@ -123,6 +131,7 @@ it('clears when native ends the reading or disconnects', async () => {
   await hold();
   await engine.core.stopReading(true);
   expect(mode()).toBe('idle');
+  expect(haptics()).toEqual(['soft', 'medium', 'soft']);
   await hold();
   await engine.core.disconnect();
   expect(mode()).toBe('disabled');
