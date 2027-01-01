@@ -1,0 +1,162 @@
+# Building and releasing LipSync for Mac
+
+The Mac app ships in two channels that install side by side.
+
+| | LipSync Lab | LipSync |
+| --- | --- | --- |
+| Channel | `lab` | `release` |
+| Bundle ID | `<prefix>.lipsync.viewer.lab` | `<prefix>.lipsync.viewer` |
+| Built by | `scripts/lab`, or CI on `main` | CI on a `vX.Y.Z` tag |
+| History and corrections | `~/Library/Application Support/LipSync Lab` | `~/Library/Application Support/LipSync` |
+| Update feed | `releases/download/lab/appcast.xml` | `releases/latest/download/appcast.xml` |
+
+Both channels share model weights in `~/Library/Application Support/LipSync/Models`. An iPhone remembers one Mac app at a time, so switch pairing when you switch channels.
+
+## Build locally
+
+You need an Apple silicon Mac, Xcode 27.3 or newer and [uv](https://docs.astral.sh/uv/).
+
+```sh
+scripts/lab              # builds .build/lipsync/lab/LipSync Lab.app
+scripts/lab --open       # build and launch
+scripts/lab --install    # copy to ~/Applications
+scripts/lab --help
+```
+
+The script compiles the app, bundles the Python and MLX engine, signs everything with the hardened runtime and checks that the engine starts. The first run takes a few minutes. Later runs reuse the cached runtime.
+
+- Signing uses your Apple Development identity, which keeps macOS permissions across rebuilds. Without exactly one such identity the build is ad hoc. Choose one with `--identity NAME` or force ad hoc with `--adhoc`.
+- If `Engine/models` in the checkout holds weights, the local build reads them there. Use `--models DIR` for another folder.
+- `--no-engine` skips bundling and runs `Engine/` from the checkout. `--debug` builds without optimization. `--flag LIPSYNC_CLIP_PREVIEW` adds a compilation condition.
+- Local builds ignore the update feed unless you pass `--updates`.
+- `scripts/check` runs the same fast checks as CI. `scripts/doctor` shows your signing and update setup.
+
+## Continuous integration
+
+| Workflow | Runs when | Runner |
+| --- | --- | --- |
+| `ci.yml` | Every branch push, and pull requests from forks | Linux |
+| `mac.yml` | Pushes to `main` that touch app, engine or build files; pull requests labeled `mac-build`; manual runs; optional nightly | macOS |
+| `release.yml` | `vX.Y.Z` tags; manual runs do an unsigned dry run | Linux, then macOS |
+
+`ci.yml` needs no secrets. It checks syntax, configuration, shell scripts, workflows, the website scripts, the build scripts and every engine test that runs without MLX.
+
+By default `mac.yml` runs the Swift tests and uploads an ad hoc signed DMG as a workflow artifact for seven days. Ad hoc downloads from CI are blocked by Gatekeeper until you allow them in System Settings. To get a Mac build for a pull request, add the `mac-build` label. To build any branch, run `gh workflow run mac.yml --ref BRANCH`.
+
+These repository variables adjust CI:
+
+| Variable | Effect |
+| --- | --- |
+| `LIPSYNC_MAC_ON_PUSH=false` | Stop building on every push to `main` |
+| `LIPSYNC_NIGHTLY=true` | Build nightly when `main` has changed |
+| `LIPSYNC_PUBLISH_LAB=true` | Sign, notarize and publish automatic `main` builds to the lab feed |
+| `LIPSYNC_MAC_RUNNER` | Runner label, `xcode-27` by default |
+| `LIPSYNC_XCODE_VERSION` | Xcode version, `27.3` by default |
+
+## One-time release setup
+
+Until this is done, ordinary pushes keep working. Automatic lab publishing is skipped with a warning, and a version tag fails within seconds on Linux and lists what is missing.
+
+### 1. Choose the bundle ID
+
+Set `LIPSYNC_BUNDLE_ID_PREFIX` in `Config/release.env` or as a repository variable. The default `io.parkersmith` comes from the original prototype. Changing it after the first public release makes macOS treat the app as a different one, which loses permissions, pairing and settings. Local lab builds use `BUNDLE_ID_PREFIX` from `Config/Local.xcconfig` when that is set.
+
+### 2. Create the public releases repository
+
+Create a public repository named `cawd/lipsync-releases` with a README, so it has a first commit. For another name, set `LIPSYNC_RELEASES_REPO`. Leave immutable releases off, because the lab release is updated in place. Everything published there is public, including lab builds.
+
+Create a fine-grained personal access token limited to that repository with **Contents: Read and write**, and store it as the `RELEASES_TOKEN` secret.
+
+### 3. Add the Developer ID certificate
+
+You need a paid Apple Developer Program membership.
+
+1. In Xcode, open **Settings → Accounts → Manage Certificates → + → Developer ID Application**.
+2. In Keychain Access, export that certificate with its private key as a `.p12` file.
+3. Store it and your team ID:
+
+```sh
+base64 -i Certificates.p12 | gh secret set MACOS_CERTIFICATE_P12
+gh secret set MACOS_CERTIFICATE_PASSWORD
+gh variable set APPLE_TEAM_ID --body YOURTEAMID
+```
+
+### 4. Add notarization credentials
+
+Prefer an App Store Connect API team key (**Users and Access → Integrations**, Developer role):
+
+```sh
+gh secret set APPLE_API_KEY_P8 < AuthKey_XXXXXXXXXX.p8
+gh secret set APPLE_API_KEY_ID
+gh secret set APPLE_API_ISSUER_ID
+```
+
+The alternative is `APPLE_ID` with an app-specific password in `APPLE_APP_PASSWORD`.
+
+### 5. Create the Sparkle update key
+
+```sh
+tools=$(/usr/bin/python3 scripts/lib/lipsync_build.py sparkle-tools)
+"$tools/generate_keys" --account lipsync
+gh variable set SPARKLE_PUBLIC_KEY --body "$("$tools/generate_keys" --account lipsync -p)"
+"$tools/generate_keys" --account lipsync -x sparkle.key
+gh secret set SPARKLE_PRIVATE_KEY < sparkle.key
+```
+
+Back up `sparkle.key` in a password manager, then delete the file. Installed apps only accept updates signed with this key. You can also commit the public key to `Config/release.env`.
+
+To sign lab builds with a separate key, repeat this with another account and set `SPARKLE_LAB_PUBLIC_KEY` and `SPARKLE_LAB_PRIVATE_KEY`.
+
+## Publish a release
+
+1. Optionally write public notes in `docs/release-notes/X.Y.Z.md`. Commit messages are never copied to the public repository.
+2. Rehearse with `gh workflow run release.yml -f version=X.Y.Z`. This builds and packages without credentials and publishes nothing.
+3. Tag a commit on `main`:
+
+```sh
+git switch main && git pull
+git tag v1.0.0 && git push origin v1.0.0
+```
+
+The workflow then:
+
+1. Checks the tag, the secrets and the releases repository on Linux.
+2. Runs the tests and builds the app.
+3. Signs every binary with Developer ID, the hardened runtime and a secure timestamp.
+4. Notarizes and staples the app.
+5. Creates `LipSync-X.Y.Z.zip` for Sparkle and `LipSync.dmg`, which is signed, notarized and stapled too.
+6. Signs the zip with the Sparkle key, confirms it matches the public key in the app, and writes `appcast.xml`.
+7. Uploads everything to a draft release and publishes it as the latest.
+
+The stable download link is `https://github.com/cawd/lipsync-releases/releases/latest/download/LipSync.dmg`. After the first release, put it in `site/release.js`.
+
+A published version is never replaced. To fix a bad release, tag a higher version. If a run fails before publishing, rerun it. Debug symbols are kept as a workflow artifact for 90 days.
+
+`CFBundleVersion` is the Unix time of the build, so it always increases. `CFBundleShortVersionString` comes from the tag.
+
+### Publish a lab build
+
+Run `gh workflow run mac.yml --ref main -f publish=true`, or set `LIPSYNC_PUBLISH_LAB=true`. Lab builds go to a prerelease tagged `lab`, which never becomes the latest release. The three newest archives are kept.
+
+### Release from your own Mac
+
+```sh
+xcrun notarytool store-credentials lipsync   # once
+echo LIPSYNC_NOTARY_PROFILE=lipsync >> Config/release.local.env
+SPARKLE_PRIVATE_KEY_FILE=/path/to/sparkle.key scripts/release --version 1.0.0
+/usr/bin/python3 scripts/lib/publish.py upload .build/lipsync/release
+```
+
+`Config/release.local.env` is ignored by Git and overrides `Config/release.env`. Environment variables override both.
+
+## How the app is packaged
+
+- `scripts/lib/lipsync_build.py` writes `LipSyncChannel`, `SUFeedURL`, `SUPublicEDKey`, the bundle ID, name and versions into the built `Info.plist`. Without a public key both Sparkle keys are left out and the updater stays off.
+- The engine lives in `Contents/Resources/Engine`. It holds a standalone Python in `.venv` with the runtime dependencies from `Engine/uv.lock`, installed from hash-checked wheels for macOS 15. Development dependencies such as PyTorch are excluded. Every engine source and data file is copied except tests, Markdown and lock files.
+- Python runs with `-B` so it never writes into the signed bundle. The build fails if a binary is unsigned, links outside the bundle, needs a newer macOS, or if model weights are inside.
+- Each binary is signed individually, from the inside out, including Sparkle's helpers. `Config/Entitlements/` holds the entitlements for the app and for Python. Both are empty because everything is signed by the same team. Ad hoc builds add `disable-library-validation`, since ad hoc code has no team.
+- Public releases leave out `LipSyncClipURL`, refuse `LIPSYNC_CLIP_PREVIEW` and other development flags, and ignore the `LIPSYNC_ENGINE` and `LIPSYNC_MODELS` overrides.
+- A distributable build must contain Sparkle and the first-run model setup files.
+- GitHub's Mac runners may have no usable GPU. CI then skips the MLX part of the engine check with a warning.
+
+To update the pinned Python, change `LIPSYNC_PYTHON_VERSION`. To update the Sparkle signing tools, change `LIPSYNC_SPARKLE_VERSION` and `LIPSYNC_SPARKLE_SHA256` together.

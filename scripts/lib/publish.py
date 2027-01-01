@@ -122,10 +122,9 @@ def upload(folder):
         if current:  # Leftover draft from an interrupted run.
             gh("api", "-X", "DELETE", f"repos/{repo}/releases/{current['id']}")
         log(f"Uploading {tag} to {repo}")
-        # Everything uploads to a draft, so users never see a partial release.
-        gh("release", "create", tag, "-R", repo, "--draft", "--title", f"{name} {meta['version']}",
+        # gh uploads assets to a draft and publishes only once all of them arrived.
+        gh("release", "create", tag, "-R", repo, "--latest", "--title", f"{name} {meta['version']}",
            "--notes", meta["notes"] or f"{name} {meta['version']}", *files)
-        gh("release", "edit", tag, "-R", repo, "--draft=false", "--latest")
     else:
         notes = f"Development build {meta['version']} ({meta['build']})."
         if not current:

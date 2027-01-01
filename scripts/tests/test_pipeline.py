@@ -220,11 +220,11 @@ class PublishTests(unittest.TestCase):
             publish.upload(self.folder)
         return [c for c in self.calls if c[0] == "release" and c[1] in ("create", "edit", "upload", "delete-asset")]
 
-    def test_release_drafts_then_publishes(self):
+    def test_release_publishes_all_assets_at_once(self):
         self.make()
-        create, edit = self.upload()
-        self.assertIn("--draft", create)
-        self.assertIn("--draft=false", edit)
+        (create,) = self.upload()
+        self.assertIn("--latest", create)
+        self.assertTrue(create[-2].endswith("appcast.xml"))
 
     def test_release_refusals(self):
         self.make(notarized=False)

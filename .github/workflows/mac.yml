@@ -2,7 +2,7 @@ name: LipSync Lab
 
 on:
   push:
-    branches: [main, cursor/release-pipeline-c391]
+    branches: [main]
     paths:
       - "Mac/**"
       - "Shared/**"
