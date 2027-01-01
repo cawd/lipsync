@@ -11,8 +11,8 @@ import { Icon, Label, Spinner } from './primitives';
 const c = theme.controls;
 
 /**
- * The native consent view only accepts taps while fully visible, opaque and
- * untransformed, so nothing here or above it may animate opacity or transforms.
+ * The native consent view only accepts taps while visible, opaque and untransformed.
+ * Nothing may be drawn over it, and nothing here or above it may animate opacity or transforms.
  */
 function Consent({ promptId, actions }: { promptId: string; actions: Action[] }) {
   const { bindings: { ConsentView }, run } = useSession();

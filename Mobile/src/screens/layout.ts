@@ -19,8 +19,6 @@ export interface Layout {
   bottom: number;
   privacyBottom: number;
   artworkMinHeight: number;
-  /** Landscape only: the consent view takes the full height of the safe area. */
-  fullHeightControls: boolean;
 }
 
 /** Chooses the arrangement for a safe area of `width` by `height`. */
@@ -30,9 +28,6 @@ export function chooseLayout(s: Snapshot, width: number, height: number, largeTy
   const wide = width > height;
   const kind: LayoutKind = largeType && !connected ? 'scroll' : wide ? 'landscape' : 'portrait';
   const centerY = kind === 'portrait' ? height * (largeType ? a.centerLarge : a.center) : undefined;
-  const prompt = s.pairing.prompt;
-  const consent = controls && !!prompt && !prompt.approvedHere
-    && (s.capture.state === 'idle' || (s.capture.state === 'running' && s.link.state === 'compare'));
   return {
     kind,
     connected,
@@ -44,6 +39,5 @@ export function chooseLayout(s: Snapshot, width: number, height: number, largeTy
     bottom: wide ? 0 : capped(connected ? l.guideBottom : l.controlsBottom, height),
     privacyBottom: wide ? l.privacyBottomWide : l.privacyBottom,
     artworkMinHeight: capped(l.scrollArtwork, height),
-    fullHeightControls: kind === 'landscape' && consent,
   };
 }

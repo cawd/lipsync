@@ -34,6 +34,7 @@ export function Icon({ name, font = 'body', color = theme.colors.secondary, styl
     <View style={[{ width, height }, style]} accessible={false} pointerEvents="none" {...hidden}>
       <Image
         source={spec.name}
+        pointerEvents="none"
         tintColor={color}
         contentFit="none"
         accessible={false}

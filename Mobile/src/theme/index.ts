@@ -125,7 +125,7 @@ export const theme = {
     swarm: {} as Omit<SwarmViewProps, 'style' | 'expanded' | 'live' | 'reduceMotion'>,
   },
 
-  /** Passed to the native consent view. Leave undefined for the default look. */
+  /** Passed to the native consent view. Leave undefined for the default look. Colors must be #RGB or #RRGGBB. */
   consent: undefined as ConsentViewProps['theme'],
 
   caption: {

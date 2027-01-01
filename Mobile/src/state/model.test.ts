@@ -146,8 +146,6 @@ describe('layout', () => {
 
   it('uses columns in landscape', () => {
     expect(chooseLayout(snap('ready'), 750, 382, false)).toMatchObject({ kind: 'landscape', centerY: undefined, headerTop: 4, privacyBottom: 4 });
-    expect(chooseLayout(snap('compare'), 750, 382, false).fullHeightControls).toBe(true);
-    expect(chooseLayout(snap('approved'), 750, 382, false).fullHeightControls).toBe(false);
   });
 
   it('scrolls at accessibility sizes until connected', () => {

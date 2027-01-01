@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ScrollView, StyleSheet, View, type ViewStyle } from 'react-native';
+import { ScrollView, StyleSheet, View} from 'react-native';
 import { useSafeAreaFrame, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Artwork } from '../components/Artwork';
 import { ConnectionHeader } from '../components/ConnectionHeader';
@@ -60,7 +60,7 @@ export function CaptureScreen() {
           </ScrollView>
         ) : (
           <CappedType>
-            <FixedLayout layout={layout} width={width} height={height} swarm={swarm} />
+            <FixedLayout layout={layout} height={height} swarm={swarm} />
           </CappedType>
         )}
       </View>
@@ -69,18 +69,14 @@ export function CaptureScreen() {
 }
 
 /** One tree for both orientations, so the swarm stays mounted through pairing, tracking changes and rotation. */
-function FixedLayout({ layout, width, height, swarm }: { layout: Layout; width: number; height: number; swarm: { expanded: boolean; live: boolean } }) {
+function FixedLayout({ layout, height, swarm }: { layout: Layout; height: number; swarm: { expanded: boolean; live: boolean } }) {
   const wide = layout.kind === 'landscape';
-  const tall = layout.fullHeightControls;
-  // The native consent view must be fully visible, so in landscape it gets a full-height
-  // column and the status and privacy note move above and below the swarm.
-  const leftColumn: ViewStyle = { position: 'absolute', left: l.sidePaddingWide, width: (width - 2 * l.sidePaddingWide - l.columnGapWide) / 2 };
 
   return (
     <View testID={`layout-${layout.kind}`} style={styles.fill} pointerEvents="box-none">
-      <ConnectionHeader style={[{ paddingTop: layout.headerTop }, tall && [leftColumn, { top: 0, zIndex: 1 }]]} />
+      <ConnectionHeader style={{ paddingTop: layout.headerTop }} />
       <View style={wide ? styles.row : styles.fill} pointerEvents="box-none">
-        <Artwork {...swarm} centerY={layout.centerY} style={[styles.fill, tall && styles.tallArtwork]}>
+        <Artwork {...swarm} centerY={layout.centerY} style={styles.fill}>
           {!wide && layout.connected && (
             <LiveCaption style={{ position: 'absolute', left: 0, right: 0, bottom: 0, top: layout.captionTop }} />
           )}
@@ -101,9 +97,7 @@ function FixedLayout({ layout, width, height, swarm }: { layout: Layout; width: 
           <Controls style={{ paddingBottom: layout.bottom }} />
         ))}
       </View>
-      {!layout.connected && (
-        <PrivacyNote style={[{ paddingBottom: layout.privacyBottom }, tall && [leftColumn, { bottom: 0 }]]} />
-      )}
+      {!layout.connected && <PrivacyNote style={{ paddingBottom: layout.privacyBottom }} />}
     </View>
   );
 }
@@ -114,6 +108,5 @@ const styles = StyleSheet.create({
   row: { flex: 1, flexDirection: 'row', gap: l.columnGapWide, paddingHorizontal: l.sidePaddingWide },
   wideReading: { flex: 1, gap: l.wideGuideGap, paddingBottom: l.wideGuideBottom },
   wideControls: { flexGrow: 1, justifyContent: 'center', paddingVertical: l.wideControlsPadding },
-  tallArtwork: { marginTop: l.headerTopWide + theme.status.minHeight, marginBottom: l.privacyBottomWide + 14 },
   scroll: { flexGrow: 1, justifyContent: 'center', gap: l.scrollGap },
 });

@@ -138,7 +138,13 @@ describe('controls', () => {
 
   it('resumes the saved Mac', async () => {
     const { commands } = await show('paused');
-    await fireEvent.press(byId('native-menu-trigger'));
+    await fireEvent.press(screen.getByText('Connect', { includeHiddenElements: true }));
+    expect(commands()).toEqual(['resume']);
+  });
+
+  it('resumes the saved Mac from VoiceOver', async () => {
+    const { commands } = await show('paused');
+    await fireEvent(screen.getByRole('button', { name: 'Connect to Mac' }), 'accessibilityTap');
     expect(commands()).toEqual(['resume']);
   });
 
