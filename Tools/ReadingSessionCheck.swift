@@ -235,6 +235,71 @@ private let F = "Final \(W)"
                          "Unexpected caption at line \(line): \(next)")
         }
 
+        do {
+            let link = USBReceiver()
+            let mac = ReadingSession()
+            mac.receiver = link
+            mac.nearby = true
+            mac.timing.renewal = .milliseconds(20)
+            var settings = PhoneSettings(notice: "Welcome")
+            settings[.leaseSeconds] = 10
+            mac.phoneSettings = settings
+            func deliver(_ packet: Data) { mac.receive(Data(packet.dropFirst(ReadingWire.headerSize))) }
+            func connect(_ offer: ProtocolOffer?) async throws -> ReadingChannel {
+                link.sent = []
+                let peer = ReadingChannel(role: .phone, offer: offer)
+                mac.startPairingSearch()
+                deliver(ReadingWire.pairingRequest())
+                _ = try peer.receive(link.take())
+                deliver(peer.hello())
+                try peer.confirmPairing()
+                mac.approveNearby(code: peer.fingerprint!)
+                deliver(try peer.packet(.allowCaptions))
+                await waitUntil { !link.sent.isEmpty || mac.phase == .off }
+                return peer
+            }
+
+            let peer = try await connect(ProtocolOffer(appVersion: "1.0 (1)"))
+            let offered = try peer.receive(link.take())
+            precondition(offered == .negotiate(mac.protocolOffer) && mac.phase == .preparing)
+            deliver(try peer.negotiate())
+            let sent = try peer.receive(link.take()), ready = try peer.receive(link.take())
+            precondition(sent == .settings(settings) && ready == .ready && mac.phase == .ready)
+            precondition(mac.agreement?.peerAppVersion == "1.0 (1)")
+            deliver(try peer.packet(.unknown(tag: 250, body: Data())))
+            mac.phoneSettings.notice = nil
+            let changed = try peer.receive(link.take())
+            precondition(changed == .settings(mac.phoneSettings))
+
+            mac.trackGeneration(2)
+            mac.pressShortcut()
+            guard case .begin(let id, _) = try peer.receive(link.take()) else { fatalError() }
+            precondition(!ReadingWire.offersContinuous(id) && peer.isContinuous(id))
+            mac.trackGeneration(nil)
+            await waitUntil { !link.sent.isEmpty }
+            let renewal = try peer.receive(link.take())
+            precondition(renewal == .renew(id) && mac.phase == .recording)
+            mac.disconnected()
+            precondition(mac.agreement == nil)
+
+            let old = try await connect(ProtocolOffer(version: 99, minimumVersion: 99))
+            _ = try old.receive(link.take())
+            deliver(try old.negotiate())
+            precondition(mac.phase == .off && mac.updateRequired?.device == .mac)
+            precondition(mac.message == "Update LipSync on your Mac." && mac.insertionIssue == mac.message)
+
+            mac.protocolOffer.minimumVersion = 2
+            _ = try await connect(nil)
+            precondition(mac.phase == .off && mac.updateRequired?.device == .phone)
+            precondition(mac.message == "Update LipSync on your iPhone.")
+            mac.protocolOffer = .current
+            let legacy = try await connect(nil)
+            let plain = try legacy.receive(link.take())
+            precondition(plain == .ready && mac.updateRequired == nil && mac.insertionIssue == nil)
+            mac.shutDown()
+            print("Negotiation, phone settings and update requirements passed")
+        }
+
         precondition(!session.toggleIndicator() && receiver.sent.isEmpty)
         var pairingPrompts = 0
         session.onPairing = { pairingPrompts += 1 }

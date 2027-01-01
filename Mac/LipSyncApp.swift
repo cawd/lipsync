@@ -341,6 +341,16 @@ private struct ReadingPanel: View {
                 draft.transition(.identity)
             } else if viewer.phonePaused {
                 connectButton
+            } else if session.phase == .off, let refusal = session.updateRequired {
+                Label(refusal.message, systemImage: "arrow.down.circle")
+                Spacer(minLength: 0)
+                if let link = refusal.appStore {
+                    Link("App Store", destination: link).fixedSize()
+                }
+                Button("Try Again") { viewer.presentSetup() }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.tint)
+                    .fixedSize()
             } else if session.phase == .off {
                 connection
             } else {

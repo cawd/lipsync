@@ -82,6 +82,13 @@ struct ReadingGuide: View {
                 .contentTransition(.identity)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.white.opacity(camera.input == .idle ? 0.78 : 0.96))
+            if let notice = camera.notice, camera.link == .reading(sharing: false), camera.light == .idle {
+                Text(verbatim: notice)
+                    .font(.footnote)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(4)
+            }
         }
         .frame(minHeight: 56)
         .padding(.horizontal, 24)
@@ -105,6 +112,7 @@ struct ReadingGuide: View {
             switch camera.input {
             case .idle:
                 Button("Start hands-free reading", action: camera.toggleHandsFree)
+                    .accessibilityHint(camera.notice ?? "")
             case .locked:
                 Button("Stop reading", action: camera.toggleHandsFree)
             case .disabled, .holding:

@@ -246,6 +246,11 @@ struct ConnectPage: View {
                 primary("Try Again", ClipCode.preview.start)
             }
             #endif
+        } else if stage == .error(UpdateRequirement(device: .phone, appStore: nil).message),
+                  let link = UpdateRequirement.appStoreLink(UpdateRequirement.configuredAppStore) {
+            primary("Open App Store") { NSWorkspace.shared.open(link) }
+            Button("Try Again", action: start)
+                .buttonStyle(.plain).modifier(DesktopActionAppearance())
         } else if stage == .welcome || failed {
             primary(failed ? "Try Again" : "Connect iPhone", start)
                 .keyboardShortcut(.defaultAction)

@@ -44,17 +44,25 @@ enum ReadingMessage: Equatable, Sendable {
     case acceptContinuous(UInt64)
     /// The phone gesture became hands-free. Only on an accepted hold.
     case lock(UInt64)
+    /// The Mac's offer and the phone's reply. Each is the first record its
+    /// sender writes after approval on a channel that negotiates.
+    case negotiate(ProtocolOffer)
+    /// Optional. Replaces the tunables and notice the phone is using.
+    case settings(PhoneSettings)
+    /// An optional message this build doesn't know. Receivers skip it.
+    case unknown(tag: UInt8, body: Data)
 }
 
 /// Framing and authenticated transport for paired visual-reading sessions.
 /// USB can still transport the original LSF1 frames separately.
 enum ReadingWire {
     static let headerSize = 8
-    static let cropWidth = 88
-    static let cropBytes = cropWidth * cropWidth * 2
+    // The reader's input. The wire itself follows the negotiated format.
+    static let cropWidth = CaptureFormat.v1.side
+    static let cropBytes = CaptureFormat.v1.sampleBytes
     static let maxCaptionBytes = 4096
     /// A longer gap between samples, or a new track, starts a separate run.
-    static let maxSampleGap = 0.09
+    static let maxSampleGap = CaptureFormat.v1.maxGap
 
     // Older peers reject unknown tags and any change to the handshake, but
     // treat hold IDs as opaque. A marked ID offers continuous readings and
@@ -72,6 +80,13 @@ enum ReadingWire {
     private static let magic = Data("LSR1".utf8)
     private static let maxPayload = 64 * 1024
     private enum WireError: Error { case badHeader, badPayload, notPaired, badPairing, sequenceGap, badHold }
+
+    // Tags from 128 up are optional. An older peer skips those it doesn't
+    // know. Unknown tags below 128 still end the connection.
+    static let firstOptionalTag: UInt8 = 128
+    static let maxExtensionBytes = 8 * 1024
+    /// Later versions may append this much to a fixed-length message.
+    static let maxExtraFieldBytes = 1024
 
     static func isReading(_ header: Data) -> Bool {
         header.count == headerSize && header.starts(with: magic)
@@ -116,7 +131,13 @@ enum ReadingWire {
     /// Every subsequent packet is AES-GCM protected with independent keys by direction.
     final class Channel {
         private let role: ReadingRole
-        private let privateKey = Curve25519.KeyAgreement.PrivateKey()
+        private let privateKey: Curve25519.KeyAgreement.PrivateKey
+        private let localOffer: ProtocolOffer?
+        private var peerNegotiates = false
+        private var sentOffer = false
+        private var receivedOffer = false
+        /// Nil until both offers are exchanged, and on older links.
+        private(set) var outcome: ProtocolOutcome?
         private var remotePublicKey: Curve25519.KeyAgreement.PublicKey?
         private var sendKey: SymmetricKey?
         private var receiveKey: SymmetricKey?
@@ -142,7 +163,59 @@ enum ReadingWire {
         /// Both peers agreed to renew this hold and bridge brief gaps in it.
         func isContinuous(_ id: UInt64) -> Bool { continuousHold == id }
 
-        init(role: ReadingRole) { self.role = role }
+        /// Without an offer the channel behaves like builds before negotiation.
+        /// Only compatibility tests pass a fixed key.
+        init(role: ReadingRole, offer: ProtocolOffer? = nil, fixedKey: Data? = nil) {
+            self.role = role
+            localOffer = offer
+            privateKey = fixedKey.flatMap { try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: $0) }
+                ?? Curve25519.KeyAgreement.PrivateKey()
+        }
+
+        /// Both peers offered to negotiate. The offers themselves travel
+        /// inside the encrypted channel.
+        var negotiates: Bool { localOffer != nil && peerNegotiates && mode == .live }
+        var agreement: ProtocolAgreement? {
+            if case .agreed(let agreement) = outcome { return agreement }
+            return nil
+        }
+        var captureFormat: CaptureFormat { agreement?.capture ?? .v1 }
+        private var continuousByDefault: Bool { agreement?.supports(.continuous) == true }
+        private var expectedBytes: Int {
+            agreement.map(\.capture.sampleBytes) ?? sampleBytes(study: mode == .study, dual: dual)
+        }
+
+        // Builds before negotiation reject any change to the hello, but
+        // X25519 ignores the top bit of a public key. Setting it announces
+        // negotiation. The marked bytes salt every derived key, so removing
+        // the bit in transit breaks the session.
+        private var publicKey: Data {
+            var key = Data(privateKey.publicKey.rawRepresentation)
+            if localOffer != nil && mode == .live { key[31] |= 0x80 }
+            return key
+        }
+
+        private func settle(with peer: ProtocolOffer) {
+            guard let localOffer, sentOffer, receivedOffer else { return }
+            outcome = ProtocolOutcome.negotiate(mac: role == .mac ? localOffer : peer,
+                                                phone: role == .mac ? peer : localOffer, seenBy: role)
+        }
+
+        /// The offer this channel was created with, ready to send.
+        func negotiate(recorded: Data? = nil) throws -> Data {
+            guard let localOffer else { throw WireError.badPairing }
+            return try packet(.negotiate(localOffer), recorded: recorded)
+        }
+
+        private var peerOffer: ProtocolOffer?
+
+        private func checkSettled(_ message: ReadingMessage) throws {
+            guard negotiates, agreement == nil else { return }
+            switch message {
+            case .negotiate, .allowCaptions: return
+            default: throw WireError.notPaired
+            }
+        }
 
         var fingerprint: String? {
             pairFingerprint
@@ -221,7 +294,7 @@ enum ReadingWire {
             mode = requested
             sentHello = true
             var payload = Data([1, 0, requested.rawValue])
-            payload.append(privateKey.publicKey.rawRepresentation)
+            payload.append(publicKey)
             return frameHandshake(payload)
         }
 
@@ -230,10 +303,17 @@ enum ReadingWire {
             isConfirmed = true
         }
 
-        func packet(_ message: ReadingMessage) throws -> Data {
-            guard isConfirmed, let key = sendKey else { throw WireError.notPaired }
+        /// Only compatibility tests pass `recorded`, to replay an older encoding.
+        func packet(_ message: ReadingMessage, recorded: Data? = nil) throws -> Data {
+            guard isConfirmed, sendKey != nil else { throw WireError.notPaired }
+            try checkSettled(message)
             try validateOutgoing(message)
-            let plaintext = try encodeMessage(message)
+            return try seal(recorded ?? encodeMessage(message))
+        }
+
+        /// Seals bytes as they are. Only tests call this directly.
+        func seal(_ plaintext: Data) throws -> Data {
+            guard isConfirmed, let key = sendKey else { throw WireError.notPaired }
             let nonce = makeNonce(counter: sendCounter, role: role)
             let counter = littleEndian(sendCounter)
             let sealed = try AES.GCM.seal(plaintext, using: key, nonce: nonce, authenticating: magic + counter)
@@ -258,8 +338,9 @@ enum ReadingWire {
                 let publicKey = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: payload.dropFirst(3))
                 remotePublicKey = publicKey
                 let secret = try privateKey.sharedSecretFromKeyAgreement(with: publicKey)
-                let local = privateKey.publicKey.rawRepresentation
-                let remote = publicKey.rawRepresentation
+                let local = self.publicKey
+                let remote = Data(payload.dropFirst(3))
+                peerNegotiates = remote[31] & 0x80 != 0
                 let phoneKey = role == .phone ? local : remote
                 let macKey = role == .mac ? local : remote
                 let salt = phoneKey + macKey
@@ -289,7 +370,8 @@ enum ReadingWire {
             let box = try AES.GCM.SealedBox(nonce: nonce, ciphertext: payload.dropFirst(8).dropLast(16),
                                             tag: payload.suffix(16))
             let plaintext = try AES.GCM.open(box, using: key, authenticating: magic + payload.prefix(8))
-            let message = try decodeMessage(plaintext)
+            let message = try decodeMessage(plaintext, agreement: agreement)
+            try checkSettled(message)
             try validateIncoming(message)
             receiveCounter &+= 1
             return message
@@ -318,7 +400,7 @@ enum ReadingWire {
             case let .begin(id, study):
                 guard role == .mac, outgoingHold == nil, study == (mode == .study) else { throw WireError.badHold }
                 outgoingHold = id
-                continuousHold = nil
+                continuousHold = continuousByDefault ? id : nil
                 if captions { captionHold = id }
                 expectedSample[id] = 0
             case let .renew(id):
@@ -329,7 +411,7 @@ enum ReadingWire {
                       text.utf8.count <= maxCaptionBytes else { throw WireError.badHold }
                 if final { captionHold = nil }
             case let .acceptContinuous(id):
-                guard role == .phone, captions, incomingHold == id, continuousHold == nil,
+                guard role == .phone, captions, incomingHold == id, continuousHold == nil, agreement == nil,
                       offersContinuous(id), outgoingSample[id] == 0 else { throw WireError.badHold }
                 continuousHold = id
             case let .lock(id):
@@ -341,7 +423,7 @@ enum ReadingWire {
             case let .sample(id, sequence, timestamp, _, data):
                 guard role == .phone, incomingHold == id,
                       timestamp.isFinite, timestamp >= 0,
-                      data.count == sampleBytes(study: mode == .study, dual: dual) else { throw WireError.badPayload }
+                      data.count == expectedBytes else { throw WireError.badPayload }
                 let expected = outgoingSample[id, default: 0]
                 guard sequence == expected else { throw WireError.sequenceGap }
                 outgoingSample[id] = expected &+ 1
@@ -350,6 +432,16 @@ enum ReadingWire {
                 incomingHold = nil
                 lastClosedIncomingHold = id
                 outgoingSample[id] = nil
+            case let .negotiate(sent):
+                guard negotiates, captions, !sentOffer, sent == localOffer,
+                      role == .mac || receivedOffer else { throw WireError.badPairing }
+                sentOffer = true
+                if let peerOffer { settle(with: peerOffer) }
+            case .settings:
+                guard role == .mac, agreement?.supports(.settings) == true else { throw WireError.badPayload }
+            case let .unknown(tag, body):
+                guard agreement != nil, tag >= firstOptionalTag, body.count <= maxExtensionBytes
+                else { throw WireError.badPayload }
             }
         }
 
@@ -376,7 +468,7 @@ enum ReadingWire {
             case let .begin(id, study):
                 guard role == .phone, incomingHold == nil, study == (mode == .study) else { throw WireError.badHold }
                 incomingHold = id
-                continuousHold = nil
+                continuousHold = continuousByDefault ? id : nil
                 if captions { captionHold = id }
                 outgoingSample[id] = 0
             case let .renew(id):
@@ -388,7 +480,7 @@ enum ReadingWire {
                 }
                 if final { captionHold = nil }
             case let .acceptContinuous(id):
-                guard role == .mac, captions, outgoingHold == id, continuousHold == nil,
+                guard role == .mac, captions, outgoingHold == id, continuousHold == nil, agreement == nil,
                       offersContinuous(id), expectedSample[id] == 0 else { throw WireError.badHold }
                 continuousHold = id
             case let .lock(id):
@@ -400,7 +492,7 @@ enum ReadingWire {
             case let .sample(id, sequence, timestamp, _, data):
                 guard role == .mac, outgoingHold == id,
                       timestamp.isFinite, timestamp >= 0,
-                      data.count == sampleBytes(study: mode == .study, dual: dual) else { throw WireError.badPayload }
+                      data.count == expectedBytes else { throw WireError.badPayload }
                 let expected = expectedSample[id, default: 0]
                 guard sequence == expected else { throw WireError.sequenceGap }
                 expectedSample[id] = expected &+ 1
@@ -409,6 +501,16 @@ enum ReadingWire {
                 outgoingHold = nil
                 lastClosedOutgoingHold = id
                 expectedSample[id] = nil
+            case let .negotiate(received):
+                guard negotiates, captions, !receivedOffer,
+                      role == .phone || sentOffer else { throw WireError.badPairing }
+                receivedOffer = true
+                peerOffer = received
+                settle(with: received)
+            case .settings:
+                guard role == .phone, agreement?.supports(.settings) == true else { throw WireError.badPayload }
+            case .unknown:
+                guard agreement != nil else { throw WireError.badPayload }
             }
         }
 
@@ -437,7 +539,7 @@ enum ReadingWire {
         case let .begin(id, study): data.append(1); append(id, to: &data); data.append(study ? 1 : 0)
         case let .stop(id): data.append(2); append(id, to: &data)
         case let .sample(id, sequence, timestamp, generation, cropPair):
-            guard timestamp.isFinite, timestamp >= 0, [cropBytes, sampleBytes(study: true)].contains(cropPair.count) else { throw WireError.badPayload }
+            guard timestamp.isFinite, timestamp >= 0 else { throw WireError.badPayload }
             data.append(3); append(id, to: &data); append(sequence, to: &data)
             append(timestamp, to: &data); append(generation, to: &data); data.append(cropPair)
         case let .reject(id): data.append(4); append(id, to: &data)
@@ -468,11 +570,22 @@ enum ReadingWire {
             data.append(frame)
         case let .acceptContinuous(id): data.append(15); append(id, to: &data)
         case let .lock(id): data.append(16); append(id, to: &data)
+        case let .negotiate(offer): data = try encodeExtension(17, offer)
+        case let .settings(settings): data = try encodeExtension(128, settings)
+        case let .unknown(tag, body): data.append(tag); data.append(body)
         }
         return data
     }
 
-    private static func decodeMessage(_ data: Data) throws -> ReadingMessage {
+    private static func encodeExtension(_ tag: UInt8, _ value: some Encodable) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let body = try encoder.encode(value)
+        guard body.count <= maxExtensionBytes else { throw WireError.badPayload }
+        return Data([tag]) + body
+    }
+
+    private static func decodeMessage(_ data: Data, agreement: ProtocolAgreement? = nil) throws -> ReadingMessage {
         guard let tag = data.first else { throw WireError.badPayload }
         var offset = 1
         func read<T: BitwiseCopyable>(_ type: T.Type) throws -> T {
@@ -492,7 +605,8 @@ enum ReadingWire {
         case 3:
             let id = try read(UInt64.self), sequence = try read(UInt64.self)
             let timestamp = try read(Double.self), generation = try read(UInt16.self)
-            guard timestamp.isFinite, timestamp >= 0, [cropBytes, sampleBytes(study: true)].contains(data.count - offset) else { throw WireError.badPayload }
+            let sizes = agreement.map { [$0.capture.sampleBytes] } ?? [cropBytes, sampleBytes(study: true)]
+            guard timestamp.isFinite, timestamp >= 0, sizes.contains(data.count - offset) else { throw WireError.badPayload }
             message = .sample(holdID: id, sequence: sequence, timestamp: timestamp,
                               fitGeneration: generation, cropPair: data.subdata(in: offset..<data.count))
             offset = data.count
@@ -530,8 +644,24 @@ enum ReadingWire {
             offset = data.count
         case 15: message = .acceptContinuous(try read(UInt64.self))
         case 16: message = .lock(try read(UInt64.self))
+        case 17:
+            let body = data.subdata(in: offset..<data.count)
+            guard body.count <= maxExtensionBytes else { throw WireError.badPayload }
+            message = .negotiate(try JSONDecoder().decode(ProtocolOffer.self, from: body))
+            offset = data.count
+        case 128... where agreement != nil:
+            let body = data.subdata(in: offset..<data.count)
+            guard body.count <= maxExtensionBytes else { throw WireError.badPayload }
+            if tag == 128 && agreement?.supports(.settings) == true {
+                message = .settings(try JSONDecoder().decode(PhoneSettings.self, from: body))
+            } else {
+                message = .unknown(tag: tag, body: body)
+            }
+            offset = data.count
         default: throw WireError.badPayload
         }
+        // Tracking without a face is told apart by its length alone.
+        if agreement != nil, tag != 12, data.count - offset <= maxExtraFieldBytes { offset = data.count }
         guard offset == data.count else { throw WireError.badPayload }
         return message
     }
@@ -552,3 +682,222 @@ enum ReadingWire {
 }
 
 typealias ReadingChannel = ReadingWire.Channel
+
+/// The contract between the phone's camera and the Mac's reader. A released
+/// format never changes. Any other size, framing or rate needs a new ID.
+struct CaptureFormat: Equatable, Sendable {
+    let id: Int
+    /// Each view is a square of 8-bit grayscale pixels, face first, then lips.
+    let side: Int
+    let views: Int
+    let framesPerSecond: Int
+    /// The slowest sustained rate the phone accepts.
+    let minimumFramesPerSecond: Double
+    /// A longer gap between samples, or a new track, starts a separate run.
+    let maxGap: Double
+    /// Framing. The face view is the central `side` of a virtual square of
+    /// `faceFrame` pixels that spans `faceScale` times the face's extent.
+    let faceScale: Float
+    let faceFrame: Float
+    /// Distance between the eyes in pixels of the lip view.
+    let lipEyeDistance: Float
+
+    var sampleBytes: Int { side * side * views }
+
+    static let v1 = CaptureFormat(id: 1, side: 88, views: 2, framesPerSecond: 25,
+                                  minimumFramesPerSecond: 23, maxGap: 0.09,
+                                  faceScale: 1.6, faceFrame: 96, lipEyeDistance: 54.3)
+    /// Formats this build can produce or read.
+    static let supported = [v1]
+}
+
+enum ProtocolFeature: String, CaseIterable, Sendable {
+    /// Every hold is renewable and survives brief gaps in tracking.
+    case continuous
+    /// The Mac may send `PhoneSettings`.
+    case settings
+}
+
+/// What one peer supports. `version` and `minimumVersion` are permanent, so
+/// any two builds can still tell which of them needs an update.
+struct ProtocolOffer: Codable, Equatable, Sendable {
+    /// Builds from before negotiation speak version 1.
+    static let legacyVersion = 1
+    static let currentVersion = 2
+
+    var version: Int
+    var minimumVersion: Int
+    var features: [String]
+    var captureFormats: [Int]
+    var appVersion: String
+    /// Sent by the Mac, so an iPhone build can link to a later listing.
+    var updateURL: String?
+
+    static let current = ProtocolOffer()
+    static let legacy = ProtocolOffer(version: legacyVersion, minimumVersion: legacyVersion,
+                                      features: [], captureFormats: [CaptureFormat.v1.id], appVersion: "")
+
+    static var installedVersion: String {
+        let info = Bundle.main.infoDictionary
+        guard let version = info?["CFBundleShortVersionString"] as? String else { return "dev" }
+        guard let build = info?["CFBundleVersion"] as? String else { return version }
+        return "\(version) (\(build))"
+    }
+
+    init(version: Int = currentVersion, minimumVersion: Int = legacyVersion,
+         features: [String] = ProtocolFeature.allCases.map(\.rawValue),
+         captureFormats: [Int] = CaptureFormat.supported.map(\.id),
+         appVersion: String = ProtocolOffer.installedVersion,
+         updateURL: String? = UpdateRequirement.configuredAppStore) {
+        self.version = version
+        self.minimumVersion = minimumVersion
+        self.features = features
+        self.captureFormats = captureFormats
+        self.appVersion = appVersion
+        self.updateURL = updateURL
+    }
+
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        version = try values.decode(Int.self, forKey: .version)
+        minimumVersion = try values.decode(Int.self, forKey: .minimumVersion)
+        guard minimumVersion >= 1, minimumVersion <= version else {
+            throw DecodingError.dataCorruptedError(forKey: .minimumVersion, in: values,
+                                                   debugDescription: "Invalid version range")
+        }
+        // A future build may reshape these. The versions above still decide.
+        features = (try? values.decode([String].self, forKey: .features)) ?? []
+        captureFormats = (try? values.decode([Int].self, forKey: .captureFormats)) ?? []
+        appVersion = String(((try? values.decode(String.self, forKey: .appVersion)) ?? "").prefix(64))
+        updateURL = try? values.decode(String.self, forKey: .updateURL)
+    }
+}
+
+struct ProtocolAgreement: Equatable, Sendable {
+    let version: Int
+    let features: Set<String>
+    let capture: CaptureFormat
+    let peerAppVersion: String
+
+    func supports(_ feature: ProtocolFeature) -> Bool { features.contains(feature.rawValue) }
+}
+
+struct UpdateRequirement: Equatable, Sendable {
+    /// The device that needs a newer LipSync.
+    let device: ReadingRole
+    let appStore: URL?
+
+    /// Set `LipSyncAppStoreURL` in Info.plist once the listing exists.
+    static let configuredAppStore = Bundle.main.object(forInfoDictionaryKey: "LipSyncAppStoreURL") as? String
+
+    var message: String {
+        device == .phone ? "Update LipSync on your iPhone." : "Update LipSync on your Mac."
+    }
+
+    /// Only App Store links are ever opened.
+    static func appStoreLink(_ text: String?) -> URL? {
+        guard let text, text.utf8.count <= 512, let url = URL(string: text),
+              url.scheme == "https", url.host() == "apps.apple.com" else { return nil }
+        return url
+    }
+}
+
+enum ProtocolOutcome: Equatable, Sendable {
+    case agreed(ProtocolAgreement)
+    case updateRequired(UpdateRequirement)
+
+    /// Both peers run this on the same two offers and reach the same result.
+    static func negotiate(mac: ProtocolOffer, phone: ProtocolOffer,
+                          seenBy role: ReadingRole = .mac) -> ProtocolOutcome {
+        func update(_ device: ReadingRole) -> ProtocolOutcome {
+            let link = device == .phone
+                ? UpdateRequirement.appStoreLink(mac.updateURL) ?? UpdateRequirement.appStoreLink(phone.updateURL)
+                : nil
+            return .updateRequired(UpdateRequirement(device: device, appStore: link))
+        }
+        let version = min(mac.version, phone.version)
+        if version < mac.minimumVersion { return update(.phone) }
+        if version < phone.minimumVersion { return update(.mac) }
+        let shared = Set(mac.captureFormats).intersection(phone.captureFormats)
+        guard let capture = CaptureFormat.supported.filter({ shared.contains($0.id) }).max(by: { $0.id < $1.id })
+        else {
+            return update((phone.captureFormats.max() ?? 0) > (mac.captureFormats.max() ?? 0) ? .mac : .phone)
+        }
+        return .agreed(ProtocolAgreement(version: version,
+                                         features: Set(mac.features).intersection(phone.features),
+                                         capture: capture,
+                                         peerAppVersion: role == .mac ? phone.appVersion : mac.appVersion))
+    }
+}
+
+/// Values and text the Mac controls on a connected iPhone. The phone ignores
+/// names it doesn't know and clamps the rest to limits fixed in its build.
+struct PhoneSettings: Codable, Equatable, Sendable {
+    enum Tunable: String, CaseIterable, Sendable {
+        /// Seconds a hold lasts without renewal. The Mac renews every two.
+        case leaseSeconds
+        /// Samples queued during a Wi-Fi stall. The Mac's inbox holds 128.
+        case queuedSamples
+        /// Slowest sustained capture rate, in frames per second.
+        case minimumFramesPerSecond
+        /// Seconds to wait for a result without progress.
+        case finishTimeoutSeconds
+
+        var range: ClosedRange<Double> {
+            switch self {
+            case .leaseSeconds: 6...30
+            case .queuedSamples: 10...60
+            case .minimumFramesPerSecond: 15...24
+            case .finishTimeoutSeconds: 120...900
+            }
+        }
+
+        var standard: Double {
+            switch self {
+            case .leaseSeconds: 8
+            case .queuedSamples: 50
+            case .minimumFramesPerSecond: CaptureFormat.v1.minimumFramesPerSecond
+            case .finishTimeoutSeconds: 275
+            }
+        }
+    }
+
+    static let maxNoticeLength = 200
+    var values: [String: Double] = [:]
+    /// Plain text shown on the iPhone while it waits for a reading.
+    var notice: String?
+
+    init(values: [String: Double] = [:], notice: String? = nil) {
+        self.values = values
+        self.notice = notice
+    }
+
+    subscript(_ tunable: Tunable) -> Double {
+        get {
+            guard let value = values[tunable.rawValue], value.isFinite else { return tunable.standard }
+            return min(max(value, tunable.range.lowerBound), tunable.range.upperBound)
+        }
+        set { values[tunable.rawValue] = newValue }
+    }
+
+    var shownNotice: String? {
+        let text = (notice ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : String(text.prefix(Self.maxNoticeLength))
+    }
+
+    private struct Name: CodingKey {
+        var stringValue: String
+        var intValue: Int? { nil }
+        init(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        notice = try? container.decode(String.self, forKey: .notice)
+        guard let entries = try? container.nestedContainer(keyedBy: Name.self, forKey: .values) else { return }
+        for key in entries.allKeys {
+            if let value = try? entries.decode(Double.self, forKey: key) { values[key.stringValue] = value }
+        }
+    }
+}
