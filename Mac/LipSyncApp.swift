@@ -79,7 +79,8 @@ private struct ViewerScreen: View {
             }
         }
         #endif
-        .onChange(of: viewer.wantsSearch && desktop.access.allowed, initial: true) { _, wanted in
+        // A search accepts the iPhone's tap, so run it only while this page shows the code.
+        .onChange(of: viewer.wantsSearch && desktop.access.allowed && ModelSetup.shared.isReady, initial: true) { _, wanted in
             if wanted { viewer.connect() }
         }
         // Keep the system window buttons on the unified toolbar's centerline.
@@ -151,7 +152,7 @@ private struct ViewerScreen: View {
     }
 
     private var approvePair: (() -> Void)? {
-        guard case let .pairing(code) = session.phase, viewer.nearby else { return nil }
+        guard case let .pairing(code) = session.phase, viewer.nearby, !session.seeksPhone else { return nil }
         return { session.approveNearby(code: code) }
     }
 

@@ -110,11 +110,11 @@ describe('controls', () => {
     expect(commands()).toEqual([command]);
   });
 
-  it('waits for the Mac after approval', async () => {
+  it('keeps showing the code after approval', async () => {
     const { engine } = await show('compare');
     expect(screen.queryByText('Allow Lip Reading')).toBeNull();
     await change(() => engine.approve('prompt-1'));
-    expect(screen.getByText('Click Pair on your Mac')).toBeTruthy();
+    expect(screen.queryByText(/Click Pair/)).toBeNull();
     expect(screen.getByText('482 915')).toBeTruthy();
   });
 

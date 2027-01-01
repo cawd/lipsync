@@ -263,11 +263,20 @@ final class RawMac: Sendable {
         session.approvalTime = .seconds(90)
         print("An unanswered code timed out on both devices")
 
+        // Without the setup page on screen the Mac accepts nothing.
         prompt = try await meet()
-        session.approveNearby(code: "wrong")
-        precondition(!session.approvedOnMac)
+        let visible = session.showsPairingCode
+        session.showsPairingCode = { false }
+        allow(prompt)
+        try await wait { session.phase == .off && !session.seeksPhone && camera.prompt == nil }
+        precondition(macStore.load() == nil && phoneStore.load() == nil)
+        session.showsPairingCode = visible
+        camera.stop()
+        print("The Mac refused approval while setup was hidden")
+
+        prompt = try await meet()
         session.approveNearby(code: prompt.code)
-        try await wait { camera.prompt?.approved == true }
+        precondition(!session.approvedOnMac && camera.prompt?.approved == false)
         allow(prompt)
         try await wait { session.phase == .preparing }
         precondition(session.hasUnfinishedReading)
@@ -278,15 +287,13 @@ final class RawMac: Sendable {
 
         ReaderProcess.waitForWarmUp = false
         prompt = try await meet()
-        allow(prompt)
-        try await wait { session.approvedOnPhone }
         precondition(session.phase == .pairing(prompt.code) && macStore.load() == nil)
-        session.approveNearby(code: prompt.code)
+        allow(prompt)
         try await wait { camera.paired && session.phase == .ready }
         precondition(macStore.load() != nil && macStore.load() == phoneStore.load())
         precondition(session.agreement != nil && !viewer.showingSetup && !camera.discovering)
         precondition(!session.hasUnfinishedReading)
-        print("Paired with approval in either order and negotiated")
+        print("One tap on the iPhone paired and negotiated")
 
         viewer.presentSetup()
         precondition(!viewer.wantsSearch)

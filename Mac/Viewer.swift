@@ -313,6 +313,7 @@ final class Viewer {
             try self?.apply(message, arrival: arrival)
         }
         reading.onSearchEnded = { [weak self] in self?.closeRoute() }
+        reading.showsPairingCode = { [weak self] in self.map { $0.showingSetup && $0.searching } ?? false }
         reading.onReady = { [weak self] in
             guard let self else { return }
             (self.receiver as? NearbyReceiver)?.finishedSeeking()
