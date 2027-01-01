@@ -270,6 +270,23 @@ class PublishTests(unittest.TestCase):
         self.assertFalse(any(a.endswith("appcast.xml") for a in first))
         self.assertEqual(delete[3], "LipSync-Lab-1.0.0-1.zip")
 
+    def test_ota_releases_are_ignored(self):
+        self.make()
+        self.existing = [{"id": 1, "tag_name": "ota-release", "draft": False, "prerelease": True},
+                         {"id": 2, "tag_name": "ota-lab", "draft": False, "prerelease": False}]
+        (create,) = self.upload()
+        self.assertEqual(create[2], "v1.2.3")
+        self.assertFalse(any(c[:2] == ["release", "download"] for c in self.calls))
+        self.existing.append({"id": 3, "tag_name": "v1.0.0", "draft": False, "prerelease": False})
+        self.previous = 42
+        with self.assertRaises(lb.Failure):
+            self.upload()
+        self.assertIn(["release", "download", "v1.0.0"], [c[:3] for c in self.calls])
+        with mock.patch.object(publish, "gh", self.gh), self.assertRaises(lb.Failure):
+            publish.check("o/r", "lab", "ota-lab")
+        with self.assertRaises(lb.Failure):
+            lb.parse_version("ota-v1.2.3")
+
 
 class CliTests(unittest.TestCase):
     def test_release_without_credentials_fails_clearly(self):

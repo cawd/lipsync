@@ -61,6 +61,31 @@ struct ScanApproval {
     var canResume: Bool { granted && receivedFrame && PhoneStream.hasSetupKey }
 }
 
+/// Observers for the scriptable iPhone interface. All are inert by default.
+/// They run on the stream queue, before the matching state or caption
+/// callback, and must return quickly.
+struct PhoneStreamHooks: Sendable {
+    /// Added to the features offered in negotiation. List `jsChannel` to
+    /// open the script channel; only valid `js.` names are added besides it.
+    var extraFeatures: [String] = []
+    /// More `js.` features, read at each negotiation.
+    var currentFeatures: @Sendable () -> [String] = { [] }
+    /// Once when a session is ready, and with `(nil, false)` when it ends.
+    var onSession: @Sendable (ProtocolAgreement?, _ legacy: Bool) -> Void = { _, _ in }
+    var onSettings: @Sendable (PhoneSettings) -> Void = { _ in }
+    /// One record with a tag from 200 to 255 on a session with `jsChannel`.
+    var onExtension: @Sendable (UInt8, Data) -> Void = { _, _ in }
+    var onEvent: @Sendable (PhoneStreamEvent) -> Void = { _ in }
+}
+
+enum PhoneStreamEvent: Equatable, Sendable {
+    case began(phoneStarted: Bool, continuous: Bool)
+    case ended
+    case caption(final: Bool)
+    case preview(Bool)
+    case stats(fps: Double, samples: Int, dropped: Int, queued: Int)
+}
+
 /// One listener at a time. USB uses the phone's loopback interface.
 /// Nearby only sends authenticated sensor records.
 final class PhoneStream: Sendable {
@@ -193,6 +218,9 @@ final class PhoneStream: Sendable {
         var format = CaptureFormat.v1
         var settings = PhoneSettings()
         var acceptsPerHold = true
+        var dropped = 0
+        var lastDrop = -Double.infinity
+        var reported: DispatchTime?
 
         var usableCadence: Bool {
             let slowest = settings[.minimumFramesPerSecond]
@@ -246,6 +274,16 @@ final class PhoneStream: Sendable {
         var refusal: UpdateRequirement?
         var phase = StreamState.stopped
         var deadline: DispatchTime?
+        // Script channel. `observed` is set once hooks heard of this session.
+        var observed = false
+        var outbox: ScriptChannel.Outbox?
+        var pumping = false
+        var writing = false
+        var blocked = false
+        var credit = 4.0
+        var credited = 0.0
+        var latest: FaceFrame?
+        var watches = false
         #if APPCLIP
         var trackingReported = false
         #endif
@@ -262,6 +300,7 @@ final class PhoneStream: Sendable {
     private let limiter: PairingLimiter
     /// Macs the user said aren't theirs, until the user starts over.
     private let declined = Mutex(Set<Data>())
+    private let hooks = Mutex<PhoneStreamHooks?>(nil)
 
     init(pairingStore: (any PairingStore)? = nil, onStorageError: @escaping @Sendable () -> Void = {},
          offer: ProtocolOffer = .current, onNotice: @escaping @Sendable (String?) -> Void = { _ in },
@@ -278,6 +317,146 @@ final class PhoneStream: Sendable {
     }
 
     deinit { close() }
+
+    // MARK: Script channel
+
+    /// Replaces the observers. Features apply from the next negotiation.
+    func attach(_ next: PhoneStreamHooks) {
+        hooks.withLock { $0 = next }
+        session.withLock { $0.watches = true }
+        queue.async { [weak self] in
+            guard let self else { return }
+            let (open, agreement, settings, preview) = session.withLock {
+                ($0.observed, $0.channel?.agreement, $0.settings, $0.preview)
+            }
+            guard open else { return }
+            next.onSession(agreement, agreement == nil)
+            if settings != PhoneSettings() { next.onSettings(settings) }
+            if preview { next.onEvent(.preview(true)) }
+        }
+    }
+
+    /// Queues one optional record. False when refused; never disconnects.
+    func sendExtension(tag: UInt8, body: Data) -> Bool {
+        enqueue { $0.enqueue(tag: tag, body: body) }
+    }
+
+    /// Queues a whole encoded `ScriptChannel` message, or none of it.
+    func sendChannel(_ payload: Data) -> Bool {
+        enqueue { $0.enqueue(message: payload) }
+    }
+
+    /// Whether a message of about `bytes` would be queued now.
+    func admitsChannel(_ bytes: Int) -> Bool { session.withLock { $0.outbox?.admits(bytes) == true } }
+
+    /// The newest camera frame, kept only while observers are attached.
+    func latestFrame() -> FaceFrame? { session.withLock { $0.latest } }
+
+    private var observer: PhoneStreamHooks? { hooks.withLock { $0 } }
+
+    private func emit(_ event: @autoclosure () -> PhoneStreamEvent) {
+        if let observer { observer.onEvent(event()) }
+    }
+
+    /// A phone with no script interface doesn't offer the channel.
+    private var offered: ProtocolOffer {
+        let observer = observer
+        let extra = observer?.extraFeatures ?? []
+        var result = offer
+        if !extra.contains(ProtocolFeature.jsChannel.rawValue) {
+            result.features.removeAll { $0 == ProtocolFeature.jsChannel.rawValue }
+        }
+        return result.adding(scriptFeatures: extra + (observer?.currentFeatures() ?? []))
+    }
+
+    private func enqueue(_ admit: (inout ScriptChannel.Outbox) -> Bool) -> Bool {
+        let (accepted, wake) = session.withLock { state -> (Bool, NWConnection?) in
+            guard let peer = state.peer, state.outbox != nil, admit(&state.outbox!) else { return (false, nil) }
+            guard !state.pumping else { return (true, nil) }
+            state.pumping = true
+            return (true, peer)
+        }
+        if let wake { queue.async { [weak self, weak wake] in if let wake { self?.pump(wake) } } }
+        return accepted
+    }
+
+    private func observeSession() {
+        guard let observer, let agreement = session.withLock({ state -> ProtocolAgreement?? in
+            guard !state.observed, let channel = state.channel else { return nil }
+            state.observed = true
+            let agreement = channel.agreement
+            if agreement?.supports(.jsChannel) == true { state.outbox = ScriptChannel.Outbox() }
+            return .some(agreement)
+        }) else { return }
+        observer.onSession(agreement, agreement == nil)
+    }
+
+    private func endObservedSession() {
+        let (open, holding) = session.withLock { state in
+            defer { state.observed = false; state.outbox = nil }
+            return (state.observed, state.hold != nil)
+        }
+        guard open, let observer else { return }
+        if holding { observer.onEvent(.ended) }
+        observer.onSession(nil, false)
+    }
+
+    private enum Pace { case idle, wait(Double), send(Data) }
+
+    /// Releases channel records one at a time and only between samples.
+    /// The window keeps a stalled link or a busy Mac from collecting more
+    /// than a few of them in the Mac's inbox.
+    private func pump(_ peer: NWConnection) {
+        let now = ScriptChannel.now
+        let pace = session.withLock { state -> Pace in
+            guard state.peer === peer, !state.writing else { return .idle }
+            guard state.outbox?.isEmpty == false else { state.pumping = false; return .idle }
+            guard state.outbox?.windowOpen == true else { state.blocked = true; return .idle }
+            let spacing = state.hold == nil ? 0.02 : 0.04
+            let limit = state.hold == nil ? 4.0 : 1.0
+            state.credit = min(limit, state.credit + (now - state.credited) / spacing)
+            state.credited = now
+            if let hold = state.hold, hold.inFlight > 0 { return .wait(0.005) }
+            guard state.credit >= 1 else { return .wait((1 - state.credit) * spacing) }
+            guard let record = state.outbox?.next(), let channel = state.channel,
+                  channel.agreement?.supports(.jsChannel) == true else {
+                state.outbox = nil
+                state.pumping = false
+                return .idle
+            }
+            guard let data = try? channel.packet(.unknown(tag: record.tag, body: record.body)) else {
+                return .wait(spacing)
+            }
+            state.credit -= 1
+            state.writing = true
+            return .send(data)
+        }
+        switch pace {
+        case .idle: break
+        case .wait(let delay):
+            queue.asyncAfter(deadline: .now() + delay) { [weak self, weak peer] in
+                if let peer { self?.pump(peer) }
+            }
+        case .send(let data):
+            peer.send(content: data, completion: .contentProcessed { [weak self, weak peer] error in
+                guard let self, let peer else { return }
+                if error != nil { self.disconnect(peer); return }
+                self.session.withLock { if $0.peer === peer { $0.writing = false } }
+                self.pump(peer)
+            })
+        }
+    }
+
+    private func stats(_ hold: Hold) -> PhoneStreamEvent {
+        var fps = 0.0
+        let window = hold.recent.suffix(hold.format.framesPerSecond + 1)
+        if let first = window.first, let last = window.last, last > first {
+            fps = Double(window.count - 1) / (last - first)
+        } else if let first = hold.firstTimestamp, let last = hold.timestamp, last > first {
+            fps = Double(hold.sequence - 1) / (last - first)
+        }
+        return .stats(fps: fps, samples: Int(hold.sequence), dropped: hold.dropped, queued: hold.inFlight)
+    }
 
     // All transitions run on the stream queue. The UI can lag the socket,
     // so validate commands against this state before sending anything.
@@ -454,9 +633,10 @@ final class PhoneStream: Sendable {
     }
 
     private func close() {
+        endObservedSession()
         let (listener, peer) = session.withLock { state in
             let old = (state.listener, state.peer)
-            state = Session()
+            state = Session(watches: state.watches)
             return old
         }
         listener?.cancel()
@@ -505,9 +685,11 @@ final class PhoneStream: Sendable {
         guard session.withLock({ $0.peer === peer }) else { return }
         if let refusal = session.withLock({ $0.refusal }) { return refuse(refusal) }
         if session.withLock({ $0.exchange?.approvedHere == true }) { return endDiscovery(StreamState.pairingInterrupted) }
+        endObservedSession()
         session.withLock {
             $0 = Session(listener: $0.listener, nearby: $0.nearby,
-                         autoConnect: $0.autoConnect, allowPairing: $0.allowPairing, discovers: $0.discovers)
+                         autoConnect: $0.autoConnect, allowPairing: $0.allowPairing, discovers: $0.discovers,
+                         watches: $0.watches)
         }
         peer.forceCancel()
         publish(.listening)
@@ -605,7 +787,7 @@ final class PhoneStream: Sendable {
             }
             let request = UUID()
             guard let (reply, confirmation) = try session.withLock({ state -> (Data, StreamState)? in
-                let channel = ReadingChannel(role: .phone, offer: offer)
+                let channel = ReadingChannel(role: .phone, offer: offered)
                 guard case .hello(false) = try channel.receive(payload), !channel.dual,
                       let code = channel.fingerprint else { return nil }
                 state.channel = channel
@@ -637,8 +819,18 @@ final class PhoneStream: Sendable {
         case .settings(let settings):
             session.withLock { $0.settings = settings }
             onNotice(settings.shownNotice)
-        case .unknown:
-            break
+            observer?.onSettings(settings)
+        case let .unknown(tag, body):
+            if tag == ScriptChannel.tag, let total = ScriptChannel.receiptTotal(body) {
+                let resume = session.withLock { state in
+                    guard state.outbox?.confirm(total) == true, state.blocked else { return false }
+                    state.blocked = false
+                    return true
+                }
+                if resume { pump(peer) }
+            } else if ScriptChannel.carries(tag), session.withLock({ $0.outbox != nil }) {
+                observer?.onExtension(tag, body)
+            }
         case .ready:
             guard acceptsLegacyMac() else { return }
             guard session.withLock({ state in
@@ -678,6 +870,7 @@ final class PhoneStream: Sendable {
                 }
                 #endif
             }
+            observeSession()
             publish(.reading(sharing: false))
         case .preview(let enabled):
             guard session.withLock({ $0.nearby && $0.ready }) else { return disconnect(peer) }
@@ -685,6 +878,7 @@ final class PhoneStream: Sendable {
                 $0.preview = enabled
                 $0.needsTopology = true
             }
+            emit(.preview(enabled))
         case .begin(let id, false):
             guard session.withLock({ $0.phase == .reading(sharing: false) || $0.phase == .starting }) else {
                 disconnect(peer)
@@ -721,6 +915,7 @@ final class PhoneStream: Sendable {
                 finish(hold.token, reject: true)
                 return
             }
+            emit(.began(phoneStarted: hold.phoneStarted, continuous: hold.continuous))
             publish(.reading(sharing: true))
             watch(hold)
         case .renew(let id):
@@ -750,6 +945,7 @@ final class PhoneStream: Sendable {
                 #if APPCLIP
                 if Self.probing && final { Self.logProbe("final") }
                 #endif
+                emit(.caption(final: final))
                 onCaption(text)
             }
         case .stop(let id):
@@ -772,7 +968,7 @@ final class PhoneStream: Sendable {
     private func beginResume(_ peer: NWConnection, enrolling: Bool = false) -> Bool {
         guard enrolling || (try? pairingStore?.load()) != nil else { return false }
         guard let offer = try? session.withLock({ state -> Data in
-            let channel = ReadingChannel(role: .phone, offer: self.offer)
+            let channel = ReadingChannel(role: .phone, offer: offered)
             let offer = try channel.resumeOffer(enrolling: enrolling)
             state.enrolling = enrolling
             state.channel = channel
@@ -844,7 +1040,7 @@ final class PhoneStream: Sendable {
                     return true
                 }
                 let commitment = try session.withLock { state in
-                    let next = NearbyPairing(role: .phone, offer: offer)
+                    let next = NearbyPairing(role: .phone, offer: offered)
                     let commitment = try next.commit(to: payload)
                     state.exchange = next
                     state.channel = next.channel
@@ -944,7 +1140,8 @@ final class PhoneStream: Sendable {
         guard let (peer, packet) = session.withLock({ state -> (NWConnection, Data)? in
             guard let peer = state.peer else { return nil }
             let packet = state.exchange?.end(reason) ?? NearbyPairing.end(reason)
-            state = Session(listener: state.listener, nearby: state.nearby, discovers: state.discovers)
+            state = Session(listener: state.listener, nearby: state.nearby, discovers: state.discovers,
+                            watches: state.watches)
             return (peer, packet)
         }) else { return }
         dismiss(peer, with: packet)
@@ -1045,6 +1242,7 @@ final class PhoneStream: Sendable {
                     } else {
                         guard acceptsLegacyMac() else { return }
                         session.withLock { $0.ready = true }
+                        observeSession()
                         publish(.reading(sharing: false))
                     }
                 }
@@ -1147,7 +1345,15 @@ final class PhoneStream: Sendable {
         let pending = session.withLock { state -> Int in
             guard var hold = state.hold, !state.released, hold.token == token,
                   hold.inFlight <= hold.inFlightLimit else { return 0 }
-            if hold.continuous && (pair.isEmpty || hold.inFlight == hold.inFlightLimit) { return 0 }
+            if hold.continuous && (pair.isEmpty || hold.inFlight == hold.inFlightLimit) {
+                // An absent face reports at camera rate. Count sample slots.
+                if state.watches, hold.inFlight == hold.inFlightLimit ||
+                    timestamp - hold.lastDrop >= 1 / Double(hold.format.framesPerSecond) {
+                    state.hold?.dropped += 1
+                    state.hold?.lastDrop = timestamp
+                }
+                return 0
+            }
             hold.inFlight += 1
             state.hold = hold
             return hold.inFlight
@@ -1193,6 +1399,13 @@ final class PhoneStream: Sendable {
             }
             sendMessage(.sample(holdID: hold.id, sequence: hold.sequence, timestamp: timestamp,
                                 fitGeneration: fit, cropPair: pair), to: peer, sample: token)
+            if hold.reported.map({ arrival >= $0 }) ?? true, let observer,
+               let current = session.withLock({ state -> Hold? in
+                   state.hold?.reported = arrival + 1
+                   return state.hold
+               }) {
+                observer.onEvent(stats(current))
+            }
         }
     }
 
@@ -1203,6 +1416,10 @@ final class PhoneStream: Sendable {
             state.continuousHold = hold.continuous
             return (hold, peer)
         }) else { return }
+        if let observer {
+            observer.onEvent(stats(hold))
+            observer.onEvent(.ended)
+        }
         // Allow one in-flight read, a possible queued window and the final
         // tail, each with the reader's 90s timeout.
         publish(.finishing, timeout: hold.phoneStarted || hold.continuous ? Int(hold.settings[.finishTimeoutSeconds]) : 185)
@@ -1238,6 +1455,7 @@ final class PhoneStream: Sendable {
     // Coalesce *before* dispatch so a slow encoder or client cannot queue AR frames.
     func send(_ frame: FaceFrame) {
         let peer = session.withLock { state -> NWConnection? in
+            if state.watches { state.latest = frame }
             guard state.ready else { return nil }
             state.pending = frame
             guard !state.sending else { return nil }

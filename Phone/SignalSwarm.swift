@@ -8,27 +8,43 @@ struct SignalSwarm: UIViewRepresentable {
     let expanded: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    func makeUIView(context: Context) -> Surface {
-        let view = Surface(frame: .zero, device: MTLCreateSystemDefaultDevice())
-        view.isOpaque = false
-        view.backgroundColor = .clear
-        view.preferredFramesPerSecond = 30
-        return view
-    }
+    func makeUIView(context: Context) -> Surface { Surface.make() }
 
     func updateUIView(_ view: Surface, context: Context) {
-        view.target = expanded
-            ? SIMD4(Float(motion.activity), sharing ? 1 : 0, motion.opening, motion.lateral)
-            : .zero
-        view.expanded = expanded
-        if view.isPaused != reduceMotion { view.isPaused = reduceMotion }
-        if view.enableSetNeedsDisplay != reduceMotion { view.enableSetNeedsDisplay = reduceMotion }
-        if reduceMotion { view.setNeedsDisplay() }
+        view.show(motion, sharing: sharing, expanded: expanded, reduceMotion: reduceMotion)
+    }
+
+    /// Adjustments for the scripted interface. The defaults change nothing.
+    struct Style: Equatable {
+        var gain: Float = 1
+        var speed: Float = 1
+        /// Degrees.
+        var hue: Float = 0
+        var intensity: Float = 1
     }
 
     final class Surface: MTKView {
         var target = SIMD4<Float>.zero
         var expanded = false
+        var style = Style()
+
+        static func make() -> Surface {
+            let view = Surface(frame: .zero, device: MTLCreateSystemDefaultDevice())
+            view.isOpaque = false
+            view.backgroundColor = .clear
+            view.preferredFramesPerSecond = 30
+            return view
+        }
+
+        func show(_ motion: LipMotion.Response, sharing: Bool, expanded: Bool, reduceMotion: Bool) {
+            target = expanded
+                ? SIMD4(Float(motion.activity), sharing ? 1 : 0, motion.opening, motion.lateral)
+                : .zero
+            self.expanded = expanded
+            if isPaused != reduceMotion { isPaused = reduceMotion }
+            if enableSetNeedsDisplay != reduceMotion { enableSetNeedsDisplay = reduceMotion }
+            if reduceMotion { setNeedsDisplay() }
+        }
         private var lastDraw = CACurrentMediaTime()
         private lazy var renderer: SwarmRenderer? = {
             guard let device else { return nil }
@@ -47,7 +63,7 @@ struct SignalSwarm: UIViewRepresentable {
             let elapsed = Float(now - lastDraw)
             lastDraw = now
             guard let command = renderer.frame(pass: pass, target: target, expanded: expanded,
-                                               reduceMotion: isPaused, elapsed: elapsed) else { return }
+                                               reduceMotion: isPaused, elapsed: elapsed, style: style) else { return }
             command.present(drawable)
             command.commit()
         }
@@ -59,6 +75,9 @@ private final class SwarmRenderer {
     private let queue: MTLCommandQueue
     private let particles: MTLRenderPipelineState
     private let filter: MTLRenderPipelineState
+    private let format: MTLPixelFormat
+    private var styled: MTLRenderPipelineState?
+    private var style = SignalSwarm.Style()
     private var field: MTLTexture?
     private var reveal: Float = 0
     // Ripple strength, image sharing, lip opening, lateral displacement.
@@ -87,6 +106,25 @@ private final class SwarmRenderer {
         }
         particles = try pipeline("swarm", .rgba16Float, additive: true)
         filter = try pipeline("filter", format)
+        self.format = format
+    }
+
+    private func styledPipeline() -> MTLRenderPipelineState? {
+        if let styled { return styled }
+        // A separate library leaves the default shader exactly as it was.
+        let source = Self.shader.replacingOccurrences(of: "fragment float4 filterFragment",
+                                                      with: "float4 composeLight")
+            .replacingOccurrences(of: " [[stage_in]], constant float4 &state [[buffer(0)]],",
+                                  with: ", constant float4 &state,")
+            .replacingOccurrences(of: "texture2d<float> field [[texture(0)]]", with: "texture2d<float> field")
+        guard let library = try? queue.device.makeLibrary(source: source + Self.styledShader, options: nil)
+        else { return nil }
+        let descriptor = MTLRenderPipelineDescriptor()
+        descriptor.vertexFunction = library.makeFunction(name: "filterVertex")
+        descriptor.fragmentFunction = library.makeFunction(name: "styledFragment")
+        descriptor.colorAttachments[0].pixelFormat = format
+        styled = try? queue.device.makeRenderPipelineState(descriptor: descriptor)
+        return styled
     }
 
     private func update(target: SIMD4<Float>, expanded: Bool, reduceMotion: Bool, elapsed: Float) -> SIMD4<Float> {
@@ -105,7 +143,7 @@ private final class SwarmRenderer {
         let before = current.x
         let follow = 1 - exp(-dt / 0.075)
         current += (target - current) * SIMD4(1 - exp(-dt / 0.05), 1 - exp(-dt / 0.14), follow, follow)
-        time += dt * (0.53 + 0.92 * current.x)
+        time += dt * (0.53 + 0.92 * current.x) * style.speed
 
         // Resample on a 30 Hz grid even if a render frame is late.
         fractionalFrame += dt * 30
@@ -118,7 +156,14 @@ private final class SwarmRenderer {
     }
 
     func frame(pass: MTLRenderPassDescriptor, target: SIMD4<Float>, expanded: Bool,
-               reduceMotion: Bool, elapsed: Float) -> MTLCommandBuffer? {
+               reduceMotion: Bool, elapsed: Float, style: SignalSwarm.Style = .init()) -> MTLCommandBuffer? {
+        self.style = style
+        var target = target
+        if style.gain != 1 {
+            target.x = min(1.5, target.x * style.gain)
+            target.z = min(1.5, target.z * style.gain)
+            target.w = min(1.5, max(-1.5, target.w * style.gain))
+        }
         guard let output = pass.colorAttachments[0].texture else { return nil }
         if field?.width != output.width || field?.height != output.height {
             let spec = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float,
@@ -151,7 +196,14 @@ private final class SwarmRenderer {
             blit.endEncoding()
         }
         guard let compose = command.makeRenderCommandEncoder(descriptor: pass) else { return nil }
-        compose.setRenderPipelineState(filter)
+        if (style.hue != 0 || style.intensity != 1), let pipeline = styledPipeline() {
+            let angle = style.hue * .pi / 180
+            var look = SIMD4<Float>(cos(angle), sin(angle), style.intensity, 0)
+            compose.setRenderPipelineState(pipeline)
+            compose.setFragmentBytes(&look, length: MemoryLayout.size(ofValue: look), index: 1)
+        } else {
+            compose.setRenderPipelineState(filter)
+        }
         compose.setFragmentTexture(field, index: 0)
         compose.setFragmentBytes(&values, length: size, index: 0)
         compose.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
@@ -355,6 +407,19 @@ private final class SwarmRenderer {
         float emerge = smoothstep(0.23,0.91,stage+glow*0.19);
         float3 light = swarm*mix(emerge,smoothstep(0.19,0.97,progress),0.42);
         return radiance(light + (1.-light)*cluster);
+    }
+    """
+
+    // Hue rotation about the gray axis, then brightness. Only used when
+    // either differs from the default.
+    private static let styledShader = """
+
+    fragment float4 styledFragment(Vertex vertexIn [[stage_in]], constant float4 &state [[buffer(0)]],
+                                   constant float4 &look [[buffer(1)]], texture2d<float> field [[texture(0)]]) {
+        float3 rgb = composeLight(vertexIn, state, field).rgb;
+        float3 axis = float3(0.57735);
+        rgb = rgb*look.x + cross(axis,rgb)*look.y + axis*dot(axis,rgb)*(1.-look.x);
+        return radiance(saturate(max(rgb,0.)*look.z));
     }
     """
 }

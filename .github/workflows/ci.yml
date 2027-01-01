@@ -31,4 +31,31 @@ jobs:
           cache-dependency-glob: |
             Engine/uv.lock
             scripts/check
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
       - run: scripts/check
+
+  mobile:
+    name: iPhone app checks
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: Mobile
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: Mobile/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Check the native fingerprint
+        run: ../scripts/ota fingerprint --check
+      - run: npm run typecheck
+      - run: npm test -- --ci

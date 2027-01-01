@@ -97,3 +97,24 @@ enum FrozenSessions {
         .phone("TFNSMYoAAAABAAAAAAAAADLm6vWd5iwGeDr4ruuwOVtmDuqBcDliF3ccum8I6iixakD0+ySB6fzrfaN9U5oHsyOTQG8KAfFi+zF1dPONHmH0fHuunE0fBhJSetk320BjETw26EOFgSdvzION9lMyFeL1onGBUrkj5eefSEnt9FYvMIPWuue23qUAE6LWArWzWic="),
     ]
 }
+
+extension FrozenSessions {
+    /// Version 2 with the script channel.
+    static let channelMacOffer = #"{"appVersion":"1.1.0 (2)","captureFormats":[1],"features":["continuous","settings","jsChannel","js.example"],"minimumVersion":1,"version":2}"#
+    static let channelPhoneOffer = #"{"appVersion":"1.1 (2)","captureFormats":[1],"features":["continuous","settings","jsChannel","js.example"],"minimumVersion":1,"version":2}"#
+    static let channel: [Record] = [
+        .phone("TFNSMSwAAABMU1Jlc3VtZTEBAADOjTrRzLYz7HtwwXgUpcduzQKWhQUNNEdFugWHDlh92Q=="),
+        .mac("TFNSMUsAAABMU1JlcGx5MQEAAKTgkpK2UcJ4uXcsVp9fqbsT2Qa0araMnfncK0QJ+KKJxeJhr1zq14pm/531zRcTLocrct24xG8PZuELL/H94hU="),
+        .phone("TFNSMUMAAABMU0FwcHJvdmUxwWSi23nt48kLYi79UF0cp7DLrde0dpUCVoMFgkTyo0QAAAAAAAAAAJwx6yMKeu5l+R09YcANS+50"),
+        .mac("TFNSMaUAAAAAAAAAAAAAALhC2SHbiZDOL5x3kpWAWbHTD4jHTw5HE8YqjN+5iZ58eVMLRIZDxb5YJPuSUPhhU01scK0NLuG3xgBm/Eh3qeRNoe5hwMEqwXAyuosonxMBhvxfKpz+Spdx6iQfjcelL9uVlJLFuM+MwVpI92Q07vVbxGnwpxPVNrlg9ZPb/PLIVBrZ7oPp2eNWQhAEhj1DGjrqEeTm1uRw/IsObPA="),
+        .phone("TFNSMaMAAAABAAAAAAAAADLm6vWd5iwGeDr4ruuwOVtmDuuBcDpiF3ccum8I6iixakD0+ySB6fzrfaN9U5oHsyOTQG8KAfFi+zF1dPONHmH0fHuunE0fBhJSetk320BjEU04oF2vhy9s14u3sQ1jFv615TPRE+s55bexDQTuvwJ0ICfYoqP6MZB9NFBrXEL0bmjcKikWJ2JfitDou9qmfsuGkZOkeHkweEMG"),
+        .mac("TFNSMRkAAAABAAAAAAAAAPRdoSBzEdHP7m3JV2s69MND"),
+        .mac("TFNSMUEAAAACAAAAAAAAAFgXy5BP60KrToCinvRmCgOFWDvVqnGjeWuVxAwdC9fWTXlEU6IiBzE75mckIxoG3f+OkwROtkbusg=="),
+        .mac("TFNSMTkAAAADAAAAAAAAACVbNQR+N8I+zSQ1oI+RtEpkuswNiCgMbCbxKGs24CNakckZ970qWozhNieACyo7RT0="),
+        .mac("TFNSMSIAAAAEAAAAAAAAANIru474PhZZDzRBrQBAAQ9qDEHZWLh9dJOF"),
+        .phone("TFNSMU0AAAACAAAAAAAAAKB33sh7cVFA02XRL/jAIeezRKi5PL4FtBYRFleONpOw10BwLf98ZHrN7RuyshYyAzLy7GT1S06G4b/bmPs+BiwfN9abYg=="),
+        .phone("TFNSMRwAAAADAAAAAAAAADAlTJnbG2H3/GKvveMtk5jXokbw"),
+        .mac("TFNSMRoAAAAFAAAAAAAAAKAqiTGdXllGUSzVHre6lNDPCA=="),
+        .phone("TFNSMSEAAAAEAAAAAAAAAF/lQziQ1hHtK/s/smB9kbnFmHSIx3J7smw="),
+    ]
+}

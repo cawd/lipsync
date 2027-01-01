@@ -179,6 +179,20 @@ final class ReadingSession {
             }
         }
     }
+
+    // Script channel with the iPhone interface. See ScriptChannel.
+    /// `js.` features offered from the next negotiation on.
+    @ObservationIgnored var jsFeatures = [String]()
+    /// Messages are decoded only while a handler is set.
+    @ObservationIgnored var onPhoneMessage: ((_ topic: String, _ data: ChannelJSON) -> Void)?
+    @ObservationIgnored var onPhoneRaw: ((_ tag: UInt8, _ body: Data) -> Void)?
+    @ObservationIgnored private var inbox: ScriptChannel.Receiver<ScriptChannel.Incoming>?
+    @ObservationIgnored private var scriptRecords: UInt16 = 0
+    @ObservationIgnored private var outbox: ScriptChannel.Outbox?
+    @ObservationIgnored private var pump: Task<Void, Never>?
+    private var offered: ProtocolOffer { protocolOffer.adding(scriptFeatures: jsFeatures) }
+    var hasScriptChannel: Bool { outbox != nil }
+
     // `frames` holds the run being decoded. Once a gap closes that run,
     // later runs wait here so no decoder window spans a gap.
     @ObservationIgnored private var laterRuns = [Data]()
@@ -331,7 +345,7 @@ final class ReadingSession {
     func greetPhone() {
         guard seeksPhone, phase == .off else { return }
         if let wait = pairingLimiter.wait() { return stopSeeking(nil, PairingLimiter.message(wait: wait)) }
-        let next = NearbyPairing(role: .mac, offer: protocolOffer, mac: macIdentity)
+        let next = NearbyPairing(role: .mac, offer: offered, mac: macIdentity)
         guard let greeting = try? next.greet(), receiver?.sendControl(greeting) == true else {
             return dropPhone()
         }
@@ -487,7 +501,7 @@ final class ReadingSession {
     private func beginHandshake() {
         approvedOnMac = false
         approvedOnPhone = false
-        let connection = ReadingChannel(role: .mac, offer: protocolOffer)
+        let connection = ReadingChannel(role: .mac, offer: offered)
         channel = connection
         phoneRequestedPairing = false
         phase = .connecting
@@ -555,7 +569,85 @@ final class ReadingSession {
             if connection.negotiates, !send(.ready) { return }
             remember(connection)
         }
+        closeScriptChannel()
+        if connection.agreement?.supports(.jsChannel) == true {
+            // The USB socket holds 8 KiB and drops the link on a short write.
+            outbox = nearby ? ScriptChannel.Outbox() : ScriptChannel.Outbox(chunkSize: 2048, maxRawBytes: 2048)
+            inbox = ScriptChannel.Receiver(prepare: { $0 }) { [weak self] incoming, ticket in
+                DispatchQueue.main.async {
+                    defer { ticket.finish() }
+                    guard ticket.isCurrent, let self else { return }
+                    switch incoming {
+                    case .message(let message): self.onPhoneMessage?(message.topic, message.data)
+                    case let .raw(tag, body): self.onPhoneRaw?(tag, body)
+                    }
+                }
+            }
+        }
         becomeReady()
+    }
+
+    /// Queues a message for the iPhone interface. False when the channel is
+    /// closed, the message is invalid or too large, or the rate limit is hit.
+    @discardableResult
+    func sendToPhone(topic: String, data: ChannelJSON) -> Bool {
+        guard outbox?.admits(0) == true, let payload = ScriptChannel.encode(topic: topic, data: data),
+              outbox?.enqueue(message: payload) == true else { return false }
+        pumpScriptChannel()
+        return true
+    }
+
+    /// Queues raw bytes under a tag from 201 to 255.
+    @discardableResult
+    func sendRawToPhone(tag: UInt8, body: Data) -> Bool {
+        guard ScriptChannel.rawTags.contains(tag), outbox?.enqueue(tag: tag, body: body) == true else { return false }
+        pumpScriptChannel()
+        return true
+    }
+
+    private func pumpScriptChannel() {
+        guard pump == nil else { return }
+        pump = Task { [weak self] in
+            // Let control messages queued in this turn go first.
+            await Task.yield()
+            while !Task.isCancelled, self?.writeScriptRecord() == true {
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            if !Task.isCancelled { self?.pump = nil }
+        }
+    }
+
+    private func writeScriptRecord() -> Bool {
+        guard let record = outbox?.next(), let channel else { return false }
+        guard let data = try? channel.packet(.unknown(tag: record.tag, body: record.body)) else { return true }
+        guard receiver?.sendControl(data) == true else {
+            // The sealed record used a counter, so the link can't continue.
+            pump = nil
+            failConnection()
+            return false
+        }
+        return true
+    }
+
+    private func receiveScriptRecord(_ tag: UInt8, _ body: Data) {
+        guard outbox != nil, ScriptChannel.carries(tag) else { return }
+        scriptRecords &+= 1
+        if Int(scriptRecords) % ScriptChannel.receiptInterval == 0,
+           let data = try? channel?.packet(.unknown(tag: ScriptChannel.tag, body: ScriptChannel.receipt(scriptRecords))),
+           receiver?.sendControl(data) != true {
+            return failConnection()
+        }
+        guard (tag == ScriptChannel.tag ? onPhoneMessage != nil : onPhoneRaw != nil) else { return }
+        inbox?.receive(tag: tag, body: body)
+    }
+
+    private func closeScriptChannel() {
+        pump?.cancel()
+        pump = nil
+        outbox = nil
+        inbox?.close()
+        inbox = nil
+        scriptRecords = 0
     }
 
     private func sendSettings() -> Bool {
@@ -659,6 +751,7 @@ final class ReadingSession {
         transcript = ""
         channel = nil
         agreement = nil
+        closeScriptChannel()
         work?.cancel()
         work = nil
         if salvage == nil { inFlight?.task.cancel() }
@@ -768,7 +861,7 @@ final class ReadingSession {
     func receive(_ payload: Data, arrival: ContinuousClock.Instant = .now) {
         if receiveSeeking(payload) { return }
         if phase == .off, ReadingWire.isResumeOffer(payload) {
-            let candidate = ReadingChannel(role: .mac, offer: protocolOffer)
+            let candidate = ReadingChannel(role: .mac, offer: offered)
             pendingResume = nil
             guard let credential = resumeCredential(),
                   let reply = try? candidate.resumeReply(to: payload, using: credential, enrolling: enrollment != nil),
@@ -872,8 +965,8 @@ final class ReadingSession {
                 case .updateRequired(let refusal): refuse(refusal)
                 case nil: failConnection()
                 }
-            case .unknown:
-                break
+            case let .unknown(tag, body):
+                receiveScriptRecord(tag, body)
             case .requestStart:
                 phoneControls = true
                 switch phase {
