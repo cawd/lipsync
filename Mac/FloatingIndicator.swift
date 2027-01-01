@@ -124,6 +124,24 @@ final class FloatingIndicator: NSPanel {
         refresh(after: open ? 0 : IndicatorTiming.handoff)
     }
 
+    /// Briefly shows that a reading couldn't start without a face.
+    /// Returns false when the caller should open the window.
+    func showMissingFace() -> Bool {
+        syncReading()
+        guard presence.seek(at: Self.now) else { return false }
+        refresh()
+        guard isVisible else {
+            presence.clearNotice()
+            refresh()
+            return false
+        }
+        tint(true)
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
+            .announcement: "Face your iPhone", .priority: NSAccessibilityPriorityLevel.medium.rawValue
+        ])
+        return true
+    }
+
     private func post(_ notice: IndicatorNotice) {
         syncReading()
         presence.post(notice, at: Self.now)
@@ -177,6 +195,18 @@ final class FloatingIndicator: NSPanel {
     }
 
     private func followFace() {
+        if presence.seeking {
+            if session.phase != .ready {
+                presence.clearNotice()
+                refresh()
+            } else if session.generation != nil {
+                presence.found(at: Self.now)
+                tint(false)
+            } else {
+                tint(true)
+            }
+            return
+        }
         let missing = session.phase == .recording && session.generation == nil
         if missing {
             guard losing == nil, motion.isLost == false else { return }
@@ -238,7 +268,7 @@ final class FloatingIndicator: NSPanel {
     private func schedule() {
         expiry?.invalidate()
         expiry = nil
-        guard case .notice = presence.mode else {
+        guard presence.expiry != nil || presence.notice != nil && !presence.learning else {
             presence.hold(false, at: Self.now)
             return
         }
@@ -303,7 +333,7 @@ final class FloatingIndicator: NSPanel {
         let canvas = exact || state.canvas.isEmpty ? wanted : state.canvas.union(wanted)
         if state.vertical != placement.vertical { state.vertical = placement.vertical }
         let current = motion.frame
-        let swarm = current.swarm > 0 || motion.target == .reading
+        let swarm = current.swarm > 0 || motion.target == .reading || motion.target == .seeking
         if state.showsSwarm != swarm { state.showsSwarm = swarm }
         state.frame = current
         if state.canvas != canvas {
@@ -327,7 +357,7 @@ final class FloatingIndicator: NSPanel {
         switch presence.mode {
         case .hidden: break
         case .reading, .learning: toggleReading()
-        case .notice:
+        case .notice, .seeking:
             presence.clearNotice()
             refresh()
             openViewer()

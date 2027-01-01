@@ -134,8 +134,32 @@ import Foundation
         p.setReading(true)
         p.setLearning(false, at: 501)
         precondition(p.mode == .reading)
-        p.enabled = false
+        p.setReading(false)
+
+        // A shortcut without a face shows briefly and yields to everything else.
+        precondition(p.seek(at: 600) && p.mode == .seeking && p.expiry == 600 + IndicatorPresence.seekTime)
+        p.hold(true, at: 600)
+        p.tick(at: 600 + IndicatorPresence.seekTime)
         precondition(p.mode == .hidden)
+        p.hold(false, at: 603)
+        precondition(p.seek(at: 610))
+        p.found(at: 610.5)
+        precondition(p.expiry == 610.5 + IndicatorPresence.foundTime)
+        p.setReading(true)
+        precondition(p.mode == .reading && !p.seek(at: 611))
+        p.setReading(false)
+        precondition(p.mode == .hidden)
+        precondition(p.seek(at: 620))
+        p.post(problem, at: 620)
+        precondition(p.mode == .notice(problem) && !p.seek(at: 621))
+        p.clearNotice()
+        precondition(p.seek(at: 630))
+        p.setLearning(true, at: 630)
+        precondition(!p.seek(at: 631))
+        p.setLearning(false, at: 631)
+        precondition(p.mode == .hidden)
+        p.enabled = false
+        precondition(p.mode == .hidden && !p.seek(at: 640))
     }
 
     static func checkMotion(in area: CGRect) {
@@ -201,6 +225,14 @@ import Foundation
             m.show(.hidden, after: IndicatorTiming.handoff)
             settle(&m)
             precondition(m.isHidden && m.frame.opacity == 0)
+
+            m.show(.seeking)
+            m.setLost(true)
+            precondition(m.frame.lost == 1)
+            settle(&m)
+            precondition(m.frame.rect == full && m.frame.swarm == 1)
+            m.show(.hidden)
+            settle(&m)
 
             // Reduce Motion fades in place.
             m.reduceMotion = true

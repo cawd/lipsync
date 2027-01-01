@@ -349,6 +349,11 @@ private struct ReadingPanel: View {
     private var active: Bool {
         [.recording, .finishing, .decoding].contains(session.phase)
     }
+    /// Mirrors the conditions under which the panel says "Face your iPhone".
+    private var seeking: Bool {
+        !viewer.phonePaused && session.phase == .ready && session.review == nil
+            && !session.canStart && !session.stoppedEarly
+    }
     // Let the highlight leave with its phrase before the next
     // prompt fades in. No delay on first launch, cancellations or errors.
     private var promptTransition: AnyTransition {
@@ -392,7 +397,9 @@ private struct ReadingPanel: View {
             if active {
                 ReadingPlate(shape: DesktopStyle.surface, active: true).transition(.identity)
             } else {
-                ReadingPlate(shape: DesktopStyle.surface, active: false)
+                ReadingPlate(shape: DesktopStyle.surface, active: false, seeking: seeking)
+                    // A color change only, so it eases with Reduce Motion too.
+                    .animation(.easeInOut(duration: 0.3), value: seeking)
                     .matchedGeometryEffect(id: ConnectPage.Element.plate, in: motion)
                     .transition(promptTransition)
                 Color.clear
@@ -532,7 +539,7 @@ private struct ReadingPanel: View {
     @ViewBuilder private var status: some View {
         if session.phase == .ready, session.review != nil {
             Label("Check the last phrase beside the pill.", systemImage: "questionmark.bubble")
-        } else if session.phase == .ready, !session.canStart, !session.stoppedEarly {
+        } else if seeking {
             Label("Face your iPhone", systemImage: "viewfinder")
         } else if let message = session.message, viewer.link == .connected {
             Label(message, systemImage: "info.circle")

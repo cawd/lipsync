@@ -195,6 +195,8 @@ final class DesktopController: NSObject, NSApplicationDelegate {
             try monitor.register(shortcut, pressed: { [weak self] in
                 guard let self, prefs.shortcutEnabled, !prefs.recordingShortcut else { return }
                 if session.canStart { session.pressShortcut() }
+                else if session.phase == .ready, !self.updater.holdsReadings, self.access.allowed,
+                        self.indicator?.showMissingFace() == true { return }
                 else if session.phase == .off || session.phase == .ready { self.showViewer() }
             }, released: {
                 if session.shortcutStarted { session.release() }

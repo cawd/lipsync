@@ -190,6 +190,7 @@ struct IndicatorPill: View {
     private var status: String {
         switch state.mode {
         case .notice(let notice): notice.text
+        case .seeking: source.reading.generation == nil ? "Face your iPhone" : "Ready"
         case .learning where !state.warning: "Check the last phrase"
         default: source.status
         }

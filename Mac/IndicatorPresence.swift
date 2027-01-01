@@ -15,7 +15,8 @@ struct IndicatorNotice: Equatable {
 }
 
 enum IndicatorMode: Equatable {
-    case hidden, reading, learning, notice(IndicatorNotice)
+    /// `seeking` answers a shortcut pressed while no face is in view.
+    case hidden, reading, seeking, learning, notice(IndicatorNotice)
 
     var isVisible: Bool { self != .hidden }
 }
@@ -25,22 +26,41 @@ struct IndicatorPresence {
     private(set) var reading = false
     private(set) var learning = false
     private(set) var notice: IndicatorNotice?
+    private(set) var seeking = false
     private var deadline: TimeInterval?
     private var held = false
     var enabled = true
 
     static let resumeGrace: TimeInterval = 1.5
+    static let seekTime: TimeInterval = 2
+    /// How long the pill stays once the face is found.
+    static let foundTime: TimeInterval = 0.7
 
     var mode: IndicatorMode {
         guard enabled else { return .hidden }
         if reading { return .reading }
         if learning { return .learning }
+        if seeking { return .seeking }
         if let notice { return .notice(notice) }
         return .hidden
     }
 
     /// When `tick` next has something to do.
     var expiry: TimeInterval? { deadline }
+
+    /// Returns false when the pill can't show this now.
+    mutating func seek(at now: TimeInterval) -> Bool {
+        guard enabled, !reading, !learning, notice?.kind != .problem else { return false }
+        notice = nil
+        seeking = true
+        deadline = now + Self.seekTime
+        return true
+    }
+
+    mutating func found(at now: TimeInterval) {
+        guard seeking, let deadline else { return }
+        self.deadline = min(deadline, now + Self.foundTime)
+    }
 
     mutating func setReading(_ active: Bool) {
         if active && !reading { clearNotice() }
@@ -51,6 +71,7 @@ struct IndicatorPresence {
         guard open != learning else { return }
         learning = open
         // A notice waits behind the prompt and gets its full time afterwards.
+        if open && seeking { clearNotice() }
         if open { deadline = nil } else { arm(at: now) }
     }
 
@@ -58,6 +79,7 @@ struct IndicatorPresence {
         guard enabled, !reading else { return }
         // A passing hint never replaces a problem with typed text.
         if notice?.kind == .problem && next.kind == .hint { return }
+        seeking = false
         notice = next
         arm(at: now)
     }
@@ -75,6 +97,7 @@ struct IndicatorPresence {
 
     mutating func clearNotice() {
         notice = nil
+        seeking = false
         deadline = nil
     }
 
@@ -214,7 +237,7 @@ struct IndicatorMotion {
     /// The box the pill rests in for a mode, including its inset.
     func box(for mode: IndicatorMode) -> CGRect {
         switch mode {
-        case .reading: placement.frame(in: area, active: true)
+        case .reading, .seeking: placement.frame(in: area, active: true)
         case .learning: placement.frame(in: area, active: false)
         case .notice: placement.frame(in: area, size: noticeSize)
         case .hidden: placement.frame(in: area, size: seed)
@@ -344,7 +367,7 @@ struct IndicatorMotion {
 
     private func weights(_ mode: IndicatorMode) -> [Double] {
         switch mode {
-        case .reading: [1, 0, 0, 1]
+        case .reading, .seeking: [1, 0, 0, 1]
         case .learning: [0, 1, 0, 0]
         case .notice: [0, 0, 1, 0]
         case .hidden: [0, 0, 0, 0]
