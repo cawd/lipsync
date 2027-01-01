@@ -68,6 +68,8 @@ struct PhoneStreamHooks: Sendable {
     /// Added to the features offered in negotiation. List `jsChannel` to
     /// open the script channel; only valid `js.` names are added besides it.
     var extraFeatures: [String] = []
+    /// More `js.` features, read at each negotiation.
+    var currentFeatures: @Sendable () -> [String] = { [] }
     /// Once when a session is ready, and with `(nil, false)` when it ends.
     var onSession: @Sendable (ProtocolAgreement?, _ legacy: Bool) -> Void = { _, _ in }
     var onSettings: @Sendable (PhoneSettings) -> Void = { _ in }
@@ -354,12 +356,13 @@ final class PhoneStream: Sendable {
 
     /// A phone with no script interface doesn't offer the channel.
     private var offered: ProtocolOffer {
+        let observer = observer
         let extra = observer?.extraFeatures ?? []
         var result = offer
         if !extra.contains(ProtocolFeature.jsChannel.rawValue) {
             result.features.removeAll { $0 == ProtocolFeature.jsChannel.rawValue }
         }
-        return result.adding(scriptFeatures: extra)
+        return result.adding(scriptFeatures: extra + (observer?.currentFeatures() ?? []))
     }
 
     private func enqueue(_ admit: (inout ScriptChannel.Outbox) -> Bool) -> Bool {

@@ -1140,6 +1140,20 @@ enum ScriptChannel {
         return ChannelMessage(topic: topic, data: data)
     }
 
+    /// Encodes a message whose data is already JSON text.
+    static func encode(topic: String, json: String) -> Data? {
+        guard json.utf8.count <= maxMessageBytes,
+              let parsed = try? JSONSerialization.jsonObject(with: Data(json.utf8), options: .fragmentsAllowed),
+              let data = ChannelJSON(foundation: parsed) else { return nil }
+        return encode(topic: topic, data: data)
+    }
+
+    /// The canonical JSON text of one value.
+    static func text(_ value: ChannelJSON) -> String? {
+        var out = [UInt8]()
+        return value.write(to: &out, depth: 0) ? String(decoding: out, as: UTF8.self) : nil
+    }
+
     static func chunk(id: UInt16, index: UInt16, count: UInt16, _ bytes: Data) -> Data {
         var record = Data(capacity: headerSize + bytes.count)
         record.append(version)
