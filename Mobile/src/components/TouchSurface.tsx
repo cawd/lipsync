@@ -42,9 +42,8 @@ export function TouchSurface() {
         size.current = { width: layout.width, height: layout.height };
       }}
       onTouchStart={(e) => {
-        const { touches, changedTouches, target } = e.nativeEvent;
-        const here = (touches ?? []).filter((t) => t.target === target).length;
-        tracker.down(point(e), Math.max(1, here, changedTouches?.length ?? 1));
+        const { touches, changedTouches } = e.nativeEvent;
+        tracker.down(point(e), Math.max(1, touches?.length ?? 0, changedTouches?.length ?? 0));
       }}
       onTouchMove={(e) => tracker.move(point(e))}
       onTouchEnd={(e) => tracker.up(point(e))}
