@@ -3,14 +3,18 @@ import { memo, useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { cancelAnimation, useDerivedValue, useSharedValue, type SharedValue } from 'react-native-reanimated';
 import type { LightPhase } from '../gestures/readingController';
-import { useEnvironment } from '../state/environment';
+import { useEnvironment, usePalette } from '../state/environment';
 import { useReading } from '../state/session';
-import { theme } from '../theme';
+import { theme, type Palette, type Scheme } from '../theme';
 import { easeOut, smooth } from './animation';
 import { lightShader, lightTarget, stillTarget, type Curve, type Frame } from './light';
 
-let effect: SkRuntimeEffect | null | undefined;
-const getEffect = () => (effect === undefined ? (effect = Skia.RuntimeEffect.Make(lightShader())) : effect);
+const effects: Partial<Record<Scheme, SkRuntimeEffect | null>> = {};
+function getEffect(palette: Palette) {
+  const { scheme } = palette;
+  if (effects[scheme] === undefined) effects[scheme] = Skia.RuntimeEffect.Make(lightShader(palette));
+  return effects[scheme];
+}
 
 interface Layer { x: SharedValue<number>; y: SharedValue<number>; reach: SharedValue<number>; fade: SharedValue<number> }
 
@@ -23,10 +27,10 @@ function useLayer(reach: number, fade: number): Layer {
   };
 }
 
-function Field({ layer, width, height }: { layer: Layer; width: number; height: number }) {
+function Field({ layer, width, height, palette }: { layer: Layer; width: number; height: number; palette: Palette }) {
   const { x, y, reach, fade } = layer;
   const uniforms = useDerivedValue(() => ({ size: [width, height], center: [x.value, y.value], reach: reach.value, fade: fade.value }));
-  const source = getEffect();
+  const source = getEffect(palette);
   return source ? <Fill><Shader source={source} uniforms={uniforms} /></Fill> : null;
 }
 
@@ -39,7 +43,7 @@ function move(value: SharedValue<number>, to: number, curve: Curve) {
   }
 }
 
-function MovingLight({ phase, frame }: { phase: LightPhase; frame: Frame }) {
+function MovingLight({ phase, frame, palette }: { phase: LightPhase; frame: Frame; palette: Palette }) {
   const layer = useLayer(0, 1);
   const previous = useRef(phase.kind);
   const bounds = useRef(frame);
@@ -53,10 +57,10 @@ function MovingLight({ phase, frame }: { phase: LightPhase; frame: Frame }) {
     }
     move(layer.reach, target.reach, target.curve);
   }, [phase]);
-  return <Field layer={layer} width={frame.width} height={frame.height} />;
+  return <Field layer={layer} width={frame.width} height={frame.height} palette={palette} />;
 }
 
-function StillLight({ phase, frame }: { phase: LightPhase; frame: Frame }) {
+function StillLight({ phase, frame, palette }: { phase: LightPhase; frame: Frame; palette: Palette }) {
   const contact = useLayer(theme.light.contact, 0);
   const settled = useLayer(1, 0);
   const previous = useRef<LightPhase['kind']>('idle');
@@ -74,8 +78,8 @@ function StillLight({ phase, frame }: { phase: LightPhase; frame: Frame }) {
   }, [phase, frame.width, frame.height]);
   return (
     <>
-      <Field layer={contact} width={frame.width} height={frame.height} />
-      <Field layer={settled} width={frame.width} height={frame.height} />
+      <Field layer={contact} width={frame.width} height={frame.height} palette={palette} />
+      <Field layer={settled} width={frame.width} height={frame.height} palette={palette} />
     </>
   );
 }
@@ -84,20 +88,22 @@ function StillLight({ phase, frame }: { phase: LightPhase; frame: Frame }) {
 export const ReadingLight = memo(function ReadingLight({ left, top }: { left: number; top: number }) {
   const { phase } = useReading();
   const { reduceMotion } = useEnvironment();
+  const palette = usePalette();
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
   const frame = size && { ...size, left, top };
   return (
     <View
       testID="reading-light"
-      style={[StyleSheet.absoluteFill, { backgroundColor: theme.colors.background }]}
+      style={[StyleSheet.absoluteFill, { backgroundColor: palette.background }]}
       pointerEvents="none"
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
       onLayout={({ nativeEvent: { layout } }) => setSize({ width: layout.width, height: layout.height })}
     >
       {frame && (
+        // Context doesn't reach inside the canvas.
         <Canvas style={StyleSheet.absoluteFill}>
-          {reduceMotion ? <StillLight phase={phase} frame={frame} /> : <MovingLight phase={phase} frame={frame} />}
+          {reduceMotion ? <StillLight phase={phase} frame={frame} palette={palette} /> : <MovingLight phase={phase} frame={frame} palette={palette} />}
         </Canvas>
       )}
     </View>

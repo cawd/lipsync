@@ -4,7 +4,7 @@ import { memo, useMemo, useState } from 'react';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { easeOut, useFollow } from '../motion/animation';
-import { useEnvironment } from '../state/environment';
+import { useEnvironment, usePalette } from '../state/environment';
 import { tail } from '../state/longText';
 import { useCaption } from '../state/session';
 import { theme } from '../theme';
@@ -35,6 +35,7 @@ const mask = (
 export const LiveCaption = memo(function LiveCaption({ centered = false, style }: { centered?: boolean; style?: StyleProp<ViewStyle> }) {
   const { text } = useCaption();
   const { reduceMotion } = useEnvironment();
+  const colors = usePalette();
   // More than fits on screen, at a steady layout cost.
   const shown = useMemo(() => tail(text, c.minBytes, c.maxBytes), [text]);
   const empty = text === '';
@@ -57,7 +58,7 @@ export const LiveCaption = memo(function LiveCaption({ centered = false, style }
         {/* Anchored at the bottom, so text that outgrows the box overflows upward. */}
         <Animated.View style={[styles.box, fade]}>
           <View style={[styles.content, { minHeight: height, justifyContent: centered ? 'center' : 'flex-start' }]}>
-            <Label font="caption" color={theme.colors.caption} style={styles.text}>{shown}</Label>
+            <Label font="caption" color={colors.caption} style={styles.text}>{shown}</Label>
           </View>
         </Animated.View>
       </MaskedView>

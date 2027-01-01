@@ -1,5 +1,5 @@
 import { StyleSheet, useWindowDimensions, View, type StyleProp, type ViewStyle } from 'react-native';
-import { useEnvironment, useTypeSize } from '../state/environment';
+import { useEnvironment, usePalette, useTypeSize } from '../state/environment';
 import { controls, type Control } from '../state/model';
 import { useSession, useSnapshot } from '../state/session';
 import { strings } from '../strings';
@@ -10,12 +10,13 @@ import { FittedLabel, Icon, Label, Spinner } from './primitives';
 const c = theme.controls;
 
 function Paired({ name, code }: { name: string; code: string }) {
+  const colors = usePalette();
   const size = Math.min(64, fontSize(theme.fonts.consentCode, useTypeSize()));
   return (
     <View style={styles.paired}>
-      <Label font="consentTitle" color={theme.colors.primary} numberOfLines={3} accessibilityRole="header">{name}</Label>
+      <Label font="consentTitle" color={colors.primary} numberOfLines={3} accessibilityRole="header">{name}</Label>
       <Label
-        font="consentCode" color={theme.colors.primary} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.35}
+        font="consentCode" color={colors.primary} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.35}
         accessibilityLabel={code.split('').join(' ')}
         style={{ fontSize: size, lineHeight: size * 1.2, marginVertical: 0, fontVariant: ['tabular-nums'] }}
       >

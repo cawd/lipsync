@@ -76,6 +76,7 @@ public final class LipSyncDataModule: Module {
             Prop("speed") { (view: DataSwarmView, value: Double?) in view.speed = value }
             Prop("hue") { (view: DataSwarmView, value: Double?) in view.hue = value }
             Prop("intensity") { (view: DataSwarmView, value: Double?) in view.intensity = value }
+            Prop("onLight", false) { (view: DataSwarmView, value: Bool) in view.onLight = value }
             Prop("fps") { (view: DataSwarmView, value: Double?) in view.fps = value }
             Prop("reduceMotion") { (view: DataSwarmView, value: Bool?) in view.reduceMotion = value }
             OnViewDidUpdateProps { (view: DataSwarmView) in view.apply() }

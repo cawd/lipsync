@@ -2,6 +2,7 @@ import { Button, ContextMenu, Host, Menu, RNHostView } from '@expo/ui/swift-ui';
 import { accessibilityHint, accessibilityLabel, buttonStyle, menuIndicator } from '@expo/ui/swift-ui/modifiers';
 import type { ReactElement } from 'react';
 import { Pressable } from 'react-native';
+import { useEnvironment } from '../state/environment';
 import type { Action, Command } from '../state/model';
 
 interface Props {
@@ -19,12 +20,13 @@ const ignore = () => {};
 
 /** A system menu anchored to its child. Give the child a numeric `maxWidth` so long text wraps. */
 export function NativeMenu({ actions, onSelect, onPress, label, hint, children }: Props) {
+  const { scheme } = useEnvironment();
   const items = actions.map((action) => (
     <Button key={action.command + action.label} label={action.label} role={action.destructive ? 'destructive' : 'default'} onPress={() => onSelect(action.command)} />
   ));
   // Sized by Yoga like a plain view, the same way `@expo/ui/community/menu` does it.
   return (
-    <Host colorScheme="dark" ignoreSafeArea="all" alignment="center">
+    <Host colorScheme={scheme} ignoreSafeArea="all" alignment="center">
       {onPress ? (
         <ContextMenu>
           <ContextMenu.Trigger>

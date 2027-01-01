@@ -1,6 +1,6 @@
 import type { LightPhase } from '../gestures/readingController';
 import type { Point } from '../gestures/readingGesture';
-import { theme, type GradientStop } from '../theme';
+import { palettes, theme, type GradientStop, type Palette } from '../theme';
 
 const light = theme.light;
 
@@ -105,14 +105,14 @@ function ramp(name: string, stops: readonly GradientStop[]): string {
  * Split the cool highlight away from the iris as the light spreads.
  * Both gradients settle completely when the gesture ends.
  */
-export function lightShader(): string {
+export function lightShader({ field, glint }: Pick<Palette, 'field' | 'glint'> = palettes.dark): string {
   return `
 uniform float2 size;
 uniform float2 center;
 uniform float reach;
 uniform float fade;
-${ramp('field', perceptualStops(light.field))}
-${ramp('glint', perceptualStops(light.glint))}
+${ramp('field', perceptualStops(field))}
+${ramp('glint', perceptualStops(glint))}
 half4 main(float2 p) {
   if (reach <= 0.0) return half4(0.0);
   float contact = ${f(light.contact)};

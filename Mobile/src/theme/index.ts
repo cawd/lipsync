@@ -22,9 +22,32 @@ export type GradientStop = readonly [location: number, r: number, g: number, b: 
 
 const white = '#FFFFFF';
 const secondary = 'rgba(235, 235, 245, 0.6)';
+const ink = '#1F1F1F';
 
-export const theme = {
-  colors: {
+export type Scheme = 'light' | 'dark';
+
+export interface Palette {
+  scheme: Scheme;
+  background: string;
+  primary: string;
+  secondary: string;
+  spinner: string;
+  guideIdle: string;
+  guideActive: string;
+  caption: string;
+  buttonText: string;
+  /** Fill whenever the button isn't glass. */
+  buttonFill: string;
+  buttonGlass: boolean;
+  buttonGlassTint: string | undefined;
+  /** The reading light. The last field stop matches `background`. */
+  field: GradientStop[];
+  glint: GradientStop[];
+}
+
+export const palettes: Record<Scheme, Palette> = {
+  dark: {
+    scheme: 'dark',
     background: '#000000',
     primary: white,
     secondary,
@@ -33,11 +56,54 @@ export const theme = {
     guideActive: 'rgba(255, 255, 255, 0.96)',
     caption: white,
     buttonText: white,
-    /** Fallback fill before iOS 26, and whenever `button.style` is "filled". */
     buttonFill: 'rgba(255, 255, 255, 0.18)',
-    buttonGlassTint: undefined as string | undefined,
+    buttonGlass: true,
+    buttonGlassTint: undefined,
+    field: [
+      [0, 0.21, 0.15, 0.46, 1],
+      [0.22, 0.13, 0.09, 0.3, 1],
+      [0.45, 0.04, 0.06, 0.17, 1],
+      [0.68, 0.02, 0.03, 0.09, 1],
+      [1, 0, 0, 0, 1],
+    ],
+    glint: [
+      [0, 0.26, 0.44, 0.79, 1],
+      [0.23, 0.1, 0.36, 0.64, 0.89],
+      [0.57, 0.05, 0.3, 0.61, 0.35],
+      [1, 0.05, 0.3, 0.61, 0],
+    ],
   },
+  // Ink and soft tints from the consent screen and Mac setup.
+  light: {
+    scheme: 'light',
+    background: white,
+    primary: ink,
+    secondary: 'rgba(0, 0, 0, 0.6)',
+    spinner: '#3C3C43',
+    guideIdle: 'rgba(0, 0, 0, 0.72)',
+    guideActive: 'rgba(0, 0, 0, 0.88)',
+    caption: ink,
+    buttonText: white,
+    buttonFill: ink,
+    buttonGlass: false,
+    buttonGlassTint: undefined,
+    field: [
+      [0, 0.8, 0.74, 1, 1],
+      [0.22, 0.86, 0.83, 1, 1],
+      [0.45, 0.92, 0.92, 1, 1],
+      [0.68, 0.96, 0.96, 1, 1],
+      [1, 1, 1, 1, 1],
+    ],
+    glint: [
+      [0, 0.62, 0.82, 1, 1],
+      [0.23, 0.7, 0.87, 1, 0.89],
+      [0.57, 0.78, 0.91, 1, 0.35],
+      [1, 0.78, 0.91, 1, 0],
+    ],
+  },
+};
 
+export const theme = {
   fonts: {
     status: { style: 'subheadline', weight: 'medium' },
     body: { style: 'subheadline', weight: 'regular' },
@@ -97,7 +163,6 @@ export const theme = {
   },
 
   button: {
-    style: 'glass' as 'glass' | 'filled',
     minWidth: 142,
     minHeight: 34,
     innerPadding: 5,
@@ -120,7 +185,7 @@ export const theme = {
     bottomClearance: 0.65,
     captionGap: { max: 86, ratio: 0.19 },
     /** Passed to the native swarm. Leave empty for the default look. */
-    swarm: {} as Omit<SwarmViewProps, 'style' | 'expanded' | 'live' | 'reduceMotion'>,
+    swarm: {} as Omit<SwarmViewProps, 'style' | 'expanded' | 'live' | 'reduceMotion' | 'onLight'>,
   },
 
   caption: {
@@ -168,19 +233,6 @@ export const theme = {
     glintRadius: 0.53,
     glintDrop: 0.2,
     glintFade: 0.44,
-    field: [
-      [0, 0.21, 0.15, 0.46, 1],
-      [0.22, 0.13, 0.09, 0.3, 1],
-      [0.45, 0.04, 0.06, 0.17, 1],
-      [0.68, 0.02, 0.03, 0.09, 1],
-      [1, 0, 0, 0, 1],
-    ] as GradientStop[],
-    glint: [
-      [0, 0.26, 0.44, 0.79, 1],
-      [0.23, 0.1, 0.36, 0.64, 0.89],
-      [0.57, 0.05, 0.3, 0.61, 0.35],
-      [1, 0.05, 0.3, 0.61, 0],
-    ] as GradientStop[],
     timing: { contact: 140, release: 240, settle: 440, fall: 540, crossfade: 140 },
   },
 };

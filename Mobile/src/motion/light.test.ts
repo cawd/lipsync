@@ -1,4 +1,4 @@
-import { theme } from '../theme';
+import { palettes } from '../theme';
 import { anchor, holdReach, lightShader, lightTarget, perceptualStops, stillTarget } from './light';
 
 const frame = { width: 400, height: 800, left: 0, top: 60 };
@@ -29,10 +29,17 @@ it('keeps a fixed reach under Reduce Motion', () => {
 });
 
 it('fills in gradient stops and keeps the originals', () => {
-  const stops = perceptualStops(theme.light.glint);
+  const stops = perceptualStops(palettes.dark.glint);
   expect(stops).toHaveLength(13);
-  theme.light.glint.forEach((stop, i) => expect(stops[i * 4]).toEqual(stop));
+  palettes.dark.glint.forEach((stop, i) => expect(stops[i * 4]).toEqual(stop));
   const flat = perceptualStops([[0, 0.2, 0.4, 0.6, 1], [1, 0.2, 0.4, 0.6, 0]]);
   [0.2, 0.4, 0.6, 0.5].forEach((v, i) => expect(flat[2][i + 1]).toBeCloseTo(v, 4));
   expect(lightShader()).not.toMatch(/NaN|undefined/);
+});
+
+it('ends each reading light on its own background', () => {
+  expect(palettes.dark.field.at(-1)).toEqual([1, 0, 0, 0, 1]);
+  expect(palettes.light.field.at(-1)).toEqual([1, 1, 1, 1, 1]);
+  expect(lightShader(palettes.light)).not.toMatch(/NaN|undefined/);
+  expect(lightShader(palettes.light)).not.toEqual(lightShader(palettes.dark));
 });

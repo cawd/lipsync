@@ -15,16 +15,16 @@ export function artworkFrame(width: number, height: number, centerY?: number) {
   return { left: width / 2 - side, top: y - side / 2, width: 2 * side, height: side };
 }
 
-const Swarm = memo(function Swarm({ expanded, live, reduceMotion }: { expanded: boolean; live: boolean; reduceMotion: boolean }) {
+const Swarm = memo(function Swarm({ expanded, live, reduceMotion, onLight }: { expanded: boolean; live: boolean; reduceMotion: boolean; onLight: boolean }) {
   const { bindings: { SwarmView } } = useSession();
-  return <SwarmView {...a.swarm} expanded={expanded} live={live} reduceMotion={reduceMotion} style={StyleSheet.absoluteFill} />;
+  return <SwarmView {...a.swarm} {...(onLight ? { onLight } : null)} expanded={expanded} live={live} reduceMotion={reduceMotion} style={StyleSheet.absoluteFill} />;
 });
 
 interface Props { expanded: boolean; live: boolean; centerY?: number; style?: StyleProp<ViewStyle>; children?: ReactNode }
 
 /** Places the swarm. Keep it mounted through pairing and tracking changes. */
 export function Artwork({ expanded, live, centerY, style, children }: Props) {
-  const { reduceMotion } = useEnvironment();
+  const { reduceMotion, scheme } = useEnvironment();
   const [box, setBox] = useState<{ width: number; height: number } | null>(null);
   const top = useSharedValue(0);
   const left = useSharedValue(0);
@@ -54,7 +54,7 @@ export function Artwork({ expanded, live, centerY, style, children }: Props) {
         setBox((old) => (old && old.width === layout.width && old.height === layout.height ? old : { width: layout.width, height: layout.height }))}
     >
       <Animated.View testID="artwork" style={[styles.swarm, placement]} pointerEvents="none" {...hidden}>
-        <Swarm expanded={expanded} live={live} reduceMotion={reduceMotion} />
+        <Swarm expanded={expanded} live={live} reduceMotion={reduceMotion} onLight={scheme === 'light'} />
       </Animated.View>
       {children}
     </View>
