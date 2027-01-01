@@ -34,7 +34,7 @@ private struct ViewerScreen: View {
 
     private var viewer: Viewer { desktop.viewer }
     private var session: ReadingSession { viewer.reading }
-    private var inSetup: Bool { viewer.showingSetup || !desktop.access.allowed }
+    private var inSetup: Bool { viewer.showingSetup || !desktop.access.allowed || !ModelSetup.shared.isReady }
 
     // Removing a row, switching sections and loading saved history should not
     // move the reading strip. A completion pushes the old newest row back.
@@ -47,13 +47,16 @@ private struct ViewerScreen: View {
 
     var body: some View {
         ZStack {
-            if inSetup {
+            if !ModelSetup.shared.isReady {
+                ModelSetupView(setup: ModelSetup.shared)
+                    .transition(.opacity)
+            } else if inSetup {
                 ConnectPage(stage: setupStage, nearby: viewer.setupNearby,
                             motion: connectionMotion, previewStarted: previewStarted,
                             start: viewer.connect, cancel: { viewer.cancelSetup(dismiss: false) },
                             dismiss: { viewer.cancelSetup(dismiss: true) },
                             confirm: approvePair, confirmed: session.approvedOnMac,
-                            access: desktop.access)
+                            access: desktop.access, updater: desktop.updater)
                     .transition(.opacity)
             } else {
                 workspace
@@ -201,11 +204,17 @@ private struct ViewerScreen: View {
             Color.clear
                 .frame(height: ConnectPage.headerHeight)
                 .overlay(alignment: .trailing) {
-                    ConnectionControls(viewer: viewer)
-                        .padding(.trailing, DesktopStyle.inset)
+                    HStack(spacing: 0) {
+                        UpdateButton(updater: desktop.updater)
+                        ConnectionControls(viewer: viewer)
+                    }
+                    .padding(.leading, 130)
+                    .padding(.trailing, DesktopStyle.inset)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: desktop.updater.showsButton)
                 }
             if section == .settings {
-                PreferencesView(preferences: desktop.preferences, access: desktop.access, viewer: viewer)
+                PreferencesView(preferences: desktop.preferences, access: desktop.access, viewer: viewer,
+                                updater: desktop.updater)
             } else {
                 VStack(spacing: DesktopStyle.plateSpacing) {
                     ReadingPanel(viewer: viewer, access: desktop.access, preferences: desktop.preferences,

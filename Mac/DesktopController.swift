@@ -22,6 +22,7 @@ final class DesktopController: NSObject, NSApplicationDelegate {
     let viewer = Viewer()
     let preferences = LipPreferences()
     let access = TypingAccess()
+    let updater = AppUpdater.sparkle()
     private let monitor = ShortcutMonitor()
     private var indicator: FloatingIndicator?
     private var setupVisible = false
@@ -36,7 +37,7 @@ final class DesktopController: NSObject, NSApplicationDelegate {
         session.captureInsertion = { CursorInsertion.capture() }
         session.captureRevisable = { CursorInsertion.captureRevisable() }
         session.authorizeReading = { [weak self] in
-            guard let self else { return false }
+            guard let self, !self.updater.holdsReadings else { return false }
             guard self.access.checkDestination() else {
                 self.showViewer()
                 return false
@@ -62,7 +63,9 @@ final class DesktopController: NSObject, NSApplicationDelegate {
         }
         DistributedNotificationCenter.default().addObserver(
             self, selector: #selector(leaveDesktop), name: .init("com.apple.screenIsLocked"), object: nil)
-        viewer.launch(offerClip: ConnectPage.hasClip)
+        // Pairing loads the reader, so the models come first.
+        if !ModelSetup.shared.isReady { setupVisible = true }
+        ModelSetup.shared.begin { [viewer] in viewer.launch(offerClip: ConnectPage.hasClip) }
         #if LIPSYNC_CLIP_PREVIEW
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(resumePhone), name: NSWorkspace.didWakeNotification, object: nil
@@ -73,6 +76,8 @@ final class DesktopController: NSObject, NSApplicationDelegate {
         }, open: { [weak self] in self?.showViewer() })
         indicator = panel
         if !setupVisible && !viewer.showingSetup && access.allowed { panel.show() }
+        updater.isReading = { [weak session] in session?.hasUnfinishedReading ?? false }
+        updater.start()
     }
 
     // Nobody can release a key or click the pill from here on.

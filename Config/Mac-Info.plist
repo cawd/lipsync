@@ -12,5 +12,15 @@
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Find your iPhone nearby and connect directly for lip reading.</string>
+	<key>SUAllowsAutomaticUpdates</key>
+	<false/>
+	<key>SUAllowsPackageUpdates</key>
+	<false/>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUEnableSystemProfiling</key>
+	<false/>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
 </dict>
 </plist>

@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		A90000000000000000000001 /* LipSync Clip.app in Embed App Clips */ = {isa = PBXBuildFile; fileRef = A10000000000000000000006 /* LipSync Clip.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		AC0000000000000000000001 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = AC0000000000000000000004 /* Sparkle */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -67,6 +68,17 @@
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
+/* Begin PBXFrameworksBuildPhase section */
+		AC0000000000000000000002 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AC0000000000000000000001 /* Sparkle in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
 /* Begin PBXGroup section */
 		A30000000000000000000001 = {
 			isa = PBXGroup;
@@ -105,6 +117,7 @@
 			buildConfigurationList = A70000000000000000000002 /* Build configuration list for PBXNativeTarget "LipSync Mac" */;
 			buildPhases = (
 				A50000000000000000000001 /* Sources */,
+				AC0000000000000000000002 /* Frameworks */,
 				A50000000000000000000003 /* Resources */,
 			);
 			buildRules = (
@@ -116,6 +129,9 @@
 				A20000000000000000000003 /* Shared */,
 			);
 			name = "LipSync Mac";
+			packageProductDependencies = (
+				AC0000000000000000000004 /* Sparkle */,
+			);
 			productName = LipSync;
 			productReference = A10000000000000000000001 /* LipSync.app */;
 			productType = "com.apple.product-type.application";
@@ -200,6 +216,9 @@
 			);
 			mainGroup = A30000000000000000000001;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				AC0000000000000000000003 /* XCRemoteSwiftPackageReference "Sparkle" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = A30000000000000000000002 /* Products */;
 			projectDirPath = "";
@@ -323,6 +342,10 @@
 				INFOPLIST_FILE = "Config/Mac-Info.plist";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				INFOPLIST_KEY_LSUIElement = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
 				PRODUCT_BUNDLE_IDENTIFIER = io.parkersmith.lipsync.viewer;
 				PRODUCT_NAME = LipSync;
@@ -339,6 +362,10 @@
 				INFOPLIST_FILE = "Config/Mac-Info.plist";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				INFOPLIST_KEY_LSUIElement = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
 				PRODUCT_BUNDLE_IDENTIFIER = io.parkersmith.lipsync.viewer;
 				PRODUCT_NAME = LipSync;
@@ -442,6 +469,25 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		AC0000000000000000000003 /* XCRemoteSwiftPackageReference "Sparkle" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/sparkle-project/Sparkle";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 2.11.2;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		AC0000000000000000000004 /* Sparkle */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AC0000000000000000000003 /* XCRemoteSwiftPackageReference "Sparkle" */;
+			productName = Sparkle;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = A60000000000000000000001 /* Project object */;
 }
