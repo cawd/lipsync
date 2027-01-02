@@ -149,60 +149,103 @@ struct UpdateSettings: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: DesktopStyle.actionSpacing) {
-                Text("Updates")
-                    .font(DesktopStyle.fieldLabel)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if updater.phase == .checking {
-                    ProgressView().controlSize(.small).accessibilityHidden(true)
-                }
-                action
-                    .buttonStyle(.plain)
-                    .fixedSize()
-                    .modifier(DesktopActionAppearance(highlighted: updater.phase == .available,
-                                                      highlightColor: updater.update == nil ? nil : .accentColor))
-                    .disabled(!updater.isAvailable || updater.isWorking)
-            }
-            .frame(minHeight: DesktopStyle.iconSize)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(updater.configuration.versionLabel)
-                    .textSelection(.enabled)
-                status
-            }
-            .font(.callout.monospacedDigit())
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-
+        SettingsGroup(title: "Updates") {
             if updater.isAvailable {
-                HStack(spacing: DesktopStyle.actionSpacing) {
-                    Text("Check automatically")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                        .onTapGesture { automatic.wrappedValue.toggle() }
-                        .accessibilityHidden(true)
+                SettingsRow {
+                    SettingsSwitchLabel(title: "Check automatically", isOn: automatic)
+                } controls: {
                     Toggle("Check for updates automatically", isOn: automatic)
                         .labelsHidden()
                 }
-                .padding(.top, 4)
+                SettingsDivider()
+            }
+            versionRow(updater.summary)
+        }
+    }
+
+    private func versionRow(_ summary: UpdateSummary) -> some View {
+        Group {
+            if let status = summary.status {
+                ViewThatFits(in: .horizontal) {
+                    SettingsRow {
+                        version
+                    } controls: {
+                        statusView(status, summary).fixedSize()
+                        action(summary)
+                    }
+                    stacked(summary) { statusView(status, summary).font(.callout).padding(.vertical, 2) }
+                }
+            } else {
+                stacked(summary) {
+                    if let detail = summary.detail { SettingsNote(text: detail, warning: summary.failed) }
+                }
             }
         }
+        .contentShape(Rectangle())
+        .contextMenu { Button("Copy Version", action: copyVersion) }
     }
 
-    @ViewBuilder private var action: some View {
-        if updater.update != nil {
-            Button(updater.failure == nil ? updater.installTitle : "Try Again", action: updater.install)
-        } else {
-            Button("Check for Updates", action: updater.checkForUpdates)
+    private func stacked(_ summary: UpdateSummary, @ViewBuilder below: () -> some View) -> some View {
+        let below = below()
+        return SettingsRow {
+            version
+            below
+        } controls: {
+            action(summary)
         }
     }
 
-    @ViewBuilder private var status: some View {
-        switch updater.phase {
-        case .failed: Label(updater.status, systemImage: "exclamationmark.triangle")
-        case .upToDate(nil): Label(updater.status, systemImage: "checkmark")
-        default: Text(updater.status)
+    private var version: some View {
+        let configuration = updater.configuration
+        return Text(configuration.shortVersion)
+            .monospacedDigit()
+            .help(configuration.versionDetail)
+            .accessibilityLabel(configuration.versionDetail)
+            .accessibilityAction(named: "Copy Version", copyVersion)
+    }
+
+    private func copyVersion() {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(updater.configuration.versionLabel, forType: .string)
+    }
+
+    private func action(_ summary: UpdateSummary) -> some View {
+        Button(summary.action) {
+            if updater.update != nil { updater.install() } else { updater.checkForUpdates() }
         }
+        .buttonStyle(SettingsButton(kind: summary.prominent ? .prominent : .plain))
+        .fixedSize()
+        .disabled(!updater.isAvailable || updater.isWorking)
+        .help(summary.actionHelp)
+        .accessibilityLabel(summary.actionLabel)
+    }
+
+    private func statusView(_ text: String, _ summary: UpdateSummary) -> some View {
+        HStack(spacing: 5) {
+            switch summary.mark {
+            case .none: EmptyView()
+            case .done:
+                Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold))
+            case .working:
+                ProgressView().controlSize(.small).scaleEffect(0.8).frame(width: 14, height: 14)
+            case .progress(let value):
+                ZStack {
+                    Circle().stroke(lineWidth: 1.5).opacity(0.25)
+                    Circle().trim(from: 0, to: max(0.04, value))
+                        .stroke(style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
+                .frame(width: 11, height: 11)
+            case .paused:
+                Image(systemName: "pause.fill").font(.system(size: 9))
+            }
+            Text(text).monospacedDigit()
+        }
+        .foregroundStyle(.secondary)
+        .help(updater.status)
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isStaticText)
+        .accessibilityLabel(updater.status)
     }
 }

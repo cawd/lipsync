@@ -132,7 +132,6 @@ final class AppUpdater {
     }
     var showsButton: Bool { update != nil }
     var updateLabel: String { update?.label(replacing: configuration) ?? "" }
-    var installTitle: String { update?.informational == true ? "View Update" : "Install and Relaunch" }
 
     var failure: String? {
         if case .failed(let message) = phase { return message }
