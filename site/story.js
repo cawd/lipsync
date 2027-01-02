@@ -1,9 +1,9 @@
-// The demo: the iPhone reads a silent phrase, then the Mac types it.
+// The demo: the iPhone reads a silent phrase, which lands in History on the Mac.
 // Every frame is a pure function of time, so the loop can pause or jump.
-// The iPhone follows Mobile/src and the pill follows Mac/IndicatorPresence.swift.
+// The iPhone follows Mobile/src. The Mac follows Mac/StatusBox*.swift, HistoryView.swift and PhraseLift.swift.
 
 (function () {
-  const { sin, cos, exp, abs, min, max, hypot, PI } = Math;
+  const { sin, cos, exp, min, max, hypot, PI } = Math;
   const $ = (id) => document.getElementById(id);
   const clamp = (x, a = 0, b = 1) => min(b, max(a, x));
   const seg = (t, a, d) => clamp((t - a) / d);
@@ -23,14 +23,10 @@
   };
 
   const PHRASE = 'add tests for the checkout flow';
-  const T = { hold: 0.7, reveal: 3.9, move: 1.3, release: 5.5, done: 6.15, hide: 6.7, leave: 8.9, cut: 9.4, end: 10 };
-  // Words arrive in small, uneven bursts.
+  const T = { hold: 0.6, reveal: 3.5, move: 1.2, release: 5.7, done: 6.3, lift: 0.55, leave: 8.9, cut: 9.4, end: 10 };
   const words = PHRASE.split(' ');
-  const cues = (() => {
-    let at = 0;
-    const list = words.map((w, i) => { const c = at; at += 0.6 + 0.5 * abs(sin(i * 2.4 + 1)) + w.length * 0.05; return c; });
-    return list.map((c) => T.hold + 0.5 + (c / list.at(-1)) * 2.3);
-  })();
+  // Words arrive in small, uneven bursts. The last two land once the Mac is in view.
+  const cues = [1.1, 1.32, 1.7, 2.3, 2.75, 4.75, 5.2];
 
   const el = {};
   for (const n of document.querySelectorAll('#scene [id]')) el[n.id.replace(/-(\w)/g, (_, c) => c.toUpperCase())] = n;
@@ -49,8 +45,9 @@
   const px = (n, k, v) => set(n, k, `${Math.round(v * 100) / 100}px`);
 
   const typed = words.map((w, i) => { const s = document.createElement('span'); s.textContent = (i ? ' ' : '') + w; el.typed.append(s); return s; });
-  const pill = Swarm.add(el.pill.querySelector('canvas'));
-  const wave = Swarm.add(el.wave, true);
+  el.spin.innerHTML = [...Array(8)].map((_, i) => `<path d="M0-6.5v3" stroke-opacity="${0.25 + (0.75 * i) / 7}" transform="rotate(${i * 45})"/>`).join('');
+  const bars = [...el.bars.children], past = [...el.past.children];
+  const wave = Swarm.add(el.wave);
   // Slabs under the face give the tilted iPhone its thickness.
   const slabs = [...Array(6)].map((_, i) => {
     if (!i) return el.edge;
@@ -101,7 +98,7 @@
   }
 
   /* ---------- Layout ---------- */
-  let L = null, shown = -1, landed = -1, drawn = '';
+  let L = null, shown = -1, drawn = '';
   const lens = [...el.lens.children], BLUR = [0.8, 1.6, 2.8, 4.4, 6.5];
   const mask = (n, v) => { set(n, 'maskImage', v); set(n, 'webkitMaskImage', v); };
 
@@ -114,30 +111,23 @@
     const H = vh - foot, cx = vw / 2, cy = H / 2;
 
     // The wide view, in its own units around the group's center.
-    const win = narrow ? { w: 300, h: 196 } : { w: 580, h: 376 };
-    const ph = narrow ? 300 : 520, pw = (ph / PH) * PW, gap = narrow ? 26 : 60;
-    const gw = narrow ? win.w : pw + gap + win.w * 1.05, gh = narrow ? win.h + gap + ph : ph;
-    const ps = narrow ? 0.8 : clamp(vw / 800, 0.9, 1.4), edge = narrow ? 8 : 14;
-    const side = edge + 32 * ps + (narrow ? 10 : 36);
-    const s = min(1.5, (vw - (narrow ? 56 : 2 * side)) / gw, (H - (narrow ? 40 : 120)) / gh);
+    const win = narrow ? { w: 320, h: 250 } : { w: 540, h: 340 };
+    const ph = narrow ? 270 : 470, pw = (ph / PH) * PW, gap = narrow ? 24 : 44;
+    const gw = narrow ? win.w : pw + gap + win.w, gh = narrow ? win.h + gap + ph : ph;
+    const s = min(1.8, (vw - (narrow ? 36 : 140)) / gw, (H - (narrow ? 40 : 120)) / gh);
     const at = narrow
       ? { win: [0, -gh / 2 + win.h / 2], phone: [0, gh / 2 - ph / 2] }
-      : { win: [gw / 2 - win.w * 0.55, 0], phone: [-gw / 2 + pw / 2, 0] };
+      : { win: [gw / 2 - win.w / 2, 0], phone: [-gw / 2 + pw / 2, 0] };
     px(el.shell, 'width', win.w); px(el.shell, 'height', win.h);
-
-    typed.forEach((n) => (n.style.display = ''));
-    const field = el.typed.parentNode; field.style.minHeight = '';
-    field.style.minHeight = `${field.offsetHeight}px`;
-    landed = -1;
 
     // The opening view is never smaller than the wide one, so the move only pulls back.
     const far = (ph * s) / PH, near = max(far, min((H * (narrow ? 0.9 : 0.94)) / PH, (vw * 0.8) / PW));
     L = {
-      vw, vh, cx, cy, s, win, narrow, ps,
+      s, win, narrow,
       near: { x: cx, y: cy, z: near },
       far: { x: cx + at.phone[0] * s, y: cy + at.phone[1] * s, z: far },
       to: { x: cx + at.win[0] * s, y: cy + at.win[1] * s },
-      p: { x: vw - edge - 16 * ps, y: narrow ? cy + at.phone[1] * s : cy },
+      row: el.fresh.offsetHeight,
     };
 
     const u = (near * PH) / 860;
@@ -195,13 +185,14 @@
       tf(el.shell, plane(wx, wy, L.s, 24 * e, -10 * e, L.win.w, L.win.h));
       set(el.shell, 'filter', e > 0.02 ? `blur(${(e * 14).toFixed(1)}px)` : 'none');
       mac(t);
-    } else op(el.pill, 0);
+    }
   }
   const speaking = (t) => span(t, T.hold, T.release, 0.6, 1);
 
   function phone(t) {
     let n = 0; while (n < cues.length && t >= cues[n]) n++;
     if (n !== shown) { shown = n; el.caption.textContent = words.slice(0, n).join(' '); }
+    typed.forEach((w, i) => set(w, 'opacity', r3(still ? 1 : out(seg(t, cues[i], 0.12)))));
     op(el.caption, still ? 1 : out(seg(t, cues[0], 0.16)));
     const hold = seg(t, T.hold, 0.2), rel = seg(t, T.release, 0.2), done = seg(t, T.done, 0.2);
     op(el.idle, 1 - hold + done); op(el.holding, hold * (1 - rel)); op(el.finishing, rel * (1 - done));
@@ -218,26 +209,23 @@
   }
 
   function mac(t) {
-    // The finished phrase lands at the cursor in one quick run.
-    const n = still ? words.length : clamp(Math.floor((t - T.done) / 0.07) + 1, 0, words.length);
-    if (n !== landed) { landed = n; typed.forEach((s, i) => (s.style.display = i < n ? '' : 'none')); }
-    op(el.ghost, n ? 0 : 1);
-    op(el.send, mix(0.2, 1, still ? 1 : out(seg(t, T.done, 0.2))));
-    const since = t - (n ? T.done + n * 0.07 : T.reveal + 0.6);
-    op(el.caret, still || since < 0 || since % 1.06 < 0.56 ? 1 : 0);
-
-    // The pill slides out of its edge and unfolds along it.
-    const from = T.reveal + 0.9;
-    const o = still ? 1 : max(0, spring(t - from, 0.42, 0.78) - spring(t - T.hide, 0.3, 1));
-    const a = still ? 1 : seg(t, from, 0.15) * (1 - seg(t, T.hide + 0.1, 0.2));
-    op(el.pill, a);
-    if (a > 0) {
-      const w = mix(14, 32, o), h = mix(30, 98, o), slide = (1 - o) * 14;
-      px(el.pill, 'width', w); px(el.pill, 'height', h);
-      tf(el.pill, `translate(${r3(L.p.x + (slide - w / 2) * L.ps)}px,${r3(L.p.y - (h / 2) * L.ps)}px) scale(${r3(L.ps)})`);
-      op(el.pill.firstChild, clamp(o * 1.4 - 0.3));
-      pill.draw(still ? 1.3 : t - from, still ? 1 : 1 - 0.7 * inout(seg(t, T.release, 0.3)));
+    // The draft sits in the status box, then drops into the top of History.
+    const p = still ? 1 : glide(seg(t, T.done, T.lift)), drop = 96;
+    const back = still ? 1 : out(seg(t, T.done + T.lift * 0.55, 0.3));
+    tf(el.fresh, `translateY(${r3(-drop * (1 - p))}px)`);
+    past.forEach((n) => tf(n, `translateY(${r3((L.row + 2) * p)}px)`));
+    px(el.carry, 'height', mix(84, L.row, p));
+    op(el.carry, still ? 0 : 1 - inout(seg(t, T.done + T.lift + 0.3, 0.8)));
+    op(el.stamp, still ? 1 : out(seg(t, T.done + T.lift, 0.24)));
+    op(el.fill, back); op(el.status, back);
+    op(el.live, 1 - seg(t, T.done, 0.12));
+    const dec = inout(seg(t, T.release, 0.2));
+    op(el.bars, 1 - dec); op(el.spin, dec);
+    if (t < T.release + 0.2) {
+      const lv = 0.5 + 0.5 * sin(t * 9) * sin(t * 3.1), o = 0.5 + 0.5 * sin(t * 11 + 1) * sin(t * 2.3);
+      [4 + 3 * lv, 8 + 5 * lv, 12 + 5 * o, 7 + 3 * o + 4 * lv, 4 + 2 * lv].forEach((b, i) => px(bars[i], 'height', b));
     }
+    if (dec > 0 && p < 1) tf(el.spin, `rotate(${Math.floor(t * 12) * 45}deg)`);
   }
 
   let still = false;
