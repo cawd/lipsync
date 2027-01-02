@@ -44,6 +44,12 @@ enum StatusBoxLayout {
         /// Extra height of the outline around a short row.
         var extra: CGFloat = 0
 
+        /// How far the top of the box ends up above the outline.
+        var stretch: CGFloat { distance - hidden + extra / 2 }
+        /// Room the outline needs above and below the row throughout the handoff.
+        var above: CGFloat { stretch + 6 }
+        var below: CGFloat { extra / 2 + 8 }
+
         init(draft: CGFloat, row: CGFloat) {
             let draft = max(minimum, draft)
             // Short text sits centered in the box. A scrolled draft

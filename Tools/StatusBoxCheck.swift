@@ -23,11 +23,20 @@ import CoreGraphics
         precondition(L.collapses(String(repeating: "a", count: 701)))
 
         // Each handoff starts with the outline exactly over the box.
-        for (draft, row) in [(84.0, 40.0), (84, 84), (150, 150), (150, 132), (120, 300)] {
+        for (draft, row) in [(84.0, 40.0), (84, 84), (150, 150), (150, 132), (120, 300), (300, 280), (300, 520)] {
             let h = L.Handoff(draft: draft, row: row)
             let top = draft + L.spacing - h.distance + h.hidden - h.extra / 2
             let height = row - h.hidden + h.extra
             precondition(abs(top) < 0.01 && abs(height - draft) < 0.01, "\(draft) \(row) \(h)")
+            // The mask covers the outline from start to finish.
+            for step in 0...20 {
+                let p = Double(step) / 20
+                let edge = (h.hidden - h.extra / 2) * (1 - p)
+                let bar = edge - h.stretch * p
+                // The outline stays pinned to the top of the box.
+                precondition(abs(bar - h.distance * (1 - p) + draft + L.spacing - top) < 0.01)
+                precondition(bar > -h.above && h.extra / 2 * (1 - p) < h.below)
+            }
         }
         print("Status box checks passed")
     }

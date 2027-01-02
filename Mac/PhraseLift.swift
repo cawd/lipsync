@@ -134,25 +134,21 @@ private struct ArrivingPlate: View, Animatable {
     var body: some View {
         let p = min(1, max(0, progress))
         let release = min(1, max(0, (p - 0.92) / 0.08))
-        let overflow = DesktopStyle.plateHeight + DesktopStyle.plateSpacing + 6
         GeometryReader { proxy in
             let rect = CGRect(origin: .zero, size: proxy.size)
             let handoff = StatusBoxLayout.Handoff(draft: draft, row: rect.height)
             let window = DraftWindow.visibleRect(in: rect, progress: p, draft: draft)
+            let height = rect.height + handoff.above + handoff.below
+            let split = (handoff.above + (handoff.hidden - handoff.extra / 2) * (1 - p) - 10) / height
             ReadingPlate(shape: Separation(progress: p, handoff: handoff).path(in: window), active: true)
-        }
-        // Fade the returning prompt independently of the traveling phrase.
-        .mask {
-            GeometryReader { proxy in
-                let height = proxy.size.height
-                let handoff = StatusBoxLayout.Handoff(draft: draft, row: height - overflow - 8)
-                let split = (overflow + (handoff.hidden - handoff.extra / 2) * (1 - p) - 10) / height
-                LinearGradient(colors: [.white.opacity(1 - release), .white],
-                               startPoint: UnitPoint(x: 0.5, y: split - 0.005),
-                               endPoint: UnitPoint(x: 0.5, y: split + 0.005))
-            }
-            .padding(.top, -overflow)
-            .padding(.bottom, -8)
+                // Fade the returning prompt independently of the traveling phrase.
+                .mask {
+                    LinearGradient(colors: [.white.opacity(1 - release), .white],
+                                   startPoint: UnitPoint(x: 0.5, y: split - 0.005),
+                                   endPoint: UnitPoint(x: 0.5, y: split + 0.005))
+                        .padding(.top, -handoff.above)
+                        .padding(.bottom, -handoff.below)
+                }
         }
     }
 }
@@ -173,7 +169,7 @@ private struct Separation: Shape {
         guard p > 0, p < 1 else { return outline }
 
         // Stretch from the bar at the top as the phrase falls into history.
-        let lift = handoff.distance * p
+        let lift = handoff.stretch * p
         // Stretch as a single surface before the two sides pull inward.
         let opening = min(1, max(0, (p - 0.10) / 0.20))
         let gap = (DesktopStyle.plateSpacing * p + 8 * sin(p * .pi)) * opening
