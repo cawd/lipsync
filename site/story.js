@@ -1,7 +1,6 @@
-// The demo: the iPhone reads a phrase and it lands in History on the Mac.
-// The Mac app has no window. Its content sits on the page and the iPhone stands upright on the right.
+// The demo: the iPhone reads a phrase, it fills the Mac's status box and lands in History.
 // Every frame is a pure function of time, so the loop can pause or jump.
-// The iPhone screen follows Mobile/src and the landing follows Mac/PhraseLift.swift.
+// The iPhone screen follows Mobile/src. The Mac follows Mac/StatusBox.swift and Mac/PhraseLift.swift.
 
 (function () {
   const { sin, exp, abs, min, max, hypot } = Math;
@@ -11,7 +10,6 @@
   const mix = (a, b, x) => a + (b - a) * x;
   const out = (x) => 1 - (1 - x) ** 3;
   const inout = (x) => (x < 0.5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2);
-  const glide = (x) => x * x * x * (x * (6 * x - 15) + 10);
   const span = (t, a, b, i, o = i) => inout(seg(t, a, i)) * (1 - inout(seg(t, b, o)));
   // PhraseLift.motion: timingCurve(0.32, 0.03, 0.22, 1).
   const lift = (x) => {
@@ -22,24 +20,7 @@
   };
 
   const PROMPT = 'Add tests for the checkout flow before merging';
-  const HISTORY = [
-    ['Why is the build failing on main?', '9:32'],
-    ['Move the design review to Thursday', '9:14'],
-    ['Rename this helper and update every caller', '8:57'],
-    ['Add a dark mode toggle to settings', '8:40'],
-    ['Cache the search results for five minutes', '8:21'],
-    ['Looks good to me, ship it.', '8:05'],
-    ['Split this component into two smaller ones', '7:48'],
-    ['Write a summary of yesterday’s incident', '7:30'],
-    ['Move the retry logic into the client', '7:12'],
-    ['Find where this token gets refreshed', '7:04'],
-    ['Open a draft PR with these changes', '6:58'],
-    ['Bump the timeout to thirty seconds', '6:51'],
-    ['Revert the last commit on this branch', '6:45'],
-    ['Explain what this regex matches', '6:40'],
-    ['Add pagination to the orders table', '6:32'],
-    ['Check why this test is flaky', '6:25'],
-  ];
+  const HISTORY = ['Why did the build fail?', 'Looks good to me, ship it.'];
   // Words arrive in small, uneven bursts that fill the given span.
   const cues = (text, start, length) => {
     let at = 0;
@@ -48,13 +29,13 @@
     return list.map((c) => ({ w: c.w, at: start + c.at * k }));
   };
   // Each word shows on the iPhone first and reaches the Mac a moment later.
-  const LAG = 0.45, LIFT = 0.7;
-  const T = { hold: 0.7, release: 4.6, land: 5.3, back: 8.8, end: 10 };
-  const draft = cues(PROMPT, T.hold + 0.4, 2.6);
+  const LAG = 0.35, LIFT = 0.75;
+  const T = { hold: 0.8, release: 4.7, land: 5.3, back: 8.9, end: 10 };
+  const draft = cues(PROMPT, T.hold + 0.35, 2.7);
 
   const el = {};
   for (const n of document.querySelectorAll('#scene [id]')) el[n.id.replace(/-(\w)/g, (_, c) => c.toUpperCase())] = n;
-  const stage = $('stage');
+  const stage = $('stage'), light = $('light');
 
   // Skip redundant style writes.
   const seen = new WeakMap();
@@ -67,17 +48,17 @@
   const op = (n, v) => { v = r3(clamp(v)); set(n, 'opacity', v); set(n, 'visibility', v ? 'inherit' : 'hidden'); };
   const tf = (n, v) => set(n, 'transform', v);
   const px = (n, k, v) => set(n, k, `${Math.round(v * 100) / 100}px`);
-  const fillWords = (n, list) => {
-    n.innerHTML = list.map((c, i) => `<span>${i ? ' ' : ''}${c.w}</span>`).join('');
-    return [...n.children];
-  };
   const count = (list, t) => { let n = 0; while (n < list.length && t >= list[n].at) n++; return n; };
 
-  const caption = fillWords(el.caption, draft);
-  el.draft.innerHTML = draft.map((c) => `<span>${c.w}</span>`).join(' ');
-  const live = [...el.draft.children];
+  const bars = [...el.bars.children];
+  el.spin.innerHTML = [...Array(8)].map((_, i) => `<path d="M0-6.5v3" stroke-opacity="${0.25 + (0.75 * i) / 7}" transform="rotate(${i * 45})"/>`).join('');
+  el.rows.innerHTML = el.again.innerHTML = HISTORY.map((h) => `<div class="row"><span class="phrase">${h}</span></div>`).join('');
+  const rows = [...el.rows.children];
+  [...el.again.children].forEach((r, i) => (r.style.opacity = i ? 0.5 : 1));
+  el.caption.innerHTML = draft.map((w, i) => `<span>${i ? ' ' : ''}${w.w}</span>`).join('');
+  el.draft.innerHTML = draft.map((w) => `<span>${w.w}</span>`).join(' ');
+  const caption = [...el.caption.children], live = [...el.draft.children];
   el.freshText.textContent = PROMPT;
-  el.rows.innerHTML = HISTORY.map(([p, at]) => `<div class="row"><time>${at}</time><span>${p}</span></div>`).join('');
 
   /* ---------- The iPhone ---------- */
   const PW = 440, INSET = PW * 0.042, GW = PW - 2 * INSET, K = GW / 402, PH = 874 * K + 2 * INSET;
@@ -109,19 +90,79 @@
     }), 46 * 2.4, level);
   }
 
+  /* ---------- The handoff, after Separation in Mac/PhraseLift.swift ---------- */
+  const BOX = 84, GAP = 12, WORK = 300, M = 40, CK = 3;
+  const cv = el.split.getContext('2d');
+  el.split.width = (WORK + 2 * M) * CK; el.split.height = 300 * CK;
+  cv.setTransform(CK, 0, 0, CK, M * CK, M * CK);
+  const rr = (path, y, h) => path.roundRect(0, y, WORK, h, min(12, h / 2));
+  function paint(path, alpha) {
+    if (alpha <= 0) return;
+    cv.globalAlpha = alpha;
+    cv.shadowColor = 'rgba(40,30,120,.2)'; cv.shadowBlur = 30 * CK; cv.shadowOffsetY = 12 * CK;
+    cv.fillStyle = '#fff'; cv.fill(path);
+    cv.shadowColor = 'transparent'; cv.shadowBlur = 0; cv.shadowOffsetY = 0;
+    cv.fillStyle = `rgba(0,122,255,0.055)`; cv.fill(path);
+    cv.lineWidth = 0.9; cv.strokeStyle = `rgba(0,122,255,0.32)`; cv.stroke(path);
+  }
+  function drawSplit(p, rh, barA, rowA) {
+    cv.clearRect(-M, -M, WORK + 2 * M, 300);
+    if (barA <= 0 && rowA <= 0) return;
+    const dist = BOX + GAP, top = dist * p, bottom = mix(BOX, dist + rh, p);
+    const pinch = 0.8, recoil = clamp((p - pinch) / 0.15);
+    const gap = (GAP * p + 8 * sin(p * Math.PI)) * clamp((p - 0.1) / 0.2);
+    const bar = new Path2D(), row = new Path2D();
+    if (gap < 0.5) { rr(bar, 0, bottom); paint(bar, barA); return; }
+    const barH = min(top - gap, mix(top - gap, BOX, recoil));
+    rr(bar, 0, barH); rr(row, top, bottom - top);
+    if (recoil > 0) { paint(bar, barA); paint(row, rowA); return; }
+    // One surface, pinched at the waist.
+    const c = WORK / 2, y0 = barH - 0.5, y1 = top + 0.5, mid = mix(y1, y0, 0.6);
+    const waist = (c - 48) * (1 - clamp((p - 0.1) / 0.2)) ** 2 + (6 + 14 * (1 - min(1, p / pinch)) ** 2) * min(1, (1 - min(1, p / pinch)) * 9);
+    const spread = min(c - 12, waist + 18);
+    const neck = new Path2D();
+    neck.moveTo(c - spread, y0);
+    neck.bezierCurveTo(c - spread + 7, y0, c - waist, mix(y0, mid, 0.45), c - waist, mid);
+    neck.bezierCurveTo(c - waist, mix(y1, mid, 0.45), c - spread + 7, y1, c - spread, y1);
+    neck.lineTo(c + spread, y1);
+    neck.bezierCurveTo(c + spread - 7, y1, c + waist, mix(y1, mid, 0.45), c + waist, mid);
+    neck.bezierCurveTo(c + waist, mix(y0, mid, 0.45), c + spread - 7, y0, c + spread, y0);
+    neck.closePath();
+    // Stroke everything first, then fill over the seams.
+    const all = new Path2D(); all.addPath(bar); all.addPath(row); all.addPath(neck);
+    cv.globalAlpha = 1;
+    cv.shadowColor = 'rgba(40,30,120,.2)'; cv.shadowBlur = 30 * CK; cv.shadowOffsetY = 12 * CK;
+    cv.fillStyle = '#fff'; cv.fill(all);
+    cv.shadowColor = 'transparent'; cv.shadowBlur = 0; cv.shadowOffsetY = 0;
+    cv.lineWidth = 1.8; cv.strokeStyle = 'rgba(0,122,255,.32)';
+    for (const q of [bar, row, neck]) cv.stroke(q);
+    cv.fillStyle = 'rgb(241,248,255)';
+    for (const q of [bar, row, neck]) cv.fill(q);
+  }
+
   /* ---------- Layout ---------- */
-  let L = null, still = false, drawn = -1, lit = -1;
+  let L = null, still = false, drawn = -1, lit = -1, split = '';
+  const rounded = (x, y, w, h, r = 22) => `M${x + r} ${y}h${w - 2 * r}a${r} ${r} 0 0 1 ${r} ${r}v${h - 2 * r}a${r} ${r} 0 0 1 ${-r} ${r}h${2 * r - w}a${r} ${r} 0 0 1 ${-r} ${-r}v${2 * r - h}a${r} ${r} 0 0 1 ${r} ${-r}z`;
 
   function layout() {
     const vw = stage.clientWidth, vh = stage.clientHeight;
     if (!vw || !vh) return;
-    const narrow = !matchMedia('(min-width: 1000px)').matches;
-    const ph = narrow ? vh - 308 - (still ? 52 : 0) : min(vh, (vw * 0.4 * PH) / PW);
-    const P = ph / PH;
-    px(el.slot, 'width', PW * P);
-    tf(el.device, `translateY(${narrow ? 0 : ((vh - ph) / 2).toFixed(1)}px) scale(${P.toFixed(4)})`);
-    L = { rh: el.fresh.offsetHeight, wire: el.wire.offsetWidth };
-    drawn = -1; lit = -1;
+    const narrow = !matchMedia('(min-width: 1180px)').matches;
+    const d = el.desk, s = el.slot;
+    light.style.clipPath = `path('${[d, s].map((n) => rounded(n.offsetLeft, n.offsetTop, n.offsetWidth, n.offsetHeight)).join('')}')`;
+
+    const room = still && narrow ? 44 : 0;
+    const P = min((s.clientWidth - (narrow ? 80 : 56)) / PW, (s.clientHeight - (narrow ? 56 + room : 130)) / PH);
+    tf(el.device, `translate(${r3((s.clientWidth - PW * P) / 2)}px, ${r3((s.clientHeight - room - PH * P) / 2)}px) scale(${P.toFixed(4)})`);
+
+    px(el.work, 'width', WORK);
+    const rh = el.fresh.offsetHeight;
+    const before = BOX + GAP + el.rows.offsetHeight, after = BOX + GAP + rh + rows[0].offsetHeight;
+    const tall = (before + after) / 2;
+    const S = min((d.clientWidth - (narrow ? 36 : 88)) / WORK, (d.clientHeight - (narrow ? 40 : 180)) / max(before, after), 2.3);
+    tf(el.work, `translate(${r3((d.clientWidth - WORK * S) / 2)}px, ${r3((d.clientHeight - tall * S) / 2)}px) scale(${S.toFixed(4)})`);
+    L = { rh };
+    drawn = -1; lit = -1; split = '';
     $('scene').classList.add('ready');
   }
 
@@ -145,46 +186,49 @@
       wave.draw(still ? 1.3 : 12 + clock, still ? (t < T.release ? 1 : 0) : span(t, T.hold, T.release, 0.4, 0.4));
     }
 
-    // The link carries each word from the iPhone to the page.
-    const reading = inout(seg(t, T.hold + 0.1, 0.3)) * (1 - inout(seg(t, T.release + 0.1, 0.25)));
-    const finishing = inout(seg(t, T.release + 0.1, 0.25)) * (1 - inout(seg(t, T.land + 0.1, 0.4)));
-    op(el.sLive, reading); op(el.sDone, finishing); op(el.sIdle, 1 - reading - finishing);
-    op(el.wireOn, reading + finishing * 0.5);
-    let beat = 0, at = 0;
-    for (let i = 0; i < draft.length; i += 2) {
-      const u = seg(t, draft[i].at - 0.1, LAG + 0.25);
-      if (u > 0 && u < 1) { at = u; beat = sin(u * Math.PI); }
-    }
-    op(el.pulse, still ? 0 : beat);
-    tf(el.pulse, `translateX(${r3((L.wire - 80) * (1 - at))}px)`);
-
-    // Mac: the draft fills in, then settles into History.
+    // Status box: ready, then the live draft, then ready again once the phrase has left.
+    const start = T.hold + 0.1;
+    const on = inout(seg(t, start, 0.2));
     const landed = t >= T.land;
     const p = !landed ? 0 : still ? 1 : lift(seg(t, T.land, LIFT));
-    const gone = still ? 0 : inout(seg(t, T.back, 0.5));
-    const back = still ? 0 : glide(seg(t, T.back + 0.2, 0.8));
-    op(el.hint, landed ? out(seg(t, T.land + 0.5, 0.7)) : 1 - inout(seg(t, T.hold + 0.1, 0.35)));
-    const away = still ? p : inout(seg(t, T.land, 0.35));
-    op(el.draft, t < draft[0].at + LAG ? 0 : 1 - away);
-    tf(el.draft, `translateY(${r3(18 * away)}px)`);
-    draft.forEach((c, i) => {
-      const a = still ? 1 : out(seg(t, c.at + LAG, 0.35));
-      const cool = still ? 1 : inout(seg(t, c.at + LAG + 0.3, 0.7));
-      op(live[i], a);
-      tf(live[i], `translateX(${r3(12 * (1 - a))}px)`);
-      set(live[i], 'color', `rgb(${Math.round(mix(102, 23, cool))},${Math.round(mix(64, 22, cool))},${Math.round(mix(255, 43, cool))})`);
-    });
-    op(el.fresh, seg(p, 0.35, 0.6) * (1 - gone));
-    tf(el.fresh, `translateY(${r3(-16 * (1 - p))}px)`);
-    const warm = still ? 0 : 1 - inout(seg(t, T.land + 1.2, 1.2));
-    set(el.fresh, 'color', `rgb(${Math.round(mix(23, 102, warm))},${Math.round(mix(22, 64, warm))},${Math.round(mix(43, 255, warm))})`);
-    tf(el.rows, `translateY(${r3(L.rh * p * (1 - back))}px)`);
+    const moving = landed && !still && t < T.land + 1.6;
+    const again = still ? p : out(seg(t, T.land + 0.5, 0.35));
+    op(el.ready, landed ? again : 1 - inout(seg(t, start, 0.12)));
+    op(el.fill, landed && !still ? seg(p, 0.93, 0.07) : 1);
+    op(el.fillOn, landed ? 0 : on);
+    op(el.live, landed ? 0 : on);
+    live.forEach((s, i) => op(s, still ? 1 : out(seg(t, draft[i].at + LAG, 0.22))));
+    const dec = inout(seg(t, T.release, 0.15));
+    op(el.bars, 1 - dec); op(el.spin, dec);
+    if (!landed && t > start) {
+      const lv = still ? 0.5 : 0.5 + 0.4 * sin(t * 7.1) * sin(t * 2.3 + 1), o = still ? 0.5 : 0.5 + 0.4 * sin(t * 5.3 + 2);
+      [4 + 3 * lv, 8 + 5 * lv, 12 + 5 * o, 7 + 3 * o + 4 * lv, 4 + 2 * lv].forEach((b, i) => px(bars[i], 'height', b));
+      if (dec > 0) tf(el.spin, `rotate(${Math.floor(t * 12) * 45}deg)`);
+    }
+
+    // History: the phrase drops out of the box and its plate fades.
+    const key = moving ? String(t) : 'off';
+    if (key !== split) {
+      split = key;
+      if (moving) drawSplit(p, L.rh, p < 1 ? 1 : 0, 1 - inout(seg(t, T.land + 0.7, 0.85)));
+      else drawSplit(0, 0, 0, 0);
+    }
+    // At the end the list dissolves back to where the loop began.
+    const gone = still ? 0 : inout(seg(t, T.back, 0.4));
+    const back = still ? 0 : inout(seg(t, T.back + 0.35, 0.5));
+    op(el.fresh, landed ? 1 - gone : 0);
+    tf(el.fresh, `translateY(${r3(-(BOX + GAP) * (1 - p))}px)`);
+    tf(el.rows, `translateY(${r3(L.rh * p)}px)`);
+    op(el.rows, 1 - gone);
+    op(rows[0], mix(1, 0.5, p));
+    op(rows[1], mix(0.5, 0, clamp(p * 1.4)));
+    op(el.again, back);
   }
   const speaking = (t) => span(t, T.hold, T.release, 0.6, 1);
 
   window.Story = {
     T, render, speaking, layout,
     still(on) { still = on; },
-    frames: [T.release - 0.05, T.land + 1.5],
+    frames: [T.release - 0.05, T.land + 1.8],
   };
 })();
