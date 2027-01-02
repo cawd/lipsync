@@ -188,18 +188,18 @@
     field.style.minHeight = `${field.offsetHeight}px`;
     shown = -1;
     L.top = (winH - ah) / 2;
-    // The pill sits outside the window's right edge, or below it on narrow screens.
-    L.p = narrow ? { x: winW / 2, y: L.top + ah + 32, flat: true } : { x: winW + 30, y: winH / 2, flat: false };
     el.pill.firstChild.style.transform = `translate(-50%,-50%) rotate(${narrow ? 0 : -90}deg)`;
 
-    // One fixed view that holds the window and the pill.
-    const pad = narrow ? 18 : clamp(vw * 0.05, 24, 64);
+    // One fixed view. The pill keeps to the stage's right edge, or its bottom edge on narrow screens.
+    const pad = narrow ? 18 : clamp(vw * 0.05, 24, 64), edge = 10, room = narrow ? 36 : 48;
     const foot = still || (narrow && matchMedia('(hover: none)').matches) ? 36 : 0;
-    const reach = narrow ? 0 : 46, below = narrow ? max(0, L.p.y + 16 - winH) : 0;
-    const s = min(narrow ? 1.6 : 2.3, (vw - 2 * pad) / (winW + reach), (vh - 2 * pad - foot) / (winH + below));
-    // Stay centered when the margin has room for the pill.
-    const shift = max(0, (winW / 2 + reach) * s - (vw / 2 - pad));
-    tf(el.cam, `translate(${(vw / 2 - (winW / 2) * s - shift).toFixed(2)}px,${((vh - foot) / 2 - ((winH + below) / 2) * s).toFixed(2)}px) scale(${s.toFixed(4)})`);
+    const side = edge + 32 + room;
+    const below = narrow ? max(0, L.top + ah + side - winH) : 0;
+    const s = narrow ? min(1.6, (vw - 2 * pad) / winW, (vh - pad - foot) / (winH + below))
+      : min(2.3, vw / (winW + 2 * side), (vh - 2 * pad - foot) / winH);
+    const x = vw / 2 - (winW / 2) * s, y = (vh - foot) / 2 - ((winH + below) / 2) * s;
+    L.p = narrow ? { x: winW / 2, y: (vh - foot - y) / s - edge - 16, flat: true } : { x: (vw - x) / s - edge - 16, y: winH / 2, flat: false };
+    tf(el.cam, `translate(${x.toFixed(2)}px,${y.toFixed(2)}px) scale(${s.toFixed(4)})`);
     drawn = -1;
     el.cam.classList.add('ready');
   }
@@ -251,11 +251,12 @@
     if (other) op(other, mix(1, 0.4, reading));
     set(held, '--lit', r3(reading));
     const choice = 1 - out(seg(t, T.hold, 0.15));
-    op(el.or, L.narrow ? 0 : choice);
-    tf(el.or, `scale(${r3(mix(0.7, 1, choice))})`);
+    // Badges stay opaque and shrink away, so the cards never show through them.
+    op(el.or, !L.narrow && choice > 0.02 ? 1 : 0);
+    tf(el.or, `scale(${r3(choice)})`);
 
-    op(el.won, out(seg(t, T.won, 0.15)));
-    tf(el.won.firstChild, `scale(${r3(still ? 1 : mix(0.667, 1, spring(t - T.won, 0.4, 0.68)))})`);
+    op(el.won, t > T.won ? 1 : 0);
+    tf(el.won.firstChild, `scale(${r3(still ? 1 : max(0, spring(t - T.won, 0.4, 0.68)))})`);
     set(el.tick, 'strokeDashoffset', still ? 0 : r3(1 - out(seg(t, T.won + 0.12, 0.35))));
     const lab = still ? 1 : out(seg(t, T.won + 0.15, 0.3));
     op(el.wonLabel, lab); tf(el.wonLabel, `translateY(${r3((1 - lab) * 6)}px)`);
