@@ -83,6 +83,17 @@ import Foundation
                 precondition(f.visible.maxY > KeyboardMap.rows && f.visible.maxY < KeyboardMap.rows + 4)
             }
         }
+        let phone = SilverPhone(width: 300)
+        precondition(abs(phone.glass.width - 274.8) < 0.01 && abs(phone.height - 622.59) < 0.01)
+        precondition(phone.buttons.count == 7)
+        for button in phone.buttons {
+            let f = button.frame
+            // Every button peeks out from behind the body.
+            precondition(f.minX < 0 ? f.maxX > 0 : f.maxX > 300 && f.minX < 300)
+            precondition(f.minY > phone.radius && f.maxY < phone.height - phone.radius)
+        }
+        precondition(abs(phone.island.midX - phone.glass.width / 2) < 0.01)
+
         print("First use checks passed")
     }
 }

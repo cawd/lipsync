@@ -109,6 +109,48 @@ struct FirstUseMetrics: Equatable {
     }
 }
 
+/// The silver iPhone 17 Pro drawn on the website (`.phone` in site/style.css).
+struct SilverPhone: Equatable {
+    struct Button: Equatable {
+        enum Finish { case left, volume, right, camera }
+        let frame: CGRect
+        let finish: Finish
+    }
+
+    /// Outer width of the body.
+    let width: CGFloat
+
+    var rim: CGFloat { width * 0.016 }
+    var inset: CGFloat { width * 0.042 }
+    var glass: CGSize {
+        let w = width - 2 * inset
+        return CGSize(width: w, height: w / 0.46)
+    }
+    var height: CGFloat { glass.height + 2 * inset }
+    var radius: CGFloat { width * 0.178 }
+    var bezelRadius: CGFloat { width * 0.162 }
+    var glassRadius: CGFloat { width * 0.138 }
+    /// In the coordinates of the glass.
+    var island: CGRect {
+        CGRect(x: glass.width * 0.345, y: glass.height * 0.0135, width: glass.width * 0.31, height: glass.height * 0.042)
+    }
+    /// One CSS pixel on the website, where the phone is about 290 wide.
+    var pixel: CGFloat { width / 290 }
+
+    /// Action and volume on the left, side button and Camera Control on the right.
+    var buttons: [Button] {
+        let thick = width * 0.014, out = width * 0.009
+        let action = CGRect(x: -out, y: height * 0.17, width: thick, height: height * 0.042)
+        let side = CGRect(x: width + out - thick, y: height * 0.26, width: thick, height: height * 0.115)
+        var camera = side.offsetBy(dx: -width * 0.004, dy: width * 0.62)
+        camera.size.height *= 0.62
+        // Each volume button is two overlapping copies of the Action button.
+        let volume = [0.17, 0.23, 0.36, 0.42].map { Button(frame: action.offsetBy(dx: 0, dy: width * $0), finish: .volume) }
+        return volume + [Button(frame: action, finish: .left), Button(frame: side, finish: .right),
+                         Button(frame: camera, finish: .camera)]
+    }
+}
+
 /// A Mac keyboard in key units, and the part of it that shows a shortcut.
 struct KeyboardMap: Equatable {
     enum Kind: Equatable {
