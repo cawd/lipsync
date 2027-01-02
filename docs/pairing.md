@@ -53,11 +53,11 @@ The iPhone keeps every Mac it has paired with and connects to one at a time. `Sa
 | `release` | `scripts/release`, or **LipSync Mac** in Xcode | **LipSync Phone** | `_lipsync._tcp` |
 | `lab` | `scripts/lab` | **LipSync Phone Lab** | `_lipsync-lab._tcp` |
 
-LipSync Lab for iPhone has the bundle ID suffix `.lab` and installs beside the public app. Pairings saved by earlier builds keep reconnecting on the `release` channel.
+LipSync Lab for iPhone has the bundle ID suffix `.lab` and installs beside the public app. LipSync Preview builds from pull requests use the `release` channel. Pairings saved by earlier builds keep reconnecting on the `release` channel.
 
 ## Install link
 
-Set `LIPSYNC_APP_STORE_URL` in `Config/release.env`. See [Building and releasing](releasing.md#6-link-the-iphone-app). Without a link, setup shows written instructions and no QR code.
+Set `LIPSYNC_APP_STORE_URL` in `Config/release.env`. See [Building and releasing](releasing.md#link-the-iphone-app). Without a link, setup shows written instructions and no QR code.
 
 ## Development builds
 

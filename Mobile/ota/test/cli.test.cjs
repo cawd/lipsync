@@ -35,7 +35,11 @@ test('keygen writes private keys outside the repository and never prints them', 
   const pem = fs.readFileSync(key, 'utf8');
   assert.equal(fs.statSync(key).mode & 0o777, 0o600);
   assert.ok(!out.includes('PRIVATE KEY-----') && !out.includes(pem.split('\n')[5]));
-  assert.match(out, /gh secret set OTA_LAB_PRIVATE_KEY -R cawd\/lipsync/);
+  assert.match(out, /gh secret set OTA_LAB_PRIVATE_KEY -R cawd\/lipsync --env release/);
+  p.gh.set({ noCi: true });
+  fails(p.ota(['keygen', '--dir', dir, '--upload']), /scripts\/setup-ci/);
+  assert.ok(!fs.existsSync(path.join(p.gh.dir, 'secret-OTA_PRIVATE_KEY')));
+  p.gh.set({ noCi: false });
   assert.ok(fs.existsSync(path.join(p.root, 'Mobile/certs/lab.crt')));
   const again = p.ok(['keygen', '--dir', dir, '--upload']);
   assert.match(again, /already exist/);
@@ -152,9 +156,8 @@ test('commands dispatch to GitHub Actions by default', () => {
   p.file('Mobile/src/App.tsx', 'export default 3;');
   p.commit();
   fails(p.ota(['publish', 'release', '-y']), /come from main/);
-  p.ok(['publish', 'lab']);
-  assert.match(sent(), /--ref feature/);
-  p.ok(['publish', 'lab', '--local']);
+  fails(p.ota(['publish', 'lab', '--remote']), /only on main/);
+  assert.match(p.ok(['publish', 'lab']), /signed on this machine[\s\S]*Published to lab-1/);
   fails(p.ota(['promote', '-y']), /not on main/);
 
   p.git('checkout', '-q', 'main');
@@ -164,11 +167,13 @@ test('commands dispatch to GitHub Actions by default', () => {
   p.ok(['publish', 'release', '-y']);
   assert.match(sent(), /--ref ota-runtime-1 .*runtime=1/);
 
-  p.gh.set({ noWorkflow: true });
+  p.gh.set({ noCi: true });
+  fails(p.ota(['rollback', 'release', '-y', '--runtime', '1']), /no signing keys yet[\s\S]*Nothing has been published/);
+  p.gh.set({ noCi: false, noWorkflow: true });
   fails(p.ota(['rollback', 'lab', '--remote']), /not on the default branch/);
   fails(p.ota(['rollback', 'release', '-y']), /add --local/);
   p.gh.set({ down: true });
-  fails(p.ota(['publish', 'release', '--remote', '-y']), /gh auth login.*ota-v/);
+  fails(p.ota(['publish', 'release', '--remote', '-y']), /gh auth login/);
 });
 
 test('preflight skips absent setup and fails on wrong setup', () => {
@@ -194,9 +199,15 @@ test('preflight skips absent setup and fails on wrong setup', () => {
   fails(p.ota(['preflight', 'release', '--action', 'rollback', '--soft'], ci(p, secrets)), /Cannot reach cawd\/lipsync/);
 });
 
-test('the CI steps run a tagged release end to end', () => {
-  const p = recorded(project());
-  const env = { GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/tags/ota-v1.2.3', GITHUB_REF_NAME: 'ota-v1.2.3', GITHUB_OUTPUT: path.join(p.base, 'out') };
+test('the CI steps run a release end to end', () => {
+  const p = project();
+  p.file('Config/release.env', 'LIPSYNC_BUNDLE_ID_PREFIX=com.example\nLIPSYNC_RELEASERS=alice,bob\n');
+  recorded(p);
+  const event = path.join(p.base, 'event.json');
+  fs.writeFileSync(event, JSON.stringify({ inputs: { action: 'publish', channel: 'release', publish: 'true', version: '1.2.3' } }));
+  const env = { GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_EVENT_PATH: event, GITHUB_TRIGGERING_ACTOR: 'bob',
+    GITHUB_REF: 'refs/heads/main', GITHUB_REF_NAME: 'main', GITHUB_OUTPUT: path.join(p.base, 'out') };
+  fails(p.ota(['ci-plan'], { ...env, GITHUB_TRIGGERING_ACTOR: 'mallory' }), /may not publish/);
   p.ok(['ci-plan'], env);
   assert.equal(fs.readFileSync(env.GITHUB_OUTPUT, 'utf8'), 'action=publish\nchannel=release\npublish=true\nauto=false\n');
   p.ok(['ci-build'], env);
@@ -206,6 +217,15 @@ test('the CI steps run a tagged release end to end', () => {
   p.git('checkout', '-q', '-b', 'off');
   p.commit('off main');
   fails(p.ota(['ci-plan'], env), /from main/);
+});
+
+test('a push to main publishes once and skips an unchanged bundle', () => {
+  const p = recorded(project());
+  const env = { GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/main', GITHUB_REF_NAME: 'main', LIPSYNC_OTA_AUTO: 'release' };
+  const signed = { ...env, OTA_PRIVATE_KEY: keypair('release').privatePem, GH_TOKEN: 'tok' };
+  p.ok(['ci-build'], env);
+  assert.match(p.ok(['ci-run'], signed), /Published to release-1/);
+  assert.match(p.ok(['ci-run'], signed), /Nothing to publish/);
 });
 
 test('serve and --test commands use only throwaway state', async () => {

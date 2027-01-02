@@ -42,13 +42,13 @@ Builds with the `core.macs` capability list saved Macs in `pairing.macs` and acc
 Until setup is done, builds run their embedded bundle with updates off, CI stays green and the update workflow skips with a warning.
 
 1. Make sure `cawd/lipsync` is public. Workflows upload with their own `GITHUB_TOKEN`. See [releasing.md](releasing.md).
-2. Create the signing keys and store them as GitHub secrets:
+2. Create the signing keys:
 
    ```sh
-   scripts/ota keygen --upload
+   scripts/ota keygen
    ```
 
-   This makes one RSA key per channel in `~/.config/lipsync/ota/`, stores them as `OTA_PRIVATE_KEY` and `OTA_LAB_PRIVATE_KEY`, and writes the public certificates to `Mobile/certs/`. It never prints a key and never replaces an existing one. Choose another folder with `--dir`.
+   This makes one RSA key per channel in `~/.config/lipsync/ota/` and writes the public certificates to `Mobile/certs/`. It never prints a key and never replaces an existing one. Choose another folder with `--dir`. `scripts/setup-ci` stores the keys as `OTA_PRIVATE_KEY` and `OTA_LAB_PRIVATE_KEY` in the `release` environment on GitHub. `--upload` does the same once that environment exists.
 3. Back up that folder offline, for example in a password manager, then delete `release.key` from your computer. Any dependency you build with could otherwise read it. Installed apps accept only updates signed by the key that matches their certificate.
 4. Record the native fingerprint: `scripts/ota fingerprint --record`.
 5. Commit `Mobile/certs/*.crt` and `Mobile/runtime.json`, then ship an App Store build from that commit. Build it with `LIPSYNC_OTA=require` to fail if the certificate is missing. `LIPSYNC_OTA=off` builds without updates.
@@ -78,13 +78,14 @@ Certificates last ten years. `scripts/ota lint` warns in the last year.
 | `fingerprint` | Shows or maintains the native fingerprint. See below. |
 | `keygen`, `doctor` | Setup. |
 
-By default, publish, promote and rollback start `.github/workflows/ota.yml` on GitHub Actions through `gh` and wait for it. Publishing needs a pushed, clean branch. Commands that affect release ask for confirmation. `--yes` skips it and is required when there is no terminal.
+By default, publish, promote and rollback start `.github/workflows/ota.yml` on GitHub Actions through `gh` and wait for it. Until `scripts/setup-ci` has run, a machine that holds the key signs locally. Publishing needs a pushed, clean branch. Commands that affect release ask for confirmation. `--yes` skips it and is required when there is no terminal.
 
 - `--dry-run` shows what would happen and uploads nothing. A publish dry run builds and signs with a throwaway key into `.build/ota-dry-run/`. Promote and rollback dry runs read the public feed.
-- `--local` signs on this machine with the keys from `keygen`. `--remote` forces GitHub Actions. Without the workflow on `main`, a machine that holds the lab key signs lab updates locally.
+- `--local` signs on this machine with the keys from `keygen`. `--remote` forces GitHub Actions. Lab updates from a branch other than `main` are signed locally.
 - `--runtime N` targets another runtime. Promote, rollback and status work from any checkout. Publishing needs a checkout of that runtime.
 - `--force` overrides the refusals listed below, except those about `main` and native code.
-- Local only: `--allow-dirty` (lab), `--extra '{"key": "value"}'` (values the app reads in `UpdateStatus.extra`) and `--version X.Y.Z`.
+- `--version X.Y.Z` labels an update.
+- Local only: `--allow-dirty` (lab) and `--extra '{"key": "value"}'` (values the app reads in `UpdateStatus.extra`).
 
 **Everything in an update is public**, including lab updates and the note given with `-m`. Commit messages are not copied.
 
@@ -104,9 +105,16 @@ Because the same bundle runs on both channels, read the channel at run time from
 
 | Trigger | Result |
 | --- | --- |
-| `git tag ota-v1.2.3 && git push origin ota-v1.2.3` | Publishes that commit to release, labeled 1.2.3 |
-| Push to `main` touching `Mobile/`, with the variable `LIPSYNC_PUBLISH_OTA_LAB=true` | Publishes to lab |
+| Push to `main` touching the iPhone app or shared code ([paths](releasing.md#which-files-belong-to-which-app)), when turned on | Publishes to the chosen channel, unless the bundle is unchanged |
 | Manual run | Dry run, unless `publish` is set |
+
+Automatic updates are off by default. After `scripts/setup-ci` has finished, turn them on with:
+
+```sh
+gh variable set LIPSYNC_OTA_AUTO -R cawd/lipsync --body release
+```
+
+Use `lab` to publish to LipSync Lab, or `off` to stop. They also stop while `LIPSYNC_CI_RELEASE` is `paused`. Automatic updates skip the confirmation, so check the [Apple rules](#apple-rules) when reviewing each pull request.
 
 ```sh
 gh workflow run ota.yml                                              # lab dry run
@@ -115,10 +123,11 @@ gh workflow run ota.yml -f action=rollback -f channel=release -f publish=true -f
 ```
 
 - One job builds and tests without secrets. Another signs and uploads without installing dependencies. Each run receives only the key for its channel and the workflow's `GITHUB_TOKEN`.
+- The keys live in the `release` environment, which only `main` can use. Manual publishing is limited to `LIPSYNC_RELEASERS` in `Config/release.env`.
 - Each channel applies one change at a time and never cancels one midway. GitHub keeps one waiting run per channel, so a newer request replaces an older one that hasn't started.
-- Release changes must come from `main`, apart from the `ota-runtime-N` branches. Lab updates can come from any branch.
+- GitHub Actions signs only on `main`. To serve an `ota-runtime-N` branch from there, an admin adds that branch to the `release` environment and protects it like `main`. Rerunning `scripts/setup-ci` removes it again.
 - While a channel has no certificate or no signing key secret, runs end green with a warning that lists what is missing, and `scripts/ota` reports that as a failure. After that, any other setup problem fails the run. Automatic lab runs only warn.
-- Anyone who can push to this repository can read its Actions secrets. To rule that out, keep `OTA_PRIVATE_KEY` out of GitHub and publish releases with `--local` from a trusted machine.
+- Whoever can change `main` can use the keys. To keep `OTA_PRIVATE_KEY` out of GitHub, run `scripts/setup-ci --skip-ota` and publish with `--local` from a trusted machine.
 - The Mac workflows ignore `ota-*` tags and releases.
 
 `ci.yml` needs no secrets. `scripts/check` validates the update configuration and runs the publisher tests. A separate job installs `Mobile/`, checks the fingerprint, typechecks and runs Jest.

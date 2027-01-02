@@ -53,7 +53,8 @@ final class ReadingSession {
     }
 
     static let localHistory = URL.applicationSupportDirectory.appending(
-        path: Bundle.main.object(forInfoDictionaryKey: "LipSyncChannel") as? String == "lab"
+        path: Bundle.main.bundleIdentifier?.hasSuffix(".preview") == true ? "LipSync Preview/History.json"
+            : Bundle.main.object(forInfoDictionaryKey: "LipSyncChannel") as? String == "lab"
             ? "LipSync Lab/History.json" : "LipSync/History.json")
     private static let historyLimit = 50
     private let historyURL: URL?

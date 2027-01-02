@@ -3,7 +3,9 @@
 const S = require('./settings.cjs');
 
 const ACTIONS = ['publish', 'promote', 'rollback'];
-const TAG = /^ota-v(\d+\.\d+\.\d+(?:[-.][0-9A-Za-z.-]{1,40})?)$/;
+const VERSION = /^\d+\.\d+\.\d+(?:[-.][0-9A-Za-z.-]{1,40})?$/;
+// The GitHub environment that holds the signing keys. Only main may use it.
+const ENVIRONMENT = 'release';
 const ID = /^[0-9a-f][0-9a-f-]{3,35}$/;
 const FULL_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const on = (v) => v === true || v === 'true';
@@ -12,31 +14,39 @@ const on = (v) => v === true || v === 'true';
 const maintenance = (n) => `ota-runtime-${n}`;
 
 /**
- * event: { name, ref, refName, inputs }
- * repo: { runtime, onMain(), mainRuntime(), onMaintenance(n) }
+ * event: { name, ref, refName, inputs, actor }
+ * repo: { runtime, onMain(), mainRuntime(), onMaintenance(n), autoChannel, releasers }
  */
 function plan(event, repo) {
   const inputs = event.inputs || {};
-  let action, channel, publish, runtime = inputs.runtime || '', version = '', auto = false;
+  let action, channel, publish, runtime = inputs.runtime || '', auto = false;
+  const version = (inputs.version || '').trim();
   const older = () => repo.runtime < (repo.mainRuntime() ?? 0) && repo.onMaintenance(repo.runtime);
   const target = (inputs.target || '').trim().toLowerCase();
   const message = (inputs.message || '').replace(/\s+/g, ' ').trim();
 
-  if (event.name === 'push' && event.ref.startsWith('refs/tags/')) {
-    const m = TAG.exec(event.refName);
-    if (!m) S.fail(`Tag ${event.refName} must look like ota-v1.2.3`);
-    [action, channel, publish, version] = ['publish', 'release', true, m[1]];
-    if (!repo.onMain() && older()) runtime = String(repo.runtime);
-  } else if (event.name === 'push') {
-    if (event.ref !== 'refs/heads/main') S.fail('Automatic lab updates come only from main');
-    [action, channel, publish] = ['publish', 'lab', true];
+  if (event.name === 'push') {
+    if (event.ref !== 'refs/heads/main') S.fail('Automatic updates come only from main');
+    if (!repo.autoChannel) S.fail('Automatic updates are off. Set the LIPSYNC_OTA_AUTO variable to release or lab.');
+    [action, channel, publish] = ['publish', S.channel(repo.autoChannel), true];
     auto = true;
   } else if (event.name === 'workflow_dispatch') {
     action = inputs.action || 'publish';
     if (!ACTIONS.includes(action)) S.fail(`Unknown action "${action}"`);
     channel = action === 'promote' ? 'release' : S.channel(inputs.channel || 'lab');
     publish = on(inputs.publish);
+    if (publish && repo.releasers) {
+      const actor = String(event.actor || '').toLowerCase();
+      if (!repo.releasers.some((r) => r.toLowerCase() === actor)) {
+        S.fail(`${event.actor || 'This account'} may not publish updates. Releasers are listed in LIPSYNC_RELEASERS in Config/release.env.`);
+      }
+    }
   } else S.fail(`Unsupported event ${event.name}`);
+
+  if (version) {
+    if (action !== 'publish') S.fail('version only applies to publish');
+    if (!VERSION.test(version)) S.fail('version must look like 1.2.3');
+  }
 
   if (runtime) {
     runtime = String(S.parseRuntime(runtime));
@@ -77,4 +87,4 @@ function plan(event, repo) {
 // The workflow step that runs the command. dispatch() looks for it by name.
 const STEP = 'Run scripts/ota';
 
-module.exports = { plan, maintenance, ACTIONS, STEP };
+module.exports = { plan, maintenance, ACTIONS, STEP, ENVIRONMENT };

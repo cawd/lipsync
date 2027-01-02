@@ -6,7 +6,7 @@ The Mac app ships in two channels that install side by side.
 | --- | --- | --- |
 | Channel | `lab` | `release` |
 | Bundle ID | `<prefix>.lipsync.viewer.lab` | `<prefix>.lipsync.viewer` |
-| Built by | `scripts/lab`, or CI on `main` | CI on a `vX.Y.Z` tag |
+| Built by | `scripts/lab`, or CI nightly | CI on every merge to `main` |
 | History and corrections | `~/Library/Application Support/LipSync Lab` | `~/Library/Application Support/LipSync` |
 | Update feed | `releases/download/lab/appcast.xml` | `releases/latest/download/appcast.xml` |
 
@@ -36,118 +36,149 @@ The script compiles the app, bundles the Python and MLX engine, signs everything
 | Workflow | Runs when | Runner |
 | --- | --- | --- |
 | `ci.yml` | Every branch push, and pull requests from forks | Linux |
-| `mac.yml` | Nightly when `main` has changed; pull requests labeled `mac-build`; manual runs | macOS |
-| `release.yml` | `vX.Y.Z` tags; manual runs do an unsigned dry run | Linux, then macOS |
-| `ota.yml` | `ota-vX.Y.Z` tags and manual runs of iPhone updates ([ota.md](ota.md)) | Linux |
+| `preview.yml` | On request: pull requests labeled `preview`, and manual runs | macOS |
+| `release.yml` | Pushes to `main` that touch the desktop app; manual runs | Linux, then macOS |
+| `mac.yml` | Nightly when `main` has changed; manual runs | macOS |
+| `ota.yml` | Manual runs; optionally pushes to `main` that touch the iPhone app ([ota.md](ota.md)) | Linux |
 
 `ci.yml` needs no secrets. It checks syntax, configuration, shell scripts, workflows, the website scripts, the build scripts, the iPhone update publisher and every engine test that runs without MLX. A second job typechecks and tests the iPhone app in `Mobile/` and checks its native fingerprint.
 
-Ordinary pushes to `main` use only Linux. `mac.yml` checks once a night at 08:17 UTC and builds only if `main` has moved since its last successful build. A failed build is tried again the next night. Tags still build on a Mac through `release.yml`.
+### Which files belong to which app
 
-`mac.yml` runs the Swift and model setup tests and uploads an ad hoc signed DMG as a workflow artifact for seven days. Ad hoc downloads from CI are blocked by Gatekeeper until you allow them in System Settings. To get a Mac build for a pull request from this repository, add the `mac-build` label. To build any branch, run `gh workflow run mac.yml --ref BRANCH`.
+`Config/platforms.json` says where each path ships.
+
+| Owner | Paths | Triggers |
+| --- | --- | --- |
+| `desktop` | `Mac/`, `Engine/`, `Config/Mac*`, `Config/Entitlements/`, `Config/dmg/`, `LipSync.xcodeproj/`, `scripts/release`, `scripts/lib/lipsync_build.py` | Mac release |
+| `ios` | `Mobile/`, `Phone/`, `Config/Phone*`, `Config/Clip*` and the other iPhone config | iPhone update, when automatic updates are on |
+| `shared` | `Shared/`, `Config/release.env` | Both |
+| `none` | Tests, docs, `site/`, `Tools/`, workflows and other scripts | Neither |
+
+The later rule wins. The `paths:` filters in the workflows are generated from this file. After editing it, run `python3 scripts/lib/platforms.py sync`. `python3 scripts/lib/platforms.py of PATH` shows an owner.
+
+`scripts/check` fails when a file has no owner, when the filters are stale, or when one app builds a file that belongs only to the other. Put code both apps use in `Shared/`.
+
+### Pull request previews
+
+Previews are built only on request. Add the `preview` label to a pull request to build **LipSync Preview**. The download is linked in a comment and kept for 14 days. While the label stays on, each new push rebuilds the preview and cancels an unfinished build. `scripts/setup-ci` creates the label.
+
+You can also run **Actions → Mac preview → Run workflow** on any branch:
+
+```sh
+gh pr edit 123 --add-label preview
+gh workflow run preview.yml --ref BRANCH -f pr=123    # pr is optional and links the download there
+```
+
+**Waiting for a preview is optional.** It is not a required check, so you can merge while it runs or after it fails. `scripts/setup-ci` makes no check required. Leave the preview out of required status checks.
+
+- The preview has its own bundle ID (`<prefix>.lipsync.viewer.preview`), history and corrections, and no updater. It shares model weights.
+- It pairs with the regular iPhone app and appears there as a separate Mac named `Preview: …`.
+- It is ad hoc signed and uses no secrets, so pull requests from forks get one too. Forks can't start a separate run, so their build appears among the checks and its link is only in the run summary. macOS blocks the first launch until you choose **Open Anyway** in System Settings → Privacy & Security.
+
+### Other Mac builds
+
+`mac.yml` checks once a night at 08:17 UTC and builds only if `main` has moved since its last successful build. It runs the Swift and model setup tests and uploads an ad hoc signed LipSync Lab DMG for seven days. To build any branch, run `gh workflow run mac.yml --ref BRANCH`.
 
 These repository variables adjust CI:
 
 | Variable | Effect |
 | --- | --- |
+| `LIPSYNC_CI_RELEASE` | `on` enables automatic releases. `paused` stops them and keeps manual runs. `pending` allows only rehearsals. Unset means CI releases are off. |
+| `LIPSYNC_OTA_AUTO` | `release` or `lab` publishes an iPhone update on every relevant push to `main`. Off when unset ([details](ota.md#continuous-integration)). |
 | `LIPSYNC_NIGHTLY=false` | Turn off the nightly Mac build |
-| `LIPSYNC_MAC_ON_PUSH=true` | Also build on every push to `main` that touches app, engine or build files |
-| `LIPSYNC_PUBLISH_LAB=true` | Sign, notarize and publish automatic `main` builds to the lab feed |
+| `LIPSYNC_PUBLISH_LAB=true` | Sign, notarize and publish nightly builds to the lab feed |
 | `LIPSYNC_MAC_RUNNER` | Runner label, `xcode-27` by default |
-| `LIPSYNC_XCODE_VERSION` | Xcode version, `27.3` by default |
+| `LIPSYNC_XCODE_VERSION` | Xcode version, `27.3` by default. Releases fail when it is missing. |
 
 ## One-time release setup
 
-Until this is done, ordinary pushes keep working. Automatic lab publishing is skipped with a warning, and a version tag fails within seconds on Linux and lists what is missing.
+Until this is done, pushes skip automatic releases and releases from your own Mac work as before.
 
-### 1. Choose the bundle ID
-
-Set `LIPSYNC_BUNDLE_ID_PREFIX` in `Config/release.env` or as a repository variable. The default is `com.jasonstock`, the prefix already used for local iPhone builds. Plain Xcode builds of the Mac app keep the project's `io.parkersmith.lipsync.viewer`. Changing it after the first public release makes macOS treat the app as a different one, which loses permissions, pairing and settings. Local lab builds use `BUNDLE_ID_PREFIX` from `Config/Local.xcconfig` when that is set.
-
-### 2. Hosting
-
-Downloads and update feeds are GitHub Releases in `cawd/lipsync`, which must be public. Workflows upload with their own `GITHUB_TOKEN`, so no access token is needed. Leave immutable releases off, because the lab and iPhone update releases are updated in place. Lab builds are public too.
-
-Pull requests from forks run only `ci.yml`, with a read-only token and no secrets. No workflow uses `pull_request_target`. Only the jobs that publish can write to the repository.
-
-### 3. Add the Developer ID certificate
-
-You need a paid Apple Developer Program membership.
-
-1. In Xcode, open **Settings → Accounts → Manage Certificates → + → Developer ID Application**.
-2. In Keychain Access, export that certificate with its private key as a `.p12` file.
-3. Store it and your team ID:
+Create an App Store Connect API team key with the Developer role (**Users and Access → Integrations**), download it to `~/Downloads`, then run this on the Mac that holds the signing keys:
 
 ```sh
-base64 -i Certificates.p12 | gh secret set MACOS_CERTIFICATE_P12
-gh secret set MACOS_CERTIFICATE_PASSWORD
-gh variable set APPLE_TEAM_ID --body YOURTEAMID
+scripts/setup-ci
 ```
 
-### 4. Add notarization credentials
+It checks every key, then protects `main`, creates the `release` environment and the `preview` label, uploads the secrets without printing them and waits for a signed rehearsal, which takes about 15 minutes. Automatic releases turn on only if it passes. Run it again at any time. Replacing Mac signing secrets requires another rehearsal. `--replace` uploads everything again, `--p12` takes an exported certificate, `--apple-id` notarizes with an app-specific password, and `--skip-ota` leaves iPhone updates local.
 
-Prefer an App Store Connect API team key (**Users and Access → Integrations**, Developer role):
+| Secret in `release` | Source |
+| --- | --- |
+| `MACOS_CERTIFICATE_P12`, `MACOS_CERTIFICATE_PASSWORD` | The Developer ID Application certificate in the keychain |
+| `APPLE_API_KEY_P8`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID` | The API key, or `APPLE_ID` and `APPLE_APP_PASSWORD` |
+| `SPARKLE_PRIVATE_KEY` | `~/.config/lipsync/sparkle/sparkle.key` |
+| `OTA_PRIVATE_KEY`, `OTA_LAB_PRIVATE_KEY` | `~/.config/lipsync/ota/` |
 
-```sh
-gh secret set APPLE_API_KEY_P8 < AuthKey_XXXXXXXXXX.p8
-gh secret set APPLE_API_KEY_ID
-gh secret set APPLE_API_ISSUER_ID
-```
+### Who can release
 
-The alternative is `APPLE_ID` with an app-specific password in `APPLE_APP_PASSWORD`.
+Releases need no approval, so whoever can change `main` can ship.
 
-### 5. Create the Sparkle update key
+- `LIPSYNC_RELEASERS` in `Config/release.env` lists the GitHub accounts. Rerun `scripts/setup-ci` after changing it.
+- A ruleset lets only those accounts update `main`. Nobody can force-push or delete it.
+- The `release` environment holds every signing secret and serves only `main`. No workflow that runs for pull requests reads secrets, and none uses `pull_request_target`.
+- Manual releases and iPhone updates run only for those accounts.
+- Only those accounts can move or delete `v*` tags.
 
-```sh
-tools=$(/usr/bin/python3 scripts/lib/lipsync_build.py sparkle-tools)
-"$tools/generate_keys" --account lipsync
-gh variable set SPARKLE_PUBLIC_KEY --body "$("$tools/generate_keys" --account lipsync -p)"
-"$tools/generate_keys" --account lipsync -x sparkle.key
-gh secret set SPARKLE_PRIVATE_KEY < sparkle.key
-```
+Repository admins can change these rules. Anyone with write access can still edit published release files, though not forge a signed update.
 
-Back up `sparkle.key` in a password manager, then delete the file. Installed apps only accept updates signed with this key. You can also commit the public key to `Config/release.env`.
+### Fixed settings
 
-To sign lab builds with a separate key, repeat this with another account and set `SPARKLE_LAB_PUBLIC_KEY` and `SPARKLE_LAB_PRIVATE_KEY`.
+- The bundle ID prefix is `com.jasonstock`. Changing it makes macOS treat the app as a different one, which loses permissions, pairing and settings.
+- Downloads and update feeds are GitHub Releases in `cawd/lipsync`, which must be public. Workflows upload with their own `GITHUB_TOKEN`. Leave immutable releases off, because the lab and iPhone update releases are updated in place.
+- Installed apps accept only updates signed with the existing Sparkle key. Keep a backup of `~/.config/lipsync/`. To create a key for a new app, run `generate_keys` from `$(/usr/bin/python3 scripts/lib/lipsync_build.py sparkle-tools)`. `SPARKLE_LAB_PUBLIC_KEY` and `SPARKLE_LAB_PRIVATE_KEY` give lab builds their own key.
 
-### 6. Link the iPhone app
+### Link the iPhone app
 
 Set `LIPSYNC_APP_STORE_URL` in `Config/release.env`, or as a repository variable, to the App Store link (`https://apps.apple.com/app/id<number>`) or, during beta, a public TestFlight link (`https://testflight.apple.com/join/<code>`). Packaged builds carry it as `LipSyncAppStoreURL` and show it as a QR code during setup. Until it is set, setup shows written instructions. `LIPSYNC_LAB_APP_STORE_URL` does the same for lab builds.
 
 ## Publish a release
 
-1. Optionally write notes in `docs/release-notes/X.Y.Z.md`.
-2. Rehearse with `gh workflow run release.yml -f version=X.Y.Z`. This builds and packages without credentials and publishes nothing.
-3. Tag a commit on `main`:
+Merging a change to the desktop app publishes it. The workflow then:
 
-```sh
-git switch main && git pull
-git tag v1.0.0 && git push origin v1.0.0
-```
-
-The workflow then:
-
-1. Checks the tag, the secrets and existing releases on Linux.
+1. Chooses the next patch version and writes release notes.
 2. Runs the tests and builds the app.
 3. Signs every binary with Developer ID, the hardened runtime and a secure timestamp.
 4. Notarizes and staples the app.
 5. Creates `LipSync-X.Y.Z.aar` for Sparkle and `LipSync.dmg`, which is signed, notarized and stapled too.
 6. Signs the `.aar` with the Sparkle key, confirms it matches the public key in the app, and writes `appcast.xml`.
-7. Uploads everything to a draft release and publishes it as the latest.
+7. Tags the built commit, uploads everything to a draft release and publishes it as the latest.
 
-The stable download link is `https://github.com/cawd/lipsync/releases/latest/download/LipSync.dmg`. After the first release, put it in `site/release.js`.
+One release runs at a time. When several merges land meanwhile, the newest one is released next and covers the others. A run whose commit is already released does nothing.
 
-A published version is never replaced. To fix a bad release, tag a higher version. If a run fails before publishing, rerun it. Debug symbols are kept as a workflow artifact for 90 days.
+- **Version.** The patch number goes up. Put `[release minor]` or `[release major]` in a pull request title, or raise `LIPSYNC_VERSION` in `Config/release.env`. `[skip release]` in the title or commit message skips that push.
+- **Notes.** One bullet per pull request title since the last release. Titles starting with `chore:`, `ci:`, `test:`, `docs:`, `build:`, `refactor:` or `style:` are left out. For your own wording, add a `## Release notes` heading with bullets such as `- **Faster setup.** Models download sooner.` to the description. An empty section hides the change. `docs/release-notes/X.Y.Z.md` overrides both.
+- **Failures.** Rerun the failed workflow, or merge a fix.
 
-`CFBundleVersion` is the Unix time of the build, so it always increases. `CFBundleShortVersionString` comes from the tag.
+To release by hand, open **Actions → Release → Run workflow**, or:
+
+```sh
+gh workflow run release.yml --ref main                       # next patch version
+gh workflow run release.yml --ref main -f bump=minor -f notes="First note | Second note"
+gh workflow run release.yml --ref main -f mode=rehearse      # sign and notarize, publish nothing
+gh workflow run release.yml --ref main -f mode=dry-run       # unsigned
+```
+
+GitHub doesn't let a workflow tag a commit whose workflow files differ from the tip of `main`. When that happens, the run starts over on the tip.
+
+The stable download link is `https://github.com/cawd/lipsync/releases/latest/download/LipSync.dmg`. A published version is never replaced. To fix a bad release, merge a fix. Debug symbols are kept as a workflow artifact for 30 days.
+
+`CFBundleVersion` is the Unix time of the build, so it always increases.
+
+### Website
+
+Every release, from CI or from a Mac, carries `latest.json` with the version, build, download size and the changelog of recent releases. `site/app.js` loads it from the `feed` address in `site/release.js` and shows anything newer than what that file holds.
+
+Browsers can't read release files from GitHub directly, so the host of the site serves that address. On cawd.dev this is a route in `cawd/splash` at `src/app/lipsync/latest.json/route.ts` that fetches `https://github.com/cawd/lipsync/releases/latest/download/latest.json` on the server, returns the JSON with `Cache-Control: public, s-maxage=300, stale-while-revalidate=3600`, and answers 404 or 502 when the file is missing. Until that route exists, the page shows the contents of `site/release.js`.
 
 ### Publish a lab build
 
-Run `gh workflow run mac.yml --ref main -f publish=true`, or set `LIPSYNC_PUBLISH_LAB=true`. Lab builds go to a prerelease tagged `lab`, which never becomes the latest release. The three newest archives are kept.
+Run `gh workflow run mac.yml --ref main -f publish=true`, or set `LIPSYNC_PUBLISH_LAB=true`. Lab builds go to a prerelease tagged `lab`, which never becomes the latest release. The three newest archives are kept. Lab builds are public too.
 
-iPhone updates use `ota-vX.Y.Z` tags and the `ota-release` and `ota-lab` prereleases in this repository. The Mac workflows ignore both. See [ota.md](ota.md).
+iPhone updates use the `ota-release` and `ota-lab` prereleases in this repository. The Mac workflows ignore them. See [ota.md](ota.md).
 
 ### Release from your own Mac
+
+If automatic releases are on, pause them first with `gh variable set LIPSYNC_CI_RELEASE --body paused`.
 
 ```sh
 xcrun notarytool store-credentials lipsync   # once
@@ -156,6 +187,8 @@ echo APPLE_TEAM_ID=YOURTEAMID >> Config/release.local.env
 SPARKLE_PRIVATE_KEY_FILE=/path/to/sparkle.key scripts/release --version 1.0.0
 /usr/bin/python3 scripts/lib/publish.py upload .build/lipsync/release
 ```
+
+`--notes-file PATH` supplies release notes. Tags start no workflow.
 
 The script only picks a Developer ID certificate from `APPLE_TEAM_ID`, or from `DEVELOPMENT_TEAM` in `Config/Local.xcconfig`. With neither set it stops, unless you name a certificate with `--identity`.
 
