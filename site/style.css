@@ -32,7 +32,7 @@ svg { flex: none; }
 .logo { display: block; margin-bottom: 30px; border-radius: 14px; box-shadow: 0 8px 20px -8px rgba(40,30,120,.45); }
 h1 { max-width: 11.5em; font-size: clamp(28px, 2.3vw, 40px); line-height: 1.12; font-weight: 500; letter-spacing: -.032em; text-wrap: balance; }
 h1 span { display: block; color: var(--faint); }
-h1 i { font-style: normal; white-space: nowrap; }
+h1 i { display: block; font-style: normal; white-space: nowrap; }
 .cta { margin: 30px 0 14px; display: flex; flex-wrap: wrap; gap: 8px; }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 9px; height: 44px; padding: 0 19px; border-radius: 999px; font-weight: 550; font-size: 15px; white-space: nowrap; cursor: pointer; background: var(--ink); color: #fff; transition: transform .15s ease-out, background .15s; }
 .btn:hover { background: #2e2b52; }
