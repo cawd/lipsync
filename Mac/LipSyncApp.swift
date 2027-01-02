@@ -436,6 +436,8 @@ private struct ReadingPanel: View {
                 PairingPrompt(session: session, code: code)
             } else if active {
                 draft.transition(.identity)
+            } else if viewer.phonePaused, viewer.idleConnection != nil {
+                connection
             } else if viewer.phonePaused {
                 connectButton
             } else if session.phase == .off, let refusal = session.updateRequired {
@@ -491,26 +493,15 @@ private struct ReadingPanel: View {
             connectButton
         }
         #else
-        if (!session.remembersPhone && viewer.link == .disconnected) ||
+        if let idle = viewer.idleConnection {
+            IdleConnectionCard(state: idle, viewer: viewer, confirmingForget: $confirmingForget)
+                .forgetConfirmation(viewer, presented: $confirmingForget)
+        } else if (!session.remembersPhone && viewer.link == .disconnected) ||
             (viewer.nearby && !session.reconnecting && viewer.link == .connected) {
             connectButton
             if let message = session.message, message != ReadingSession.connectionEnded {
                 Text(message).foregroundStyle(.secondary)
             }
-        } else if viewer.findsNearby && viewer.nearby && session.remembersPhone && !session.reconnecting {
-            // The saved iPhone may be gone or may have forgotten this Mac.
-            HStack(spacing: 14) {
-                connectionHint
-                Spacer(minLength: 0)
-                Button("Pair Again", action: viewer.presentSetup)
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(.tint)
-                    .font(DesktopStyle.fieldLabel)
-                    .fixedSize()
-                    .help("Pair this iPhone again or pair another one")
-            }
-            .contextMenu { Button("Forget iPhone") { confirmingForget = true } }
-            .forgetConfirmation(viewer, presented: $confirmingForget)
         } else {
             connectionHint
         }
