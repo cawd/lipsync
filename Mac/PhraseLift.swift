@@ -139,7 +139,7 @@ private struct ArrivingPlate: View, Animatable {
             let handoff = StatusBoxLayout.Handoff(draft: draft, row: rect.height)
             let window = DraftWindow.visibleRect(in: rect, progress: p, draft: draft)
             let height = rect.height + handoff.above + handoff.below
-            let split = (handoff.above + (handoff.hidden - handoff.extra / 2) * (1 - p) - 10) / height
+            let split = (handoff.above + handoff.hidden * (1 - p) - 10) / height
             ReadingPlate(shape: Separation(progress: p, handoff: handoff).path(in: window), active: true)
                 // Fade the returning prompt independently of the traveling phrase.
                 .mask {
@@ -163,8 +163,8 @@ private struct Separation: Shape {
         let pinch: CGFloat = 0.80
         let recoil = min(1, max(0, (p - pinch) / 0.15))
         let strain = p < pinch ? p * 2.4 : 1.92 * (1 - recoil) * cos(recoil * .pi * 1.45)
-        let phrase = rect.insetBy(dx: max(DesktopStyle.borderWidth / 2, 1.1 * strain),
-                                   dy: -(extra + strain) / 2)
+        var phrase = rect.insetBy(dx: max(DesktopStyle.borderWidth / 2, 1.1 * strain), dy: -strain / 2)
+        phrase.size.height += extra
         var outline = Path(roundedRect: phrase, cornerRadius: DesktopStyle.plateRadius, style: .continuous)
         guard p > 0, p < 1 else { return outline }
 

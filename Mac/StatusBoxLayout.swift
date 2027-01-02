@@ -9,14 +9,23 @@ enum StatusBoxLayout {
     /// Left below a full draft, so the next History row still peeks in.
     static let peek: CGFloat = 56
 
+    /// The room for text in a box at its minimum height.
+    static let resting = minimum - 2 * padding
+
     /// The tallest a draft's text gets in a column of `available` height.
     static func limit(available: CGFloat) -> CGFloat {
-        max(22, (available - peek - 2 * padding).rounded(.down))
+        max(resting, (available - peek - 2 * padding).rounded(.down))
     }
 
-    /// The height given to draft text measuring `text`.
+    /// The height given to draft text measuring `text`. It always fills
+    /// the box, so lines that fit are never clipped.
     static func text(measuring text: CGFloat, limit: CGFloat) -> CGFloat {
-        min(limit, max(22, text))
+        max(resting, min(limit, text))
+    }
+
+    /// Text starts at the top and moves only once the box is full.
+    static func scrolls(measuring text: CGFloat, limit: CGFloat) -> Bool {
+        text > max(resting, limit)
     }
 
     static func box(text: CGFloat) -> CGFloat { max(minimum, text + 2 * padding) }
@@ -41,22 +50,22 @@ enum StatusBoxLayout {
         var distance: CGFloat
         /// The top of the row hidden at the start.
         var hidden: CGFloat = 0
-        /// Extra height of the outline around a short row.
+        /// Extra height of the outline below a short row.
         var extra: CGFloat = 0
 
         /// How far the top of the box ends up above the outline.
-        var stretch: CGFloat { distance - hidden + extra / 2 }
+        var stretch: CGFloat { distance - hidden }
         /// Room the outline needs above and below the row throughout the handoff.
         var above: CGFloat { stretch + 6 }
-        var below: CGFloat { extra / 2 + 8 }
+        var below: CGFloat { extra + 8 }
 
         init(draft: CGFloat, row: CGFloat) {
             let draft = max(minimum, draft)
-            // Short text sits centered in the box. A scrolled draft
-            // showed its last lines.
+            // Text starts at the top of the box, as it does in a row.
+            // A scrolled draft showed its last lines.
             extra = max(0, draft - row)
             hidden = max(0, row - draft)
-            distance = spacing + row + extra / 2
+            distance = spacing + row + extra
         }
     }
 }

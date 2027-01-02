@@ -749,7 +749,7 @@ private struct ReadingPanel: View {
         let text = held ?? session.transcript
         let swap: AnyTransition = firstUse == nil ? .identity : .opacity.animation(.easeInOut(duration: 0.2))
         return DraftText(transcript: text, limit: draftLimit, memory: memory)
-        .overlay(alignment: .leading) {
+        .overlay(alignment: .topLeading) {
             if firstUse != nil && text.isEmpty && session.message == nil {
                 Text(session.phase == .recording ? "Speak silently…" : "One moment…")
                     .font(DesktopStyle.phrase)
@@ -761,7 +761,7 @@ private struct ReadingPanel: View {
             }
         }
         .padding(.trailing, DesktopStyle.actionWidth + DesktopStyle.actionMargin)
-        .overlay(alignment: .trailing) {
+        .overlay(alignment: .topTrailing) {
             ZStack {
                 if session.phase == .recording {
                     ReadingWaveform(viewer: viewer).transition(swap)
@@ -771,6 +771,8 @@ private struct ReadingPanel: View {
                         .transition(swap)
                 }
             }
+            // Level with the first line, where a saved phrase shows its time.
+            .frame(height: 16)
         }
     }
 }
