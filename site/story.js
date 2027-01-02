@@ -77,7 +77,7 @@
     g.globalAlpha = 1; g.fillStyle = '#fff'; g.fillRect(0, 0, SW, SH);
     const s = t - T.hold;
     if (s <= 0) return;
-    const off = still ? 1 : 1 - clamp(spring(t - T.release, 0.4, 1));
+    const off = still ? (t < T.release ? 1 : 0) : 1 - clamp(spring(t - T.release, 0.4, 1));
     if (off < 0.005) return;
     const depth = 0.62 * (1 - exp(-s / 0.9)) + 0.2;
     const grow = still ? 1 : spring(s, 0.42, 0.7);
