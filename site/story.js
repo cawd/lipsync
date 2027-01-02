@@ -1,5 +1,5 @@
 // The demo: the iPhone reads a phrase and it lands in History on the Mac.
-// The Mac app has no window. Its content sits on the page and the iPhone stands upright on the right.
+// One stage holds both: the Mac window in the wide column and the iPhone upright beside it.
 // Every frame is a pure function of time, so the loop can pause or jump.
 // The iPhone screen follows Mobile/src and the landing follows Mac/PhraseLift.swift.
 
@@ -23,22 +23,10 @@
 
   const PROMPT = 'Add tests for the checkout flow before merging';
   const HISTORY = [
-    ['Why is the build failing on main?', '9:32'],
-    ['Move the design review to Thursday', '9:14'],
-    ['Rename this helper and update every caller', '8:57'],
-    ['Add a dark mode toggle to settings', '8:40'],
-    ['Cache the search results for five minutes', '8:21'],
-    ['Looks good to me, ship it.', '8:05'],
-    ['Split this component into two smaller ones', '7:48'],
-    ['Write a summary of yesterday’s incident', '7:30'],
-    ['Move the retry logic into the client', '7:12'],
-    ['Find where this token gets refreshed', '7:04'],
-    ['Open a draft PR with these changes', '6:58'],
-    ['Bump the timeout to thirty seconds', '6:51'],
-    ['Revert the last commit on this branch', '6:45'],
-    ['Explain what this regex matches', '6:40'],
-    ['Add pagination to the orders table', '6:32'],
-    ['Check why this test is flaky', '6:25'],
+    ['Why is the build failing on main?', '9:32 AM'],
+    ['Move the design review to Thursday', '9:14 AM'],
+    ['Rename this helper and update every caller', '8:57 AM'],
+    ['Cache the search results for five minutes', '8:21 AM'],
   ];
   // Words arrive in small, uneven bursts that fill the given span.
   const cues = (text, start, length) => {
@@ -48,9 +36,9 @@
     return list.map((c) => ({ w: c.w, at: start + c.at * k }));
   };
   // Each word shows on the iPhone first and reaches the Mac a moment later.
-  const LAG = 0.45, LIFT = 0.7;
-  const T = { hold: 0.7, release: 4.6, land: 5.3, back: 8.8, end: 10 };
-  const draft = cues(PROMPT, T.hold + 0.4, 2.6);
+  const LAG = 0.4, LIFT = 0.6;
+  const T = { hold: 0.9, release: 4.7, land: 5.4, back: 8.8, end: 10 };
+  const draft = cues(PROMPT, T.hold + 0.35, 2.7);
 
   const el = {};
   for (const n of document.querySelectorAll('#scene [id]')) el[n.id.replace(/-(\w)/g, (_, c) => c.toUpperCase())] = n;
@@ -61,7 +49,7 @@
   const set = (n, k, v) => {
     let m = seen.get(n); if (!m) seen.set(n, (m = {}));
     if (m[k] === v) return; m[k] = v;
-    n.style[k] = v;
+    if (k[0] === '-') n.style.setProperty(k, v); else n.style[k] = v;
   };
   const r3 = (x) => Math.round(x * 1000) / 1000;
   const op = (n, v) => { v = r3(clamp(v)); set(n, 'opacity', v); set(n, 'visibility', v ? 'inherit' : 'hidden'); };
@@ -74,10 +62,11 @@
   const count = (list, t) => { let n = 0; while (n < list.length && t >= list[n].at) n++; return n; };
 
   const caption = fillWords(el.caption, draft);
-  el.draft.innerHTML = draft.map((c) => `<span>${c.w}</span>`).join(' ');
-  const live = [...el.draft.children];
+  const live = fillWords(el.draft, draft);
   el.freshText.textContent = PROMPT;
-  el.rows.innerHTML = HISTORY.map(([p, at]) => `<div class="row"><time>${at}</time><span>${p}</span></div>`).join('');
+  el.rows.innerHTML = HISTORY.map(([p, at]) => `<div class="row"><span>${p}</span><time>${at}</time></div>`).join('');
+  el.spin.innerHTML = [...Array(8)].map((_, i) => `<path d="M0-6.5v3" stroke-opacity="${0.25 + (0.75 * i) / 7}" transform="rotate(${i * 45})"/>`).join('');
+  const bars = [...el.bars.children];
 
   /* ---------- The iPhone ---------- */
   const PW = 440, INSET = PW * 0.042, GW = PW - 2 * INSET, K = GW / 402, PH = 874 * K + 2 * INSET;
@@ -111,16 +100,43 @@
 
   /* ---------- Layout ---------- */
   let L = null, still = false, drawn = -1, lit = -1;
+  const place = (n, x, y, s = 1) => tf(n, `translate(${r3(x)}px, ${r3(y)}px) scale(${s.toFixed(4)})`);
 
   function layout() {
     const vw = stage.clientWidth, vh = stage.clientHeight;
     if (!vw || !vh) return;
-    const narrow = !matchMedia('(min-width: 1000px)').matches;
-    const ph = narrow ? vh - 308 - (still ? 52 : 0) : min(vh, (vw * 0.4 * PH) / PW);
-    const P = ph / PH;
-    px(el.slot, 'width', PW * P);
-    tf(el.device, `translateY(${narrow ? 0 : ((vh - ph) / 2).toFixed(1)}px) scale(${P.toFixed(4)})`);
-    L = { rh: el.fresh.offsetHeight, wire: el.wire.offsetWidth };
+    const narrow = vw < 640;
+    const foot = still ? 44 : 0, H = vh - foot;
+    const W = narrow ? 330 : 430, WH = narrow ? 284 : 372;
+    set(el.win, '--lead', narrow ? '84px' : '104px');
+    [...el.rows.children].forEach((r, i) => { r.hidden = narrow && i > 1; });
+    px(el.win, 'width', W); px(el.win, 'height', WH);
+    const rh = el.fresh.offsetHeight + 2;
+
+    if (narrow) {
+      const pad = 20, gap = 28, s = min(1.2, (vw - 2 * pad) / W);
+      const x = (vw - W * s) / 2, y = pad + 4;
+      place(el.win, x, y, s);
+      const top = y + WH * s + gap, P = (H - top - pad) / PH;
+      place(el.device, (vw - PW * P) / 2, top, P);
+      el.veil.hidden = el.wire.hidden = true;
+      L = { rh, wire: 0 };
+    } else {
+      // Two columns share one stage. The link runs level with the status box.
+      el.veil.hidden = el.wire.hidden = false;
+      const pad = clamp(vw * 0.055, 28, 80), gap = clamp(vw * 0.09, 56, 130);
+      const k = 0.5; // phone scale relative to the window scale
+      const s = min(1.5, (vw - 2 * pad - gap) / (W + PW * k), (H - 2 * pad) / (PH * k));
+      const P = s * k, pw = PW * P, ph = PH * P, ww = W * s, wh = WH * s;
+      const x = (vw - (ww + gap + pw)) / 2, y = (H - wh) / 2, px0 = x + ww + gap, py = (H - ph) / 2;
+      place(el.win, x, y, s);
+      place(el.device, px0, py, P);
+      const wy = y + (42 + 42) * s;
+      const split = Math.round(x + ww + gap / 2);
+      place(el.veil, split, 0); px(el.veil, 'width', vw - split); px(el.veil, 'height', vh);
+      place(el.wire, x + ww, wy); px(el.wire, 'width', gap + 2);
+      L = { rh, wire: gap };
+    }
     drawn = -1; lit = -1;
     $('scene').classList.add('ready');
   }
@@ -131,7 +147,9 @@
     // iPhone
     const held = inout(seg(t, T.hold, 0.2)) * (1 - inout(seg(t, T.release, 0.2)));
     const done = inout(seg(t, T.release, 0.2)) * (1 - inout(seg(t, T.land, 0.2)));
-    op(el.gHold, held); op(el.gDone, done); op(el.gIdle, 1 - held - done);
+    // One label leaves before the next arrives.
+    const swap = (v) => clamp(v * 2 - 1);
+    op(el.gHold, swap(held)); op(el.gDone, swap(done)); op(el.gIdle, swap(1 - held - done));
     const n = t < T.land + 0.3 ? count(draft, t) : 0;
     caption.forEach((s, i) => set(s, 'display', i < n ? '' : 'none'));
     op(el.caption, out(seg(t, draft[0].at, 0.16)) * (1 - out(seg(t, T.land, 0.16))));
@@ -145,39 +163,43 @@
       wave.draw(still ? 1.3 : 12 + clock, still ? (t < T.release ? 1 : 0) : span(t, T.hold, T.release, 0.4, 0.4));
     }
 
-    // The link carries each word from the iPhone to the page.
-    const reading = inout(seg(t, T.hold + 0.1, 0.3)) * (1 - inout(seg(t, T.release + 0.1, 0.25)));
-    const finishing = inout(seg(t, T.release + 0.1, 0.25)) * (1 - inout(seg(t, T.land + 0.1, 0.4)));
-    op(el.sLive, reading); op(el.sDone, finishing); op(el.sIdle, 1 - reading - finishing);
-    op(el.wireOn, reading + finishing * 0.5);
+    // The link carries words from the iPhone into the status box.
+    const landed = t >= T.land;
+    const on = inout(seg(t, T.hold + 0.1, 0.25));
+    const reading = on * (1 - inout(seg(t, T.land, 0.5)));
+    op(el.wireOn, reading);
     let beat = 0, at = 0;
-    for (let i = 0; i < draft.length; i += 2) {
-      const u = seg(t, draft[i].at - 0.1, LAG + 0.25);
-      if (u > 0 && u < 1) { at = u; beat = sin(u * Math.PI); }
+    for (let i = 0; i < draft.length; i++) {
+      const u = seg(t, draft[i].at, LAG + 0.1);
+      if (u > 0 && u < 1 && !beat) { at = u; beat = sin(u * Math.PI); }
     }
     op(el.pulse, still ? 0 : beat);
-    tf(el.pulse, `translateX(${r3((L.wire - 80) * (1 - at))}px)`);
+    tf(el.pulse, `translateX(${r3((L.wire - 44) * (1 - at))}px)`);
 
-    // Mac: the draft fills in, then settles into History.
-    const landed = t >= T.land;
+    // Status box
     const p = !landed ? 0 : still ? 1 : lift(seg(t, T.land, LIFT));
-    const gone = still ? 0 : inout(seg(t, T.back, 0.5));
-    const back = still ? 0 : glide(seg(t, T.back + 0.2, 0.8));
-    op(el.hint, landed ? out(seg(t, T.land + 0.5, 0.7)) : 1 - inout(seg(t, T.hold + 0.1, 0.35)));
-    const away = still ? p : inout(seg(t, T.land, 0.35));
-    op(el.draft, t < draft[0].at + LAG ? 0 : 1 - away);
-    tf(el.draft, `translateY(${r3(18 * away)}px)`);
-    draft.forEach((c, i) => {
-      const a = still ? 1 : out(seg(t, c.at + LAG, 0.35));
-      const cool = still ? 1 : inout(seg(t, c.at + LAG + 0.3, 0.7));
-      op(live[i], a);
-      tf(live[i], `translateX(${r3(12 * (1 - a))}px)`);
-      set(live[i], 'color', `rgb(${Math.round(mix(102, 23, cool))},${Math.round(mix(64, 22, cool))},${Math.round(mix(255, 43, cool))})`);
-    });
-    op(el.fresh, seg(p, 0.35, 0.6) * (1 - gone));
-    tf(el.fresh, `translateY(${r3(-16 * (1 - p))}px)`);
-    const warm = still ? 0 : 1 - inout(seg(t, T.land + 1.2, 1.2));
-    set(el.fresh, 'color', `rgb(${Math.round(mix(23, 102, warm))},${Math.round(mix(22, 64, warm))},${Math.round(mix(43, 255, warm))})`);
+    const blue = landed ? 1 - inout(seg(t, T.land + 0.05, 0.4)) : on;
+    op(el.fillOn, still && landed ? 0 : blue); op(el.fill, 1 - (still && landed ? 0 : blue));
+    op(el.ready, landed ? (still ? 1 : out(seg(t, T.land + 0.3, 0.3))) : 1 - seg(t, T.hold + 0.1, 0.12));
+    op(el.live, landed ? 0 : out(seg(t, T.hold + 0.18, 0.22)));
+    op(el.hinting, 1 - seg(t, draft[0].at + LAG, 0.1));
+    draft.forEach((c, i) => op(live[i], out(seg(t, c.at + LAG, 0.14))));
+    const dec = inout(seg(t, T.release + 0.1, 0.2));
+    op(el.bars, 1 - dec); op(el.spin, dec);
+    if (t > T.hold && t < T.release + 0.3) {
+      const lv = still ? 0.6 : 0.5 + 0.5 * sin(t * 9) * sin(t * 3.1), o = still ? 0.5 : 0.5 + 0.5 * sin(t * 11 + 1) * sin(t * 2.3);
+      [4 + 3 * lv, 8 + 5 * lv, 12 + 5 * o, 7 + 3 * o + 4 * lv, 4 + 2 * lv].forEach((b, i) => px(bars[i], 'height', b));
+    }
+    if (t > T.release && !landed) tf(el.spin, `rotate(${Math.floor(t * 12) * 45}deg)`);
+
+    // The phrase drops out of the box into History.
+    const gone = still ? 0 : inout(seg(t, T.back, 0.45));
+    const back = still ? 0 : glide(seg(t, T.back + 0.25, 0.8));
+    op(el.fresh, landed ? 1 - gone : 0);
+    tf(el.fresh, `translateY(${r3(-96 * (1 - p))}px)`);
+    op(el.carry, still ? 0 : inout(seg(t, T.land, 0.12)) * (1 - inout(seg(t, T.land + LIFT + 0.3, 1))));
+    px(el.carry, 'bottom', -max(0, 84 - (L.rh - 2)) * (1 - p));
+    op(el.freshTime, still ? 1 : out(seg(t, T.land + LIFT, 0.3)));
     tf(el.rows, `translateY(${r3(L.rh * p * (1 - back))}px)`);
   }
   const speaking = (t) => span(t, T.hold, T.release, 0.6, 1);
