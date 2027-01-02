@@ -22,30 +22,30 @@
     return 1 - exp(-damping * w * s) * (cos(d * s) + ((damping * w) / d) * sin(d * s));
   };
 
-  const FIRST = 'add a dark mode toggle to settings';
-  const PROMPT = 'refactor the checkout flow and add tests for discounts';
+  const FIRST = 'add a dark mode toggle';
+  const PROMPT = 'add tests for the checkout flow';
   // Words arrive in small, uneven bursts.
   const cues = (text, start, pace) => {
     let at = start;
     return text.split(' ').map((w, i) => { const c = { w, at }; at += pace * (0.6 + 0.5 * abs(sin(i * 2.4 + 1)) + w.length * 0.05); return c; });
   };
-  const T = { demo: 1.0, demoEnd: 2.2, hold: 2.8 };
-  const first = cues(FIRST, T.hold + 0.8, 0.3);
-  T.release = first.at(-1).at + 0.5;
-  T.won = T.release + 0.6;
-  T.land = T.won + 1.5;
-  T.aim = T.land + 1.5;
-  T.close = T.aim + 0.85;
-  T.open = T.close + 0.65;
-  T.reach = T.open + 0.75;
-  T.click = T.reach + 0.8;
-  T.pill = T.click + 0.6;
-  const prompt = cues(PROMPT, T.pill + 0.6, 0.3);
-  T.stop = prompt.at(-1).at + 0.5;
-  T.hide = T.stop + 0.35;
-  T.leave = T.hide + 1.7;
-  T.end = T.leave + 0.6;
-  const LIFT = 0.5;
+  const T = { hold: 0.9 };
+  const first = cues(FIRST, T.hold + 0.45, 0.24);
+  T.release = first.at(-1).at + 0.3;
+  T.won = T.release + 0.35;
+  T.land = T.won + 1.0;
+  T.aim = T.land + 0.75;
+  T.close = T.aim + 0.6;
+  T.open = T.close + 0.4;
+  T.reach = T.open + 0.35;
+  T.click = T.reach + 0.6;
+  T.pill = T.click + 0.3;
+  const prompt = cues(PROMPT, T.pill + 0.35, 0.24);
+  T.stop = prompt.at(-1).at + 0.3;
+  T.hide = T.stop + 0.2;
+  T.leave = T.hide + 0.9;
+  T.end = T.leave + 0.4;
+  const LIFT = 0.42;
 
   const el = {};
   for (const n of document.querySelectorAll('#scene [id]')) el[n.id.replace(/-(\w)/g, (_, c) => c.toUpperCase())] = n;
@@ -250,10 +250,6 @@
     const fit = (x, y, w, h, most) => ({ x: x + w / 2, y: y + h / 2, s: min(most, (vw - 2 * pad) / w, (vh - 2 * pad - L.foot) / h) });
     const most = narrow ? 1.6 : 2.3;
     L.wide = fit(0, 0, winW, winH, most);
-    // While reading, lean in on the status box and the card in use.
-    L.near = narrow ? { ...L.wide, s: L.wide.s * 1.03 }
-      : { x: L.wide.x - 70, y: L.wide.y, s: min(L.wide.s * 1.22, (vh - pad) / winH) };
-    L.mid = { ...L.wide, s: L.wide.s * (narrow ? 1.03 : 1.1) };
     L.hist = fit(0, 0, winW, L.shortH, min(most, L.wide.s * (narrow ? 1.03 : 1.3)));
     if (!narrow) L.hist.s = min(L.wide.s * 1.2, (vw - pad) / winW);
     L.app = fit(0, 0, aw, ah, most);
@@ -284,13 +280,10 @@
   const speaking = (t) => max(span(t, T.hold, T.release, 0.8, 1.5), span(t, T.pill, T.stop, 0.8, 1.5));
 
   function firstUse(t) {
-    let v = blend(L.wide, L.near, glide(seg(t, T.hold - 0.1, 1.3)));
-    v = blend(v, L.mid, glide(seg(t, T.release, 1.1)));
-    v = blend(v, L.hist, glide(seg(t, T.land + 0.05, 1)));
-    look(still ? (t > T.land ? L.hist : L.wide) : v);
+    look(still ? (t > T.land ? L.hist : L.wide) : blend(L.wide, L.hist, glide(seg(t, T.land + 0.05, 0.7))));
 
-    const enter = still ? 1 : out(seg(t, 0, 0.5)), gone = out(seg(t, T.close + 0.08, 0.28));
-    const shrink = glide(seg(t, T.land + 0.05, 1));
+    const enter = still ? 1 : out(seg(t, 0, 0.3)), gone = out(seg(t, T.close + 0.06, 0.24));
+    const shrink = glide(seg(t, T.land + 0.05, 0.7));
     const h = mix(L.winH, L.shortH, shrink);
     px(el.win, 'height', h);
     op(el.win, enter * (1 - gone));
@@ -325,12 +318,12 @@
     op(el.badge, 1 - away);
     const [held, other] = L.onPhone ? [el.phoneCard, null] : [el.macCard, el.phoneCard];
     [el.macCard, el.phoneCard].forEach((c, i) => {
-      const e = still ? 1 : out(seg(t, 0.15 + i * 0.1, 0.55));
+      const e = still ? 1 : out(seg(t, 0.05 + i * 0.08, 0.4));
       op(c, e * (c === other ? mix(1, 0.4, reading) : 1));
       tf(c, `translateY(${r3((1 - e) * 10)}px)`);
     });
     set(held, '--lit', r3(reading));
-    const choice = (still ? 1 : out(seg(t, 0.4, 0.5))) * (1 - out(seg(t, T.hold, 0.15)));
+    const choice = (still ? 1 : out(seg(t, 0.2, 0.35))) * (1 - out(seg(t, T.hold, 0.15)));
     op(el.or, L.narrow ? 0 : choice);
     tf(el.or, `scale(${r3(mix(0.7, 1, 1 - out(seg(t, T.hold, 0.15))))})`);
 
@@ -348,7 +341,7 @@
         tf(k.n, `translateY(${r3(still ? 0 : max(1, k.u * 0.03) * d)}px) scale(${r3(1 - inset / k.w)},${r3(1 - inset / k.h)})`);
         set(k.lit, 'opacity', r3(clamp(d)));
       });
-      const level = max(span(t, T.demo, T.demoEnd, 0.5, 0.5), L.onPhone ? span(t, T.hold, T.release, 0.5, 0.6) : 0);
+      const level = L.onPhone ? span(t, T.hold, T.release, 0.4, 0.5) : 0;
       const tick = still ? 0 : Math.floor(t * 30);
       if (tick !== drawn || still) { drawn = tick; drawTouch(still ? 2 : 2 + t * 0.7, level); }
     }
@@ -366,25 +359,25 @@
       op(el.liftRow, 1 - out(seg(t, T.land + LIFT, 0.6)));
     }
 
-    if (!still && t > T.aim - 0.2) point([L.winW * 0.42, 38 + 96 + L.rowH + 30], [20, 19], t, T.aim, T.close, T.close + 0.12);
+    if (!still && t > T.aim - 0.2) point([L.winW * 0.42, 38 + 96 + L.rowH + 30], [20, 19], t, T.aim, T.close, T.close + 0.05);
     else op(el.cursor, 0);
   }
 
   function agent(t) {
-    const v = still ? L.focus : blend(L.app, L.focus, glide(seg(t, T.click + 0.05, 1.1)));
+    const v = still ? L.focus : blend(L.app, L.focus, glide(seg(t, T.click + 0.05, 0.8)));
     look(v);
     // A plain rise from below the frame.
-    const rise = still ? 1 : out(seg(t, T.open, 0.7));
+    const rise = still ? 1 : out(seg(t, T.open, 0.55));
     const below = (L.vh / 2) / v.s + L.app.y + 20;
     tf(el.agent, `translateY(${r3((1 - rise) * below)}px)`);
-    op(el.agent, 1 - inout(seg(t, T.leave, 0.45)));
-    const alone = still ? 1 : inout(seg(t, T.click + 0.15, 0.7));
+    op(el.agent, 1 - inout(seg(t, T.leave, 0.35)));
+    const alone = still ? 1 : inout(seg(t, T.click + 0.1, 0.5));
     op(el.chat, 1 - alone * 1.3); op(el.bar, 1 - alone * 1.3); op(el.shell, 1 - alone);
     set(el.composer, '--float', r3(0.3 * alone));
 
     const { c } = L;
     if (still) op(el.cursor, 0);
-    else point([c.x + c.w * 0.8, c.y + c.h + 60], [c.x + c.w * 0.55, c.y + 34], t, T.reach, T.click, T.pill);
+    else point([c.x + c.w * 0.8, c.y + c.h + 60], [c.x + c.w * 0.55, c.y + 34], t, T.reach, T.click, T.pill - 0.1);
 
     op(el.ring, out(seg(t, T.click, 0.15)));
     let n = 0; while (n < prompt.length && t >= prompt[n].at) n++;
@@ -413,6 +406,6 @@
     T, render, speaking,
     layout() { lifted = -1; layout(); },
     still(on) { still = on; },
-    frames: [T.release - 0.2, T.stop - 0.1],
+    frames: [T.release - 0.05, T.stop - 0.05],
   };
 })();
