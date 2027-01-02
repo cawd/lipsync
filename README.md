@@ -174,4 +174,4 @@ Run `scripts/lab` to build **LipSync Lab**, a development copy that installs bes
 
 ## Website
 
-The landing page in [site](site/) is static and needs no build. Preview it with `python3 -m http.server -d site 8000`. Edit `site/release.js` to set the download link, version, requirements and changelog.
+The landing page in [site](site/) is static and needs no build. Preview it with `python3 -m http.server -d site 8000`. Edit `site/release.js` to set the download link, version, requirements and changelog. The iPhone plays `site/media/iphone.mp4`, and `site/loop.js` holds the timings that keep the Mac in step with it.

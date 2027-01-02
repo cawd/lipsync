@@ -70,20 +70,6 @@
     g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
   }
 
-  // Monochrome digits shown while the iPhone isn't connected.
-  function digits(g, w, h) {
-    g.font = '500 7px ui-monospace, Menlo, monospace';
-    g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#fff';
-    for (let r = -6; r <= 6; r++) for (let c = -20; c <= 20; c++) {
-      const x = c / 20, env = 1 - x * x, n = hash(c, r);
-      const e = max(env * bell(r / (0.4 + 2.6 * env * env)) * (0.7 + 0.3 * n), n > 0.8 ? 0.2 * bell(r / 2.4) * env : 0);
-      if (e < 0.04) continue;
-      g.globalAlpha = min(1, e);
-      g.fillText(n > 0.89 ? '8' : n > 0.45 ? '1' : '0', w / 2 + c * 4.6, h / 2 + r * 5.6 + 7 * sin(5.2 * x) * env);
-    }
-    g.globalAlpha = 1;
-  }
-
   // Pass a fixed motion `m` for a still picture.
   function add(canvas, kind, m) {
     const pill = kind === 'pill', w = pill ? 94 : 240, h = pill ? 28 : 110;
@@ -91,7 +77,7 @@
     const g = canvas.getContext('2d');
     g.setTransform(2, 0, 0, 2, 0, 0);
     const o = pill ? { ex: 1.6, ey: 1.45, rows: 7, sp: 0.045, dot: 1, alpha: 0.7, pill, m } : { ex: 1.6, ey: 1.1, rows: 15, sp: 0.036, dot: 1.25, alpha: 0.8, m };
-    const view = { on: true, idle: false, draw() { g.clearRect(0, 0, w, h); if (view.idle) digits(g, w, h); else wave(g, w, h, o); } };
+    const view = { on: true, draw() { g.clearRect(0, 0, w, h); wave(g, w, h, o); } };
     if (!m) views.push(view);
     view.draw();
     return view;
@@ -109,7 +95,7 @@
     motion.open += ((speaking ? 0.14 + 0.14 * syl : REST.open) - motion.open) * k;
     motion.live += ((speaking ? 1 : 0) - motion.live) * k;
     motion.t += dt * (0.25 + 0.9 * motion.a) * min(1, 0.15 + motion.live * 2);
-    for (const v of views) if (v.on && !v.idle) v.draw();
+    for (const v of views) if (v.on) v.draw();
     // Come to rest shortly after a reading ends.
     if (speaking || motion.live > 0.01) raf = requestAnimationFrame(frame);
   }
