@@ -149,21 +149,6 @@ final class FloatingIndicator: NSPanel {
         Task { @MainActor [weak self] in self?.refresh() }
     }
 
-    var hasCustomPosition: Bool {
-        guard let id = defaults.string(forKey: "indicatorDisplay") else { return false }
-        return defaults.array(forKey: "indicatorEdge.\(id)") != nil
-            || IndicatorPlacement.migrate(defaults.array(forKey: "indicatorPosition.\(id)") as? [Double]) != nil
-    }
-
-    func resetPosition() {
-        for key in defaults.dictionaryRepresentation().keys
-        where key.hasPrefix("indicatorPosition.") || key.hasPrefix("indicatorEdge.") {
-            defaults.removeObject(forKey: key)
-        }
-        defaults.removeObject(forKey: "indicatorDisplay")
-        restorePosition()
-    }
-
     @objc private func restorePosition(_ notification: Notification? = nil) {
         let id = defaults.string(forKey: "indicatorDisplay")
         guard let display = NSScreen.screens.first(where: { $0.indicatorID == id })
