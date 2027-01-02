@@ -1,0 +1,56 @@
+import CoreGraphics
+
+/// Sizes of the status box above History.
+enum StatusBoxLayout {
+    /// Every state is at least this tall.
+    static let minimum: CGFloat = 84
+    static let padding: CGFloat = 12
+    static let spacing: CGFloat = 12
+    /// Left below a full draft, so the next History row still peeks in.
+    static let peek: CGFloat = 56
+
+    /// The tallest a draft's text gets in a column of `available` height.
+    static func limit(available: CGFloat) -> CGFloat {
+        max(22, (available - peek - 2 * padding).rounded(.down))
+    }
+
+    /// The height given to draft text measuring `text`.
+    static func text(measuring text: CGFloat, limit: CGFloat) -> CGFloat {
+        min(limit, max(22, text))
+    }
+
+    static func box(text: CGFloat) -> CGFloat { max(minimum, text + 2 * padding) }
+
+    /// How many trailing bytes of a draft to lay out. Enough to fill the
+    /// box at this width, with room to scroll back a little.
+    static func bytes(width: CGFloat, limit: CGFloat) -> (minimum: Int, maximum: Int) {
+        let visible = Int(max(200, width) / 6 * limit / 18)
+        let minimum = min(24_000, max(1500, visible * 3 / 2))
+        return (minimum, minimum + minimum / 2)
+    }
+
+    /// A long draft lands as a shorter preview. Its box then simply
+    /// shrinks back, and the preview fades in below.
+    static func collapses(_ text: String) -> Bool { text.utf8.count > previewLimit }
+    static let previewLimit = 700
+
+    /// Where a finished phrase starts on its way into History. `draft` is
+    /// the box's height when the reading ended and `row` the History row's.
+    struct Handoff: Equatable {
+        /// How far above its resting place the row starts.
+        var distance: CGFloat
+        /// The top of the row hidden at the start.
+        var hidden: CGFloat = 0
+        /// Extra height of the outline around a short row.
+        var extra: CGFloat = 0
+
+        init(draft: CGFloat, row: CGFloat) {
+            let draft = max(minimum, draft)
+            // Short text sits centered in the box. A scrolled draft
+            // showed its last lines.
+            extra = max(0, draft - row)
+            hidden = max(0, row - draft)
+            distance = spacing + row + extra / 2
+        }
+    }
+}

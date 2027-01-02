@@ -20,6 +20,43 @@ struct ReadingPlate<Contour: Shape>: View {
     }
 }
 
+/// The height of the box when the latest reading ended. The arriving row
+/// reads it while it is being laid out, before any state could update.
+@MainActor final class DraftMemory {
+    var height = StatusBoxLayout.minimum
+}
+
+extension EnvironmentValues {
+    @Entry var draftMemory: DraftMemory? = nil
+}
+
+/// Extends a newly inserted plate down to where a long draft ended.
+struct PlateShrink: ViewModifier, Animatable {
+    nonisolated var extra: CGFloat
+    nonisolated var animatableData: CGFloat {
+        get { extra }
+        set { extra = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content.padding(.bottom, -max(0, extra))
+    }
+}
+
+/// A collapsed draft's preview appears in place as the box shrinks.
+struct PhraseSettle: ViewModifier {
+    let settling: Bool
+    @State private var settled = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(settling && !settled ? 0 : 1)
+            .onAppear {
+                if settling { withAnimation(.easeOut(duration: 0.22).delay(0.08)) { settled = true } }
+            }
+    }
+}
+
 /// The row and the contour share the insertion animation. Only the
 /// background stretches, so the text stays sharp throughout the lift.
 struct PhraseLift: ViewModifier {
@@ -27,23 +64,23 @@ struct PhraseLift: ViewModifier {
     static let motion = Animation.timingCurve(0.32, 0.03, 0.22, 1, duration: duration)
     let landing: Bool
     @State private var lifted = false
+    @Environment(\.draftMemory) private var memory
 
     func body(content: Content) -> some View {
         let p: CGFloat = landing && !lifted ? 0 : 1
+        let draft = landing ? memory?.height ?? StatusBoxLayout.minimum : StatusBoxLayout.minimum
         content
-            .mask { DraftWindow(progress: p) }
+            .mask { DraftWindow(progress: p, draft: draft) }
             .background {
                 if landing {
-                    ArrivingPlate(progress: p)
+                    ArrivingPlate(progress: p, draft: draft)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
             }
             .visualEffect { source, proxy in
-                // Start at the reading bar, keeping the last visible
-                // baseline aligned for a multi-line draft.
-                let extra = max(0, DesktopStyle.plateHeight - proxy.size.height)
-                let distance = DesktopStyle.plateSpacing + proxy.size.height + extra / 2
+                // Start where the text sat in the reading bar.
+                let distance = StatusBoxLayout.Handoff(draft: draft, row: proxy.size.height).distance
                 return source.offset(y: -(1 - p) * distance)
             }
             .onAppear {
@@ -52,25 +89,26 @@ struct PhraseLift: ViewModifier {
     }
 }
 
-/// Long drafts show the last few lines. Uncover the beginning only as
+/// Long drafts show the last lines. Uncover the beginning only as
 /// the previous rows move down and make space for it.
 private struct DraftWindow: View, Animatable {
     nonisolated var progress: CGFloat
+    let draft: CGFloat
     nonisolated var animatableData: CGFloat {
         get { progress }
         set { progress = newValue }
     }
 
-    nonisolated static func visibleRect(in rect: CGRect, progress: CGFloat) -> CGRect {
-        let hidden = max(0, rect.height - DesktopStyle.maxDraftHeight) * (1 - progress)
+    nonisolated static func visibleRect(in rect: CGRect, progress: CGFloat, draft: CGFloat) -> CGRect {
+        let hidden = StatusBoxLayout.Handoff(draft: draft, row: rect.height).hidden * (1 - progress)
         return CGRect(x: rect.minX, y: rect.minY + hidden, width: rect.width, height: rect.height - hidden)
     }
 
     var body: some View {
         GeometryReader { proxy in
             let size = proxy.size
-            if size.height > DesktopStyle.maxDraftHeight, progress < 1 {
-                let window = Self.visibleRect(in: CGRect(origin: .zero, size: size), progress: progress)
+            if progress < 1, size.height > draft {
+                let window = Self.visibleRect(in: CGRect(origin: .zero, size: size), progress: progress, draft: draft)
                 let inset = DesktopStyle.rowPadding + 3 * (1 - progress)
                 VStack(spacing: 0) {
                     LinearGradient(colors: [.clear, .white], startPoint: .top, endPoint: .bottom)
@@ -87,6 +125,7 @@ private struct DraftWindow: View, Animatable {
 
 private struct ArrivingPlate: View, Animatable {
     nonisolated var progress: CGFloat
+    let draft: CGFloat
     nonisolated var animatableData: CGFloat {
         get { progress }
         set { progress = newValue }
@@ -98,15 +137,16 @@ private struct ArrivingPlate: View, Animatable {
         let overflow = DesktopStyle.plateHeight + DesktopStyle.plateSpacing + 6
         GeometryReader { proxy in
             let rect = CGRect(origin: .zero, size: proxy.size)
-            let window = DraftWindow.visibleRect(in: rect, progress: p)
-            ReadingPlate(shape: Separation(progress: p).path(in: window), active: true)
+            let handoff = StatusBoxLayout.Handoff(draft: draft, row: rect.height)
+            let window = DraftWindow.visibleRect(in: rect, progress: p, draft: draft)
+            ReadingPlate(shape: Separation(progress: p, handoff: handoff).path(in: window), active: true)
         }
         // Fade the returning prompt independently of the traveling phrase.
         .mask {
             GeometryReader { proxy in
                 let height = proxy.size.height
-                let hidden = max(0, height - overflow - 8 - DesktopStyle.maxDraftHeight) * (1 - p)
-                let split = (overflow + hidden - 10) / height
+                let handoff = StatusBoxLayout.Handoff(draft: draft, row: height - overflow - 8)
+                let split = (overflow + (handoff.hidden - handoff.extra / 2) * (1 - p) - 10) / height
                 LinearGradient(colors: [.white.opacity(1 - release), .white],
                                startPoint: UnitPoint(x: 0.5, y: split - 0.005),
                                endPoint: UnitPoint(x: 0.5, y: split + 0.005))
@@ -119,10 +159,11 @@ private struct ArrivingPlate: View, Animatable {
 
 private struct Separation: Shape {
     let progress: CGFloat
+    let handoff: StatusBoxLayout.Handoff
 
     func path(in rect: CGRect) -> Path {
         let p = progress
-        let extra = max(0, DesktopStyle.plateHeight - rect.height) * (1 - p)
+        let extra = handoff.extra * (1 - p)
         let pinch: CGFloat = 0.80
         let recoil = min(1, max(0, (p - pinch) / 0.15))
         let strain = p < pinch ? p * 2.4 : 1.92 * (1 - recoil) * cos(recoil * .pi * 1.45)
@@ -132,7 +173,7 @@ private struct Separation: Shape {
         guard p > 0, p < 1 else { return outline }
 
         // Stretch from the bar at the top as the phrase falls into history.
-        let lift = (DesktopStyle.plateSpacing + DesktopStyle.plateHeight) * p
+        let lift = handoff.distance * p
         // Stretch as a single surface before the two sides pull inward.
         let opening = min(1, max(0, (p - 0.10) / 0.20))
         let gap = (DesktopStyle.plateSpacing * p + 8 * sin(p * .pi)) * opening

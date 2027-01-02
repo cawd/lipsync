@@ -7,10 +7,8 @@ enum DesktopStyle {
     static let rowPadding: CGFloat = 12
     static let rowSpacing: CGFloat = 2
     static let plateRadius: CGFloat = surfaceRadius
-    static let plateHeight: CGFloat = 52
-    static let draftTextHeight: CGFloat = 60
-    static let maxDraftHeight = draftTextHeight + 2 * rowPadding
-    static let plateSpacing: CGFloat = 12
+    static let plateHeight = StatusBoxLayout.minimum
+    static let plateSpacing = StatusBoxLayout.spacing
     static let borderWidth: CGFloat = 0.75
     static let surfaceRadius: CGFloat = 12
     static let iconSize: CGFloat = 28
