@@ -560,6 +560,7 @@ dialog p { margin-top: 8px; color: var(--mute); text-wrap: balance; }
   .composer textarea { min-height: 40px; max-height: 60px; }
   .tools span + span { display: none; }
   .desk .pill { top: 118px; right: 8px; width: 28px; height: 92px; margin-top: -46px; }
+  .desk .pill canvas { width: 82px; height: 24px; }
   .desk .pill[data-mode="hidden"] { width: 14px; height: 30px; margin-top: -15px; right: 15px; }
   .desk .pill[data-mode="learning"] { width: 15px; height: 48px; margin-top: -24px; }
   .desk #review { top: 136px; right: 34px; max-width: calc(100% - 42px); }

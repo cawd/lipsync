@@ -90,7 +90,7 @@
     canvas.width = w * 2; canvas.height = h * 2;
     const g = canvas.getContext('2d');
     g.setTransform(2, 0, 0, 2, 0, 0);
-    const o = pill ? { ex: 1.6, ey: 1.2, rows: 7, sp: 0.045, dot: 1.1, alpha: 0.8, pill, m } : { ex: 1.6, ey: 1.1, rows: 15, sp: 0.036, dot: 1.25, alpha: 0.8, m };
+    const o = pill ? { ex: 1.6, ey: 1.45, rows: 7, sp: 0.045, dot: 1, alpha: 0.7, pill, m } : { ex: 1.6, ey: 1.1, rows: 15, sp: 0.036, dot: 1.25, alpha: 0.8, m };
     const view = { on: true, idle: false, draw() { g.clearRect(0, 0, w, h); if (view.idle) digits(g, w, h); else wave(g, w, h, o); } };
     if (!m) views.push(view);
     view.draw();
