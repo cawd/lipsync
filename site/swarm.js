@@ -68,12 +68,13 @@
   }
 
   // The caller drives the motion, so any moment can be drawn on its own.
-  function add(canvas) {
-    const w = 94, h = 28, k = 4;
+  function add(canvas, big) {
+    const w = big ? 240 : 94, h = big ? 110 : 28, k = big ? 3 : 4;
     canvas.width = w * k; canvas.height = h * k;
     const g = canvas.getContext('2d');
     g.setTransform(k, 0, 0, k, 0, 0);
-    const o = { ex: 1.6, ey: 1.45, rows: 7, sp: 0.045, dot: 1, alpha: 0.85, pill: true, m: { t: 3.2, ...REST, live: 0 } };
+    const m = { t: 3.2, ...REST, live: 0 };
+    const o = big ? { ex: 2.05, ey: 1.5, rows: 15, sp: 0.03, dot: 1.3, alpha: 0.85, m } : { ex: 1.6, ey: 1.45, rows: 7, sp: 0.045, dot: 1, alpha: 0.85, pill: true, m };
     return {
       draw(t, live) {
         // Gentle, syllable-like movement.

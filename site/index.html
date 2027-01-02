@@ -33,66 +33,38 @@
 
   <section class="stage" id="stage" aria-label="How LipSync works">
     <canvas id="light" aria-hidden="true"></canvas>
-    <p class="sr">In LipSync, you hold a shortcut or your iPhone screen and mouth a phrase. The words appear, followed by a success check. Then, in any app, your words are typed into the text field while the LipSync pill shows at the edge of the screen.</p>
+    <p class="sr">You hold your iPhone screen and silently mouth a phrase. The iPhone camera reads your lips and the words appear on its screen. When you let go, LipSync types the phrase at your cursor on your Mac.</p>
     <div class="scene app" id="scene" aria-hidden="true">
       <div class="cam" id="cam">
-        <div class="shell" id="shell">
-        <div class="bar"><div class="lights"><i></i><i></i><i></i></div><span id="title">storefront</span><i class="conn" id="conn"></i></div>
-        <div class="clip">
-        <div class="win" id="win">
-                    <div class="work" id="work">
-            <div class="cards" id="cards">
-              <div class="card" id="mac-card">
-                <div class="art" id="keys"></div>
-                <div class="cap"><b>Hold on your Mac</b><span>Works in any app</span></div>
-              </div>
-              <div class="card" id="phone-card">
-                <div class="art" id="touch">
-                  <div class="phone" id="phone"><i class="keys-l"></i><i class="keys-r"></i><div class="glass"><canvas id="touch-art"></canvas><span class="linked"><svg viewBox="0 0 16 12"><rect x="2.6" y="1.2" width="10.8" height="7.4" rx="1.2"/><path d="M.8 10.6h14.4"/></svg>Connected</span><i class="island"></i></div></div>
-                </div>
-                <div class="cap"><b>Hold on your iPhone</b><span>Press anywhere on the screen</span></div>
-              </div>
-            </div>
-            <div class="badge" id="badge">
-              <span class="or" id="or">or</span>
-              <span class="won" id="won"><i><svg viewBox="0 0 100 100"><path id="tick" pathLength="1" d="M6 54 37 84 95 18"/></svg></i><b id="won-label">Success</b></span>
-            </div>
-            <div class="plate" id="plate">
-              <i class="fill" id="fill"></i><i class="fill on" id="fill-on"></i>
-              <div class="status" id="invite">
-                <div class="lead"><svg class="dots" viewBox="140 250 744 524"></svg></div>
-                <div class="say"><b>Try your first phrase</b><span>Hold, speak silently, then release</span></div>
-              </div>
-              <div class="live" id="live">
-                <span class="hinting" id="hinting">Speak silently…</span>
-                <p class="phrase" id="draft"></p>
-                <span class="bars" id="bars"><i></i><i></i><i></i><i></i><i></i></span>
-                <svg class="spin" id="spin" viewBox="-8 -8 16 16"></svg>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="agent" id="agent">
-          <div class="chat" id="chat">
-            <p class="reply earlier">The cart page is ready for review.</p>
-            <p class="me">why is the build failing on main</p>
-            <p class="step"><svg viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7"/></svg>Edited <code>src/cart/total.ts</code></p>
-            <p class="reply">Fixed the empty cart case. The build passes.</p>
-          </div>
-          <div class="composer" id="composer">
-            <i class="ring" id="ring"></i>
+        <div class="mac" id="shell">
+          <div class="lid"><i class="notch"></i><div class="desk">
+          <div class="composer">
+            <i class="ring"></i>
             <div class="field"><span class="ghost" id="ghost">Ask the agent</span><span id="typed"></span><i class="caret" id="caret"></i></div>
-            <div class="tools"><span class="mode">Agent</span><span class="send" id="send"><svg viewBox="0 0 16 16"><path d="M8 13V3.5M4 7.5l4-4 4 4"/></svg></span></div>
+            <span class="send" id="send"><svg viewBox="0 0 16 16"><path d="M8 13V3.5M4 7.5l4-4 4 4"/></svg></span>
           </div>
+          </div></div>
+          <i class="base"></i>
         </div>
-        </div></div>
-        <span class="pill" id="pill"><canvas></canvas></span>
+        <div class="rig" id="rig">
+          <div class="edge" id="edge"></div>
+          <div class="phone" id="phone"><i class="keys-l"></i><i class="keys-r"></i><div class="glass"><div class="screen">
+            <canvas id="touch-art"></canvas>
+            <b class="clock">9:41</b>
+            <svg class="sys" viewBox="0 0 80 14"><path class="solid" d="M1 9h3v4H1zM6 6.5h3V13H6zM11 4h3v9h-3zM16 1.5h3V13h-3z"/><path d="M24.5 5.2a10 10 0 0 1 14 0M27.3 8.2a6 6 0 0 1 8.4 0"/><path class="solid" d="M31.5 13l-2.2-2.4a3.2 3.2 0 0 1 4.4 0z"/><rect class="solid" x="48" y="1" width="25" height="12.5" rx="4"/><path class="solid" d="M75 5v4.5a2.5 2.5 0 0 0 0-4.5z" opacity=".4"/></svg>
+            <span class="linked"><svg viewBox="0 0 22 14"><rect x="3.5" y="1.5" width="15" height="9.5" rx="1.5"/><path d="M1 12.8h20"/></svg>Connected</span>
+            <canvas id="wave"></canvas>
+            <p class="caption" id="caption"></p>
+            <div class="guide"><i class="slot"><svg id="chev" viewBox="0 0 20 20"><path d="m3.5 13 6.5-6.5 6.5 6.5"/></svg></i><span class="hints"><span id="idle">Hold anywhere to read</span><span id="holding">Slide up to lock</span><span id="finishing">Transcribing…</span></span></div>
+          </div><i class="island"></i></div></div>
+        </div>
       </div>
+      <div class="lens" id="lens"><i></i><i></i><i></i><i></i><i></i></div>
+      <span class="pill" id="pill"><canvas></canvas></span>
     </div>
     <button class="pause" id="pause" aria-label="Pause animation"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="p" d="M5.5 4v8M10.5 4v8"/><path class="g" d="M5.5 3.8v8.4L12 8z"/></svg></button>
     <div class="pick" id="pick" role="group" aria-label="Choose a step" hidden>
-      <button data-at="0">First phrase</button><button data-at="1">In any app</button>
+      <button data-at="0">On iPhone</button><button data-at="1">On Mac</button>
     </div>
   </section>
 </div>

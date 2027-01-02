@@ -174,4 +174,4 @@ Run `scripts/lab` to build **LipSync Lab**, a development copy that installs bes
 
 ## Website
 
-The landing page in [site](site/) is static and needs no build. Preview it with `python3 -m http.server -d site 8000`. Edit `site/release.js` to set the download link and requirements. New versions and their notes come from the latest release ([details](docs/releasing.md#website)). `site/story.js` holds the phrases and timings of the animated demo. Add `?t=5` to the address to hold one moment of it.
+The landing page in [site](site/) is static and needs no build. Preview it with `python3 -m http.server -d site 8000`. Edit `site/release.js` to set the download link and requirements. New versions and their notes come from the latest release ([details](docs/releasing.md#website)). `site/story.js` holds the phrase and timings of the animated demo. Add `?t=5` to the address to hold one moment of it.

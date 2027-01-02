@@ -1,6 +1,6 @@
-// The demo: a first phrase in LipSync, then a prompt in an agent app.
+// The demo: the iPhone reads a silent phrase, then the Mac types it.
 // Every frame is a pure function of time, so the loop can pause or jump.
-// Sizes and motion follow Mac/FirstUse*.swift, StatusBox*.swift and IndicatorPresence.swift.
+// The iPhone follows Mobile/src and the pill follows Mac/IndicatorPresence.swift.
 
 (function () {
   const { sin, cos, exp, abs, min, max, hypot, PI } = Math;
@@ -22,19 +22,15 @@
     return 1 - exp(-damping * w * s) * (cos(d * s) + ((damping * w) / d) * sin(d * s));
   };
 
-  const FIRST = 'add a dark mode toggle';
-  const PROMPT = 'add tests for the checkout flow';
-  // Words arrive in small, uneven bursts that fill the given span.
-  const cues = (text, start, length) => {
+  const PHRASE = 'add tests for the checkout flow';
+  const T = { hold: 0.7, reveal: 3.9, move: 1.3, release: 5.5, done: 6.15, hide: 6.7, leave: 8.9, cut: 9.4, end: 10 };
+  // Words arrive in small, uneven bursts.
+  const words = PHRASE.split(' ');
+  const cues = (() => {
     let at = 0;
-    const list = text.split(' ').map((w, i) => { const c = { w, at }; at += 0.6 + 0.5 * abs(sin(i * 2.4 + 1)) + w.length * 0.05; return c; });
-    const k = length / list.at(-1).at;
-    return list.map((c) => ({ w: c.w, at: start + c.at * k }));
-  };
-  const FOLD = 0.8;
-  const T = { hold: 0.9, release: 2.6, won: 2.95, fold: 4.1, pill: 4.95, stop: 7.5, hide: 7.75, back: 9.2, end: 10 };
-  const first = cues(FIRST, T.hold + 0.4, 1.05);
-  const prompt = cues(PROMPT, T.pill + 0.35, 1.95);
+    const list = words.map((w, i) => { const c = at; at += 0.6 + 0.5 * abs(sin(i * 2.4 + 1)) + w.length * 0.05; return c; });
+    return list.map((c) => T.hold + 0.5 + (c / list.at(-1)) * 2.3);
+  })();
 
   const el = {};
   for (const n of document.querySelectorAll('#scene [id]')) el[n.id.replace(/-(\w)/g, (_, c) => c.toUpperCase())] = n;
@@ -52,254 +48,202 @@
   const tf = (n, v) => set(n, 'transform', v);
   const px = (n, k, v) => set(n, k, `${Math.round(v * 100) / 100}px`);
 
-  /* ---------- Static art ---------- */
-  const DOTS = '172,512,26.1,75b3ff 240,425,24.4,4ccbff 240,490,27.8,7fe4ff 240,554,24.4,52eaff 308,402,14.9,22dfff 308,473,25.5,6ceaff 308,545,29.1,abeeff 308,616,25.5,ace6ff 308,687,14.9,95c0ff 376,455,15.4,64e2ff 376,529,26.3,afe5ff 376,602,30,bfd2ff 376,676,26.3,9c9bff 376,749,15.4,7a64ff 444,445,15.7,97c8ff 444,519,26.8,9fa7ff 444,592,30.6,b3a8ff 444,665,26.8,9679ff 444,738,15.7,9460fb 512,367,15.8,7c72ff 512,440,27,967fff 512,512,30.7,b398ff 512,584,27,cd9df8 512,657,15.8,ffb4e6 580,286,15.7,7a51ff 580,359,26.8,b68bfb 580,432,30.6,f0c9f7 580,505,26.8,ffb7c9 580,579,15.7,ff8466 648,275,15.4,da99f2 648,348,26.3,ffbedb 648,422,30,ffc0ba 648,495,26.3,fd9471 648,569,15.4,da739c 716,337,14.9,ff8871 716,408,25.5,fb9376 716,479,29.1,edafbf 716,551,25.5,d28fd8 716,622,14.9,aa70ff 784,470,24.4,c18eff 784,534,27.8,c5aeff 784,599,24.4,9d93ff 852,512,26.1,8cb6ff';
-  const deep = (hex) => [0, 2, 4].map((i) => Math.round(255 * 0.92 * (parseInt(hex.slice(i, i + 2), 16) / 255) ** 2.6));
-  document.querySelector('.dots').innerHTML = DOTS.split(' ').map((d) => { const [x, y, r, c] = d.split(','); return `<circle cx="${x}" cy="${y}" r="${r}" fill="rgb(${deep(c)})"/>`; }).join('');
-  el.spin.innerHTML = [...Array(8)].map((_, i) => `<path d="M0-6.5v3" stroke-opacity="${0.25 + (0.75 * i) / 7}" transform="rotate(${i * 45})"/>`).join('');
-  const bars = [...el.bars.children];
-
-  const fillWords = (n, list) => {
-    n.innerHTML = list.map((c, i) => `<span>${i ? ' ' : ''}${c.w}</span>`).join('');
-    return [...n.children];
-  };
-  const draft = fillWords(el.draft, first), typed = fillWords(el.typed, prompt);
+  const typed = words.map((w, i) => { const s = document.createElement('span'); s.textContent = (i ? ' ' : '') + w; el.typed.append(s); return s; });
   const pill = Swarm.add(el.pill.querySelector('canvas'));
+  const wave = Swarm.add(el.wave, true);
+  // Slabs under the face give the tilted iPhone its thickness.
+  const slabs = [...Array(6)].map((_, i) => {
+    if (!i) return el.edge;
+    const s = el.edge.cloneNode(); s.removeAttribute('id'); s.classList.add('mid'); el.phone.before(s); return s;
+  });
 
-  const ICON = {
-    ctrl: '<svg viewBox="0 0 16 16"><path d="m3.5 10 4.5-5 4.5 5"/></svg>',
-    opt: '<svg viewBox="0 0 16 16"><path d="M2 4.5h3.8l4.4 7H14M10.5 4.5H14"/></svg>',
-    cmd: '<svg viewBox="0 0 16 16"><path d="M6 6h4v4H6zM6 6V4.3A1.7 1.7 0 1 0 4.3 6zm4 0h1.7A1.7 1.7 0 1 0 10 4.3zm0 4v1.7a1.7 1.7 0 1 0 1.7-1.7zM6 10H4.3A1.7 1.7 0 1 0 6 11.7z"/></svg>',
-  };
-  const chars = (s) => [...s].map((c) => [c, 1]);
-  const ROWS = [
-    chars('`1234567890'), [['', 1.5], ...chars('QWERTYUIO')], [['', 1.75], ...chars('ASDFGHJKL')],
-    [['', 2.25], ...chars('ZXCVBNM,')], [['fn', 1], ['control', 1], ['option', 1], [ICON.cmd, 1.25], ['space', 5]],
-  ];
-  let keys = [];
-  // KeyboardMap.framing and KeyboardArt for ⌃⌥Space.
-  function keyboard(w, h) {
-    const margin = min(28, max(14, h * 0.1)), side = min(26, max(12, w * 0.08));
-    const fx = 1, fw = 4.95, mid = fx + fw / 2;
-    const u = max(8, min(min(60, max(30, min(w / 6.6, h / 4.6))), (w - side) / fw));
-    const left = max(-side / u, mid - w / u / 2 - side / 2 / u);
-    const ox = -left * u, oy = h - margin - 5 * u, gap = max(3, u * 0.11);
-    const box = (x, y, k) => `left:${ox + x * u + gap / 2}px;top:${oy + y * u + gap / 2}px;width:${k * u - gap}px;height:${u - gap}px`;
-    let board = '', raised = '';
-    ROWS.forEach((row, y) => {
-      let x = 0;
-      for (const [label, k] of row) {
-        if (y === 4 && ['control', 'option', 'space'].includes(label)) {
-          const face = label === 'space' ? '<em>space</em>' : `${label === 'control' ? ICON.ctrl : ICON.opt}<small>${label}</small>`;
-          const lx = ((min(x + k, left + w / u) - x) / 2) * u - gap / 2;
-          raised += `<div class="key ${label}" style="${box(x, y, k)};--lx:${lx}px"><span>${face}</span><span>${face}</span></div>`;
-        } else board += `<i${label === ICON.cmd ? ' class="mid"' : ''} style="${box(x, y, k)}">${label}</i>`;
-        x += k;
-      }
-    });
-    const mask = `radial-gradient(${max(w * 0.62, fw * u * 0.75)}px ${max(h * 0.75, u * 0.8)}px at ${ox + mid * u}px ${oy + 4.5 * u}px,#000 40%,transparent)`;
-    el.keys.innerHTML = `<div class="board" style="-webkit-mask-image:${mask};mask-image:${mask}">${board}</div>${raised}`;
-    el.keys.style.setProperty('--u', `${u}px`);
-    el.keys.classList.toggle('bare', u < 40);
-    keys = [...el.keys.querySelectorAll('.key')].map((n) => ({ n, lit: n.lastChild, w: n.offsetWidth, h: n.offsetHeight, u }));
-  }
-
-  /* ---------- The iPhone's light and wave ---------- */
+  /* ---------- The iPhone's reading light ---------- */
+  const SW = 402, SH = 874, PW = SW / 0.916, PH = SH + PW * 0.084, TX = 201, TY = 615;
+  el.touchArt.width = SW / 2; el.touchArt.height = SH / 2;
   const g = el.touchArt.getContext('2d');
-  let scr = null;
-  const rgba = (c, a) => `rgba(${c.map((v) => Math.round(v * 255))},${r3(a)})`;
+  g.setTransform(0.5, 0, 0, 0.5, 0, 0);
+  const rgba = (c, a) => `rgba(${c.map((v) => Math.round(v * 255))},${r3(clamp(a))})`;
   const FIELD = [[0, [0.8, 0.74, 1], 1], [0.22, [0.86, 0.83, 1], 1], [0.45, [0.92, 0.92, 1], 1], [0.68, [0.96, 0.96, 1], 1], [1, [1, 1, 1], 1]];
   const GLINT = [[0, [0.62, 0.82, 1], 1], [0.23, [0.7, 0.87, 1], 0.89], [0.57, [0.78, 0.91, 1], 0.35], [1, [0.78, 0.91, 1], 0]];
-  const mixc = (p, q, t) => p.map((v, i) => v + (q[i] - v) * t);
+  const CORE = [0.36, 0.6, 1], RIM = [0.36, 0.58, 1];
   function glow(stops, r, a) {
-    const grad = g.createRadialGradient(scr.tx, scr.ty, 0, scr.tx, scr.ty, r);
+    if (r <= 0 || a <= 0) return;
+    const grad = g.createRadialGradient(TX, TY, 0, TX, TY, r);
     for (const [o, c, al] of stops) grad.addColorStop(o, rgba(c, al));
-    g.globalAlpha = a; g.fillStyle = grad; g.fillRect(0, 0, scr.w, scr.h);
+    g.globalAlpha = clamp(a); g.fillStyle = grad; g.fillRect(0, 0, SW, SH);
   }
-  function drawTouch(time, level) {
-    const { w, h, full, wave } = scr;
-    g.globalAlpha = 1; g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
-    const strength = 0.45 + 0.55 * level, reach = 0.16 * (1.1 + 0.8 * level), radius = hypot(w, full) * 1.24 * reach;
-    glow(FIELD, radius, strength);
-    glow(GLINT, radius * 0.62, strength * (1 - 0.44 * reach));
-    const peak = 0.6 * (0.35 + 0.65 * level);
-    glow([...Array(13)].map((_, i) => {
-      const u = (i / 12) * 2.4, v = (exp(-u * u * 1.3) * 0.9 + exp(-u * u * 0.3) * 0.3) * peak;
-      return [i / 12, [0.36, 0.6, 1], i === 12 ? 0 : min(1, v) * min(1, (2.4 - u) / 0.8)];
-    }), w * (0.1 + 0.05 * level) * 2.4, 1);
-
-    const phase = 1.68 * time + 0.3 * sin(0.9 * time), a = 0.1 + 0.18 * level, k = wave / 3, d = max(0.8, k * 0.035);
-    g.lineWidth = d; g.lineCap = 'round'; g.setLineDash([0.01, d * 1.7]);
-    for (let row = -9; row <= 9; row++) {
-      const v = row / 9, grad = g.createLinearGradient(w / 2 - wave / 2, 0, w / 2 + wave / 2, 0);
-      g.beginPath();
-      for (let s = 0; s <= 36; s++) {
-        const u = s / 36, x = -1.5 + 3 * u;
-        const env = exp(-((0.91 * x) ** 2)) * (1 - 0.71 * smooth(1.04, 1.66, abs(x)));
-        const crest = 4.1 * x - phase + 2.7 * v, curl = 6.6 * x + 0.79 * phase - 3.8 * v;
-        const y = env * ((0.2 + 0.18 * a) * v + (0.068 + 0.345 * a) * sin(crest) + (0.026 + 0.087 * a) * cos(curl));
-        g[s ? 'lineTo' : 'moveTo'](w / 2 + x * k, scr.wy + y * k * 1.1);
-        if (s % 3) continue;
-        const weight = (1 - smooth(0.6, 1.45, abs(x))) * (1 - 0.85 * smooth(0.4, 1.1, abs(v)));
-        const focus = (0.52 + 0.48 * cos(3.2 * x - 1.87 * v - 0.95 * phase)) * 0.51 + (0.5 + 0.5 * cos(crest)) * 0.49;
-        let c = mixc([0.5, 0.4, 1], [0.3, 0.55, 1], 0.5 + 0.5 * sin(1.7 * x - 2.7 * v - 0.83 * phase));
-        c = mixc(c, [0.95, 0.45, 0.7], smooth(0.87, 1, 0.5 + 0.5 * sin(2.5 * x + 2.8 * v + 0.52 * phase)));
-        c = mixc(c, [0.42, 0.4, 0.95], 0.85 * smooth(0.54, 1, focus));
-        grad.addColorStop(u, rgba(c, min(1, (0.3 + 0.6 * focus) * weight * 1.15)));
-      }
-      g.strokeStyle = grad; g.lineDashOffset = time * 6 * cos(2.45 * v) + row; g.stroke();
+  const curve = (c, R, f) => [...Array(17)].map((_, i) => [i / 16, c, i === 16 ? 0 : f((i / 16) * R)]);
+  function drawLight(t) {
+    g.globalAlpha = 1; g.fillStyle = '#fff'; g.fillRect(0, 0, SW, SH);
+    const s = t - T.hold;
+    if (s <= 0) return;
+    const off = still ? 1 : 1 - clamp(spring(t - T.release, 0.4, 1));
+    if (off < 0.005) return;
+    const depth = 0.62 * (1 - exp(-s / 0.9)) + 0.2;
+    const grow = still ? 1 : spring(s, 0.42, 0.7);
+    const breath = still ? 1 : 1 + 0.025 * sin((s / 3.2) * 2 * PI);
+    const reach = 0.16 * mix(0.7, 1.45, depth) * grow * breath * mix(0.6, 1, off);
+    const vis = min(1, reach / (0.16 * 0.7)) * off, radius = hypot(SW, SH) * 1.24 * reach;
+    glow(FIELD, radius, vis);
+    glow(GLINT, radius * 0.53, vis * (1 - 0.44 * min(reach, 1)));
+    const r = mix(28, 54, depth) * 1.15 * (still ? 1 : spring(s, 0.3, 0.62)), R = r * 4;
+    glow(curve(CORE, R, (d) => {
+      const u = d / r, rim = (d - r * 0.85) / (r * (0.32 + 0.2 * depth));
+      const bloom = exp(-u * u * 0.3) * (0.1 + 0.32 * depth), body = exp(-u * u * (1.5 - 0.3 * depth)) * (0.7 + 0.3 * depth) * 0.75;
+      const edge = exp(-rim * rim) * (1 - 0.7 * depth) * 0.35;
+      return 0.72 * (1 - (1 - bloom) * (1 - body) * (1 - edge)) * min(1, (4 - u) / 1.5);
+    }), R, off);
+    const k = s / 0.6;
+    if (!still && k < 1) {
+      const rr = mix(28, 130, out(k)), w = 8 + rr * 0.3, M = rr + 2 * w;
+      glow(curve(RIM, M, (d) => (exp(-(((d - rr) / w) ** 2)) + 0.35 * (1 - smooth(0, rr, d))) * 0.5), M, 1 - k);
     }
-    g.setLineDash([]);
   }
 
   /* ---------- Layout ---------- */
-  let L = null;
+  let L = null, shown = -1, landed = -1, drawn = '';
+  const lens = [...el.lens.children], BLUR = [0.8, 1.6, 2.8, 4.4, 6.5];
+  const mask = (n, v) => { set(n, 'maskImage', v); set(n, 'webkitMaskImage', v); };
+
   function layout() {
     const vw = stage.clientWidth, vh = stage.clientHeight;
     if (!vw || !vh) return;
-    const narrow = vw < 600;
-    const W = narrow ? 300 : 540, H = narrow ? 290 : 296, cap = 78, cards = narrow ? 1 : 2;
-    const cw = (W - 12 * (cards - 1)) / cards, sh = H - cap;
-    const winW = W + 28, winH = 38 + 96 + H + 14;
-    L = { vw, vh, narrow, W, H, winW, winH, onPhone: narrow };
+    const narrow = vw < 640;
+    el.cam.classList.toggle('narrow', narrow);
+    const foot = still || (narrow && matchMedia('(hover: none)').matches) ? 44 : 0;
+    const H = vh - foot, cx = vw / 2, cy = H / 2;
 
-    el.macCard.hidden = narrow;
-    px(el.win, 'width', winW); px(el.win, 'height', winH - 38); px(el.shell, 'width', winW);
-    px(el.cards, 'height', H);
-    set(el.win, '--lead', narrow ? '72px' : '104px');
-    set(el.win, '--pad', narrow ? '12px' : '16px');
-    px(el.badge, 'left', W / 2); px(el.badge, 'top', 96 + sh / 2);
-    if (!narrow) keyboard(cw, sh);
+    // The wide view, in its own units around the group's center.
+    const win = narrow ? { w: 300, h: 196 } : { w: 580, h: 376 };
+    const ph = narrow ? 300 : 520, pw = (ph / PH) * PW, gap = narrow ? 26 : 60;
+    const gw = narrow ? win.w : pw + gap + win.w * 1.05, gh = narrow ? win.h + gap + ph : ph;
+    const ps = narrow ? 0.8 : clamp(vw / 800, 0.9, 1.4), edge = narrow ? 8 : 14;
+    const side = edge + 32 * ps + (narrow ? 10 : 36);
+    const s = min(1.5, (vw - (narrow ? 56 : 2 * side)) / gw, (H - (narrow ? 40 : 120)) / gh);
+    const at = narrow
+      ? { win: [0, -gh / 2 + win.h / 2], phone: [0, gh / 2 - ph / 2] }
+      : { win: [gw / 2 - win.w * 0.55, 0], phone: [-gw / 2 + pw / 2, 0] };
+    px(el.shell, 'width', win.w); px(el.shell, 'height', win.h);
 
-    const top = max(12, sh * 0.12), pw = min(190, max(60, min(cw * 0.62, (sh - top) / 1.5)));
-    el.phone.style.setProperty('--w', `${pw}px`); px(el.phone, 'top', top);
-    const gw = pw * 0.916, vis = sh - top - pw * 0.042, k = 3;
-    scr = { w: gw, h: vis, full: gw / 0.46, tx: gw / 2, ty: vis * 0.7, wave: gw * 0.7, wy: max(pw * 0.42, vis * 0.36) };
-    el.touchArt.width = Math.round(gw * k); el.touchArt.height = Math.round(vis * k);
-    el.touchArt.style.height = `${vis}px`;
-    g.setTransform(k, 0, 0, k, 0, 0);
-
-    // The agent app shares the window's width and folds to a shorter height.
-    const ah = narrow ? 340 : 320;
-    L.ah = ah;
-    px(el.agent, 'width', winW); px(el.agent, 'height', ah - 38);
-    typed.forEach((s) => (s.style.display = ''));
+    typed.forEach((n) => (n.style.display = ''));
     const field = el.typed.parentNode; field.style.minHeight = '';
     field.style.minHeight = `${field.offsetHeight}px`;
-    shown = -1;
-    L.top = (winH - ah) / 2;
-    el.pill.firstChild.style.transform = `translate(-50%,-50%) rotate(${narrow ? 0 : -90}deg)`;
+    landed = -1;
 
-    // One fixed view. The pill keeps to the stage's right edge, or its bottom edge on narrow screens.
-    const pad = narrow ? 18 : clamp(vw * 0.05, 24, 64), edge = 10, room = narrow ? 36 : 48;
-    const foot = still || (narrow && matchMedia('(hover: none)').matches) ? 36 : 0;
-    const side = edge + 32 + room;
-    const below = narrow ? max(0, L.top + ah + side - winH) : 0;
-    const s = narrow ? min(1.6, (vw - 2 * pad) / winW, (vh - pad - foot) / (winH + below))
-      : min(2.3, vw / (winW + 2 * side), (vh - 2 * pad - foot) / winH);
-    const x = vw / 2 - (winW / 2) * s, y = (vh - foot) / 2 - ((winH + below) / 2) * s;
-    L.p = narrow ? { x: winW / 2, y: (vh - foot - y) / s - edge - 16, flat: true } : { x: (vw - x) / s - edge - 16, y: winH / 2, flat: false };
-    tf(el.cam, `translate(${x.toFixed(2)}px,${y.toFixed(2)}px) scale(${s.toFixed(4)})`);
-    drawn = -1;
+    // The opening view is never smaller than the wide one, so the move only pulls back.
+    const far = (ph * s) / PH, near = max(far, min((H * (narrow ? 0.9 : 0.94)) / PH, (vw * 0.8) / PW));
+    L = {
+      vw, vh, cx, cy, s, win, narrow, ps,
+      near: { x: cx, y: cy, z: near },
+      far: { x: cx + at.phone[0] * s, y: cy + at.phone[1] * s, z: far },
+      to: { x: cx + at.win[0] * s, y: cy + at.win[1] * s },
+      p: { x: vw - edge - 16 * ps, y: narrow ? cy + at.phone[1] * s : cy },
+    };
+
+    const u = (near * PH) / 860;
+    lens.forEach((n, i) => {
+      const b = `blur(${(Math.sqrt(BLUR[i] ** 2 - (i ? BLUR[i - 1] : 0) ** 2) * u).toFixed(2)}px)`;
+      set(n, 'backdropFilter', b); set(n, 'webkitBackdropFilter', b);
+    });
+    // Focus sits between the wave and the caption. The far end of the iPhone softens more than the near end.
+    const f = cy + (500 / SH - 0.5) * PH * near * 0.86, d0 = 140 * u, k = 0.04 / u, kn = k * 0.5;
+    const q = (y) => `${Math.round(y)}px`;
+    lens.forEach((n, i) => {
+      const from = i ? BLUR[i - 1] : 0, to = BLUR[i];
+      mask(n, `linear-gradient(180deg,#000 ${q(f - d0 - to / k)},transparent ${q(f - d0 - from / k)},transparent ${q(f + d0 + from / kn)},#000 ${q(f + d0 + to / kn)})`);
+    });
+    drawn = '';
     el.cam.classList.add('ready');
   }
-  let shown = -1, drawn = -1;
-  function render(t) {
+
+  const rad = (d) => (d * PI) / 180;
+  // Turned in its own plane, then tipped back, and drawn without perspective.
+  const plane = (x, y, z, pitch, yaw, w = PW, h = PH) => {
+    const tip = cos(rad(pitch)), c = cos(rad(yaw)), n = sin(rad(yaw));
+    const m = [z * c, z * n * tip, -z * n, z * c * tip];
+    return `matrix(${m.map((v) => v.toFixed(5))},${(x - (m[0] * w + m[2] * h) / 2).toFixed(2)},${(y - (m[1] * w + m[3] * h) / 2).toFixed(2)})`;
+  };
+
+  function render(time) {
     if (!L) return;
-    const back = t >= T.back;
-    const m = still ? (t >= T.fold ? 1 : 0) : back ? 1 - glide(seg(t, T.back, FOLD)) : glide(seg(t, T.fold, FOLD));
-    // The window folds to its new height while the agent app slides up and covers LipSync.
-    const h = mix(L.winH, L.ah, m), edge = (h - 38) * (1 - m);
-    px(el.shell, 'height', h);
-    tf(el.shell, `translateY(${r3(L.top * m)}px)`);
-    op(el.win, m < 1 ? 1 : 0);
-    op(el.agent, m > 0 ? 1 : 0);
-    tf(el.win, `translateY(${r3((L.winH - 38 - edge) * 0.35)}px)`);
-    set(el.agent, '--seam', m > 0 && m < 1 ? 0.1 : 0);
-    set(el.shell, '--seam', r3(0.08 * m));
-    op(el.conn, 1 - smooth(0, 0.5, m)); op(el.title, smooth(0.5, 1, m));
-    tf(el.agent, `translateY(${r3(edge)}px)`);
-    if (m < 1) firstUse(back ? 0 : t, t);
-    if (m > 0) agent(t); else op(el.pill, 0);
+    // The loop point hides inside a fade, so the first frame already shows the iPhone.
+    const t = time >= T.cut ? time - T.end : time;
+    const seen = still ? 1 : out(seg(t, T.cut - T.end, 0.6)) * (1 - inout(seg(t, T.leave, T.cut - T.leave)));
+    const m = still ? (t >= T.reveal ? 1 : 0) : glide(seg(t, T.reveal, T.move));
+
+    // iPhone
+    const drift = still ? 0 : seg(t, T.cut - T.end, T.reveal + T.move - (T.cut - T.end));
+    const tilt = still ? 0 : 1 - m;
+    const pitch = (L.narrow ? 22 : 30) * tilt, yaw = mix(-15, -11, drift) * tilt;
+    const z = L.near.z * (L.far.z / L.near.z) ** m;
+    const x = mix(L.near.x, L.far.x, m), y = mix(L.near.y + mix(8, -8, drift) * (still ? 0 : 1), L.far.y, m);
+    op(el.rig, seen);
+    const place = (dy) => `${plane(x, y + dy, z, pitch, yaw)}`;
+    tf(el.phone, place(0));
+    const thick = 24 * z * sin(rad(pitch));
+    slabs.forEach((n, i) => { if (i) op(n, thick > 0.5 ? 1 : 0); tf(n, place(thick * (1 - i / slabs.length))); });
+    phone(t);
+
+    op(el.lens, tilt * seen * (1 - smooth(0, 0.6, m)));
+
+    // Mac
+    const a = still ? m : out(seg(t, T.reveal + 0.5, 0.8)) * seen;
+    op(el.shell, a);
+    if (a > 0) {
+      const e = still ? 0 : 1 - out(seg(t, T.reveal + 0.45, 1.3));
+      const wx = L.to.x + (L.narrow ? 0 : 90 * e * L.s), wy = L.to.y + (L.narrow ? -30 : 20) * e * L.s;
+      tf(el.shell, plane(wx, wy, L.s, 24 * e, -10 * e, L.win.w, L.win.h));
+      set(el.shell, 'filter', e > 0.02 ? `blur(${(e * 14).toFixed(1)}px)` : 'none');
+      mac(t);
+    } else op(el.pill, 0);
   }
-  const speaking = (t) => max(span(t, T.hold, T.release, 0.6, 1), span(t, T.pill, T.stop, 0.6, 1));
+  const speaking = (t) => span(t, T.hold, T.release, 0.6, 1);
 
-  function firstUse(t, clock) {
-    const on = out(seg(t, T.hold, 0.3)), won = out(seg(t, T.won, 0.3));
-    const reading = on * (1 - won);
+  function phone(t) {
+    let n = 0; while (n < cues.length && t >= cues[n]) n++;
+    if (n !== shown) { shown = n; el.caption.textContent = words.slice(0, n).join(' '); }
+    op(el.caption, still ? 1 : out(seg(t, cues[0], 0.16)));
+    const hold = seg(t, T.hold, 0.2), rel = seg(t, T.release, 0.2), done = seg(t, T.done, 0.2);
+    op(el.idle, 1 - hold + done); op(el.holding, hold * (1 - rel)); op(el.finishing, rel * (1 - done));
+    op(el.chev, hold * (1 - rel));
+    tf(el.chev, `scale(${r3(still ? 1 : mix(0.8, 1, spring(t - T.hold, 0.36, 0.55)))})`);
 
-    // Status box
-    op(el.fill, 1 - inout(seg(t, T.hold, 0.25)));
-    op(el.fillOn, inout(seg(t, T.hold, 0.25)));
-    op(el.invite, 1 - seg(t, T.hold, 0.12));
-    op(el.live, out(seg(t, T.hold + 0.08, 0.22)));
-    op(el.hinting, 1 - seg(t, first[0].at, 0.1));
-    first.forEach((c, i) => op(draft[i], out(seg(t, c.at, 0.14))));
-    const dec = inout(seg(t, T.release, 0.2));
-    op(el.bars, 1 - dec);
-    op(el.spin, dec * (1 - inout(seg(t, T.won, 0.2))));
-    if (t > T.hold && t < T.release + 0.2) {
-      const lv = still ? 0.6 : 0.5 + 0.5 * sin(t * 9) * sin(t * 3.1), o = still ? 0.5 : 0.5 + 0.5 * sin(t * 11 + 1) * sin(t * 2.3);
-      [4 + 3 * lv, 8 + 5 * lv, 12 + 5 * o, 7 + 3 * o + 4 * lv, 4 + 2 * lv].forEach((b, i) => px(bars[i], 'height', b));
-    }
-    if (t > T.release && t < T.won + 0.2) tf(el.spin, `rotate(${Math.floor(t * 12) * 45}deg)`);
-
-    // Cards
-    op(el.cards, mix(1, L.narrow || still ? 0.2 : 0.45, won));
-    set(el.cards, 'filter', won > 0 && !still ? `blur(${r3(5 * won)}px)` : 'none');
-    const [held, other] = L.onPhone ? [el.phoneCard, null] : [el.macCard, el.phoneCard];
-    if (other) op(other, mix(1, 0.4, reading));
-    set(held, '--lit', r3(reading));
-    const choice = 1 - out(seg(t, T.hold, 0.15));
-    // Badges stay opaque and shrink away, so the cards never show through them.
-    op(el.or, !L.narrow && choice > 0.02 ? 1 : 0);
-    tf(el.or, `scale(${r3(choice)})`);
-
-    op(el.won, t > T.won ? 1 : 0);
-    tf(el.won.firstChild, `scale(${r3(still ? 1 : max(0, spring(t - T.won, 0.4, 0.68)))})`);
-    set(el.tick, 'strokeDashoffset', still ? 0 : r3(1 - out(seg(t, T.won + 0.12, 0.35))));
-    const lab = still ? 1 : out(seg(t, T.won + 0.15, 0.3));
-    op(el.wonLabel, lab); tf(el.wonLabel, `translateY(${r3((1 - lab) * 6)}px)`);
-
-    keys.forEach((k, i) => {
-      if (L.narrow) return;
-      const d = clamp(spring(t - T.hold, 0.16, 0.9) - spring(t - T.release, 0.3, 0.8), -0.05, 1);
-      const inset = still ? 0 : max(1.5, k.u * 0.05) * d;
-      tf(k.n, `translateY(${r3(still ? 0 : max(1, k.u * 0.03) * d)}px) scale(${r3(1 - inset / k.w)},${r3(1 - inset / k.h)})`);
-      set(k.lit, 'opacity', r3(clamp(d)));
-    });
-    const level = L.onPhone ? span(t, T.hold, T.release, 0.4, 0.5) : 0;
-    const tick = still ? 0 : Math.floor(clock * 30);
-    if (tick !== drawn || still) { drawn = tick; drawTouch(still ? 2 : 2 + clock * 0.7, level); }
+    const key = still ? 's' + t : Math.floor(t * 60);
+    if (key === drawn) return;
+    drawn = key;
+    drawLight(t);
+    // Almost still at rest, moving gently while reading.
+    const live = still ? 1 : span(t, T.hold, T.release, 0.4, 0.6);
+    wave.draw(still ? 1.5 : 0.12 * t + 0.9 * clamp(t - T.hold, 0, T.release - T.hold + 0.3), live);
   }
 
-  function agent(t) {
-    op(el.ring, still ? 1 : out(seg(t, T.fold + FOLD - 0.1, 0.2)));
-    let n = 0; while (n < prompt.length && t >= prompt[n].at) n++;
-    if (n !== shown) { shown = n; typed.forEach((s, i) => (s.style.display = i < n ? '' : 'none')); }
+  function mac(t) {
+    // The finished phrase lands at the cursor in one quick run.
+    const n = still ? words.length : clamp(Math.floor((t - T.done) / 0.07) + 1, 0, words.length);
+    if (n !== landed) { landed = n; typed.forEach((s, i) => (s.style.display = i < n ? '' : 'none')); }
     op(el.ghost, n ? 0 : 1);
-    op(el.send, mix(0.2, 1, out(seg(t, prompt[0].at, 0.2))));
-    const since = t - (n ? prompt[n - 1].at : T.fold + FOLD);
-    op(el.caret, t >= T.fold + FOLD - 0.1 && (still || since % 1.06 < 0.56) ? 1 : 0);
+    op(el.send, mix(0.2, 1, still ? 1 : out(seg(t, T.done, 0.2))));
+    const since = t - (n ? T.done + n * 0.07 : T.reveal + 0.6);
+    op(el.caret, still || since < 0 || since % 1.06 < 0.56 ? 1 : 0);
 
     // The pill slides out of its edge and unfolds along it.
-    const o = still ? 1 : max(0, spring(t - T.pill, 0.42, 0.78) - spring(t - T.hide, 0.3, 1));
-    const a = still ? 1 : seg(t, T.pill, 0.15) * (1 - seg(t, T.hide + 0.1, 0.2));
+    const from = T.reveal + 0.9;
+    const o = still ? 1 : max(0, spring(t - from, 0.42, 0.78) - spring(t - T.hide, 0.3, 1));
+    const a = still ? 1 : seg(t, from, 0.15) * (1 - seg(t, T.hide + 0.1, 0.2));
     op(el.pill, a);
     if (a > 0) {
-      const thick = mix(14, 32, o), long = mix(30, 98, o), slide = (1 - o) * 14;
-      const [w, h] = L.p.flat ? [long, thick] : [thick, long];
+      const w = mix(14, 32, o), h = mix(30, 98, o), slide = (1 - o) * 14;
       px(el.pill, 'width', w); px(el.pill, 'height', h);
-      tf(el.pill, `translate(${r3(L.p.x - w / 2 + (L.p.flat ? 0 : slide))}px,${r3(L.p.y - h / 2 + (L.p.flat ? slide : 0))}px)`);
+      tf(el.pill, `translate(${r3(L.p.x + (slide - w / 2) * L.ps)}px,${r3(L.p.y - (h / 2) * L.ps)}px) scale(${r3(L.ps)})`);
       op(el.pill.firstChild, clamp(o * 1.4 - 0.3));
-      pill.draw(still ? 1.3 : t - T.pill, still ? 1 : 1 - inout(seg(t, T.stop, 0.3)));
+      pill.draw(still ? 1.3 : t - from, still ? 1 : 1 - 0.7 * inout(seg(t, T.release, 0.3)));
     }
   }
 
   let still = false;
   window.Story = {
     T, render, speaking, layout,
-    still(on) { still = on; },
-    frames: [T.release - 0.05, T.stop - 0.05],
+    still(on) { still = on; drawn = ''; },
+    frames: [T.reveal - 0.05, T.done + 1],
   };
 })();
