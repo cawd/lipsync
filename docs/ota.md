@@ -105,10 +105,16 @@ Because the same bundle runs on both channels, read the channel at run time from
 
 | Trigger | Result |
 | --- | --- |
-| Push to `main` touching the iPhone app or shared code ([paths](releasing.md#which-files-belong-to-which-app)) | Publishes to release, unless the bundle is unchanged |
+| Push to `main` touching the iPhone app or shared code ([paths](releasing.md#which-files-belong-to-which-app)), when turned on | Publishes to the chosen channel, unless the bundle is unchanged |
 | Manual run | Dry run, unless `publish` is set |
 
-Automatic updates start once `scripts/setup-ci` has run. Set the repository variable `LIPSYNC_OTA_AUTO` to `lab` or `off` to change that. Because they skip the confirmation, check the [Apple rules](#apple-rules) when reviewing the pull request.
+Automatic updates are off by default. After `scripts/setup-ci` has finished, turn them on with:
+
+```sh
+gh variable set LIPSYNC_OTA_AUTO -R cawd/lipsync --body release
+```
+
+Use `lab` to publish to LipSync Lab, or `off` to stop. They also stop while `LIPSYNC_CI_RELEASE` is `paused`. Automatic updates skip the confirmation, so check the [Apple rules](#apple-rules) when reviewing each pull request.
 
 ```sh
 gh workflow run ota.yml                                              # lab dry run

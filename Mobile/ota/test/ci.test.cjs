@@ -34,8 +34,10 @@ test('only releasers publish by hand', () => {
   assert.ok(!plan(as('mallory', false), guarded).publish);
 });
 
-test('pushes to main publish to release, or to lab when asked', () => {
-  assert.deepEqual(plan({ name: 'push', ref: 'refs/heads/main' }, repo()).args, ['publish', 'release', '--yes', '--auto']);
+test('pushes to main publish only when automatic updates are on', () => {
+  assert.throws(() => plan({ name: 'push', ref: 'refs/heads/main' }, repo()), /are off/);
+  assert.match(workflow, /LIPSYNC_OTA_AUTO: \$\{\{ vars\.LIPSYNC_OTA_AUTO \}\}/);
+  assert.deepEqual(plan({ name: 'push', ref: 'refs/heads/main' }, repo({ autoChannel: 'release' })).args, ['publish', 'release', '--yes', '--auto']);
   assert.deepEqual(plan({ name: 'push', ref: 'refs/heads/main' }, repo({ autoChannel: 'lab' })).args, ['publish', 'lab', '--yes', '--auto']);
   assert.throws(() => plan({ name: 'push', ref: 'refs/heads/dev' }, repo()), /only from main/);
   assert.throws(() => plan({ name: 'schedule', ref: '' }, repo()), /Unsupported/);

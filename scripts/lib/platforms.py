@@ -18,7 +18,6 @@ MANIFEST = "Config/platforms.json"
 OWNERS = ("desktop", "ios", "shared", "none")
 # Workflows whose `paths:` filters follow the manifest.
 WATCHERS = {".github/workflows/release.yml": "desktop",
-            ".github/workflows/preview.yml": "desktop",
             ".github/workflows/ota.yml": "ios"}
 FILTER = re.compile(r"( *)# paths: begin.*?\n.*? *# paths: end\n", re.S)
 

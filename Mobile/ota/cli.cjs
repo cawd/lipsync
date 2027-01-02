@@ -701,7 +701,7 @@ function ciPlanned() {
   return ci.plan({ name: env.GITHUB_EVENT_NAME, ref: env.GITHUB_REF || '', refName: env.GITHUB_REF_NAME || '', inputs: event.inputs,
     actor: env.GITHUB_TRIGGERING_ACTOR || env.GITHUB_ACTOR || '' }, {
     runtime: S.readRuntime().runtime,
-    autoChannel: env.LIPSYNC_OTA_AUTO || 'release',
+    autoChannel: env.LIPSYNC_OTA_AUTO || '',
     releasers: S.committedSetting('LIPSYNC_RELEASERS').split(/[\s,]+/).filter(Boolean),
     onMain: () => within('HEAD', MAIN),
     mainRuntime: () => runtimeAt(MAIN),

@@ -221,7 +221,7 @@ test('the CI steps run a release end to end', () => {
 
 test('a push to main publishes once and skips an unchanged bundle', () => {
   const p = recorded(project());
-  const env = { GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/main', GITHUB_REF_NAME: 'main' };
+  const env = { GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/main', GITHUB_REF_NAME: 'main', LIPSYNC_OTA_AUTO: 'release' };
   const signed = { ...env, OTA_PRIVATE_KEY: keypair('release').privatePem, GH_TOKEN: 'tok' };
   p.ok(['ci-build'], env);
   assert.match(p.ok(['ci-run'], signed), /Published to release-1/);

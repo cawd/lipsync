@@ -27,7 +27,8 @@ function plan(event, repo) {
 
   if (event.name === 'push') {
     if (event.ref !== 'refs/heads/main') S.fail('Automatic updates come only from main');
-    [action, channel, publish] = ['publish', S.channel(repo.autoChannel || 'release'), true];
+    if (!repo.autoChannel) S.fail('Automatic updates are off. Set the LIPSYNC_OTA_AUTO variable to release or lab.');
+    [action, channel, publish] = ['publish', S.channel(repo.autoChannel), true];
     auto = true;
   } else if (event.name === 'workflow_dispatch') {
     action = inputs.action || 'publish';

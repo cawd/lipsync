@@ -1,44 +1,37 @@
 name: Mac preview
 
-# A downloadable build of each pull request that touches the desktop app.
-# This workflow uses no secrets and no environment, so fork pull requests
-# get the same ad hoc signed build. See docs/releasing.md.
+# A downloadable build on request: add the `preview` label to a pull request,
+# or run this workflow by hand. Waiting for it is optional and it is never a
+# required check. It uses no secrets and no environment. See docs/releasing.md.
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
-    # paths: begin (generated from Config/platforms.json by scripts/lib/platforms.py sync)
-    paths:
-      - "Mac/**"
-      - "Engine/**"
-      - "Config/Mac*"
-      - "Config/Entitlements/**"
-      - "Config/dmg/**"
-      - "LipSync.xcodeproj/**"
-      - "!LipSync.xcodeproj/xcshareddata/xcschemes/LipSync Phone*"
-      - "!LipSync.xcodeproj/xcshareddata/xcschemes/LipSync Clip*"
-      - "Shared/**"
-      - "Config/release.env"
-      - "!Engine/test_*.py"
-      - "!Engine/**/*.md"
-      - "!Config/dmg/background.html"
-      - "!Config/dmg/render.mjs"
-      - "scripts/release"
-      - "scripts/lib/lipsync_build.py"
-    # paths: end
+    types: [labeled, synchronize, reopened]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request to link the download on (optional)
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
-concurrency:
-  group: preview-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
-
 jobs:
   build:
     name: Build preview
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (contains(github.event.pull_request.labels.*.name, 'preview') &&
+        (github.event.action != 'labeled' || github.event.label.name == 'preview'))
+    # On the job, so that other labels don't cancel a running build.
+    concurrency:
+      group: preview-${{ inputs.pr || github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
     runs-on: ${{ vars.LIPSYNC_MAC_RUNNER || 'xcode-27' }}
     timeout-minutes: 45
     env:
+      PR: ${{ inputs.pr || github.event.pull_request.number }}
       LIPSYNC_BUNDLE_ID_PREFIX: ${{ vars.LIPSYNC_BUNDLE_ID_PREFIX }}
       LIPSYNC_XCODE_VERSION: ${{ vars.LIPSYNC_XCODE_VERSION }}
       LIPSYNC_APP_STORE_URL: ${{ vars.LIPSYNC_APP_STORE_URL }}
@@ -51,9 +44,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-mac
       - name: Build
-        env:
-          NAME: LipSync-Preview-pr${{ github.event.pull_request.number }}
-        run: /usr/bin/python3 -B scripts/lib/lipsync_build.py preview --name "$NAME"
+        run: /usr/bin/python3 -B scripts/lib/lipsync_build.py preview --name "LipSync-Preview-${PR:+pr}${PR:-${GITHUB_SHA:0:7}}"
       - id: upload
         name: Upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -78,7 +69,9 @@ jobs:
   comment:
     name: Link preview
     needs: build
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.pr != '') ||
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -86,10 +79,11 @@ jobs:
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-          SHA: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ inputs.pr || github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           URL: ${{ needs.build.outputs.url }}
         run: |
+          [[ "$PR" =~ ^[0-9]+$ ]] || { echo "::error::pr must be a number"; exit 1; }
           marker='<!-- lipsync-mac-preview -->'
           body=$(printf '%s\n**[Download the Mac preview](%s)** for %s. Kept for 14 days.\n\n%s' "$marker" "$URL" "${SHA:0:7}" \
             "It installs beside LipSync as **LipSync Preview**, keeps its own data and pairs with the regular iPhone app as a separate Mac. It is ad hoc signed, so allow it once in System Settings → Privacy & Security → Open Anyway.")

@@ -91,6 +91,20 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("environment:", text)
         self.assertNotIn("contents: write", text)
 
+    def test_preview_runs_on_request_and_never_blocks_merging(self):
+        head, jobs = self.jobs("preview.yml")
+        self.assertIn("types: [labeled, synchronize, reopened]", head)
+        self.assertIn("workflow_dispatch:", head)
+        self.assertNotIn("concurrency", head)
+        build = next(j for j in jobs if j.lstrip().startswith("build:"))
+        self.assertIn(f"labels.*.name, '{setup_ci.LABEL}'", build)
+        self.assertIn("cancel-in-progress: true", build)
+        for rules in setup_ci.rulesets([]):
+            self.assertNotIn("required_status_checks", [r["type"] for r in rules["rules"]])
+
+    def test_rehearsal_step_exists(self):
+        self.assertIn(f"- name: {setup_ci.PASSED_STEP}\n", (WORKFLOWS / "release.yml").read_text())
+
     def test_release_triggers(self):
         head, _ = self.jobs("release.yml")
         self.assertIn("branches: [main]", head)
@@ -343,6 +357,11 @@ class SetupTests(unittest.TestCase):
     def setUp(self):
         self.calls, self.policies, self.secrets, self.variables, self.rules = [], [], {}, {}, []
         self.stray, self.reject_users = ["SPARKLE_PRIVATE_KEY"], False
+        self.labels = []
+        self.runs, self.outcome, self.step, self.returns_id = [], "success", "success", True
+        patch = mock.patch.object(setup_ci.time, "sleep")
+        patch.start()
+        self.addCleanup(patch.stop)
         patch = mock.patch.object(setup_ci, "gh", self.gh)
         patch.start()
         self.addCleanup(patch.stop)
@@ -380,6 +399,25 @@ class SetupTests(unittest.TestCase):
                 return done(code=1, err="HTTP 422")
             self.rules.append({"id": len(self.rules), **body})
             return done({})
+        if path == "labels/preview":
+            return done({"name": "preview"}) if self.labels else missing
+        if path == "labels":
+            self.labels.append(body["name"])
+            return done(body)
+        if path == "actions/variables/LIPSYNC_CI_RELEASE":
+            value = self.variables.get("LIPSYNC_CI_RELEASE")
+            return done({"value": value}) if value else missing
+        if path == "actions/workflows/release.yml/dispatches":
+            self.assertEqual(body["inputs"], {"mode": "rehearse"})
+            self.assertEqual(self.variables["LIPSYNC_CI_RELEASE"], "pending")
+            self.runs.append(len(self.runs) + 1)
+            return done({"workflow_run_id": self.runs[-1]}) if self.returns_id else done()
+        if path == "actions/workflows/release.yml/runs":
+            return done({"workflow_runs": [{"id": r} for r in self.runs]})
+        if path.endswith("/jobs"):
+            return done({"jobs": [{"steps": [{"name": "Rehearsal passed", "conclusion": self.step}]}]})
+        if path.startswith("actions/runs/"):
+            return done({"status": "completed", "conclusion": self.outcome})
         if path.startswith("rulesets/"):
             return done({})
         if path.startswith("orgs/"):
@@ -429,11 +467,31 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(self.variables["LIPSYNC_CI_RELEASE"], "on")
         self.assertEqual(len(self.rules[0]["bypass_actors"]), 2)
         order = [c[0] + " " + c[2] for c in self.calls if c[0] in ("secret", "variable")]
-        self.assertLess(order.index("secret SPARKLE_PRIVATE_KEY"), order.index("variable LIPSYNC_CI_RELEASE"))
-        self.assertIn("mode=rehearse", self.calls[-1])
-        self.calls.clear()
+        self.assertEqual(order[0], "variable LIPSYNC_CI_RELEASE")
+        self.assertEqual(order[-1], "variable LIPSYNC_CI_RELEASE")
+        self.assertEqual(self.runs, [1])
+        self.assertNotIn("LIPSYNC_OTA_AUTO", self.variables)
         self.assertEqual(self.setup()[0], 0)
-        self.assertFalse(any(c[:2] == ("workflow", "run") for c in self.calls))
+        self.assertEqual(self.runs, [1])
+        self.assertEqual(self.labels, ["preview"])
+        self.variables["LIPSYNC_CI_RELEASE"] = "paused"
+        self.assertEqual(self.setup()[0], 0)
+        self.assertEqual(self.variables["LIPSYNC_CI_RELEASE"], "paused")
+
+    def test_releases_stay_off_until_a_rehearsal_passes(self):
+        self.returns_id = False
+        self.outcome = "failure"
+        code, out = self.setup()
+        self.assertEqual(code, 1)
+        self.assertIn("stay off", out)
+        self.assertEqual(self.variables["LIPSYNC_CI_RELEASE"], "pending")
+        self.outcome, self.step = "success", "skipped"
+        self.assertEqual(self.setup()[0], 1)
+        self.assertEqual(self.variables["LIPSYNC_CI_RELEASE"], "pending")
+        self.step = "success"
+        self.assertEqual(self.setup()[0], 0)
+        self.assertEqual(self.variables["LIPSYNC_CI_RELEASE"], "on")
+        self.assertEqual(len(self.runs), 3)
 
     def test_falls_back_to_a_team(self):
         self.reject_users = True

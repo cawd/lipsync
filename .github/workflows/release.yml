@@ -68,7 +68,7 @@ env:
 jobs:
   plan:
     name: Plan release
-    # scripts/setup-ci sets this variable once the secrets are in place.
+    # scripts/setup-ci sets this to on once a signed rehearsal has passed.
     if: >-
       github.repository == 'cawd/lipsync' && (
         github.event_name == 'workflow_dispatch' || vars.LIPSYNC_CI_RELEASE == 'on')
@@ -85,9 +85,11 @@ jobs:
       commit: ${{ steps.plan.outputs.commit }}
     steps:
       - name: Require setup
-        if: vars.LIPSYNC_CI_RELEASE != 'on' && vars.LIPSYNC_CI_RELEASE != 'paused'
+        if: >-
+          vars.LIPSYNC_CI_RELEASE != 'on' && vars.LIPSYNC_CI_RELEASE != 'paused' &&
+          !(vars.LIPSYNC_CI_RELEASE == 'pending' && inputs.mode != 'publish')
         run: |
-          echo "::error::CI releases are not set up. Run scripts/setup-ci on the Mac that holds the signing keys."
+          echo "::error::CI releases are not set up, or the signed rehearsal hasn't passed. Run scripts/setup-ci on the Mac that holds the signing keys."
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

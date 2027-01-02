@@ -66,8 +66,8 @@ env:
   LIPSYNC_BUNDLE_ID_PREFIX: ${{ vars.LIPSYNC_BUNDLE_ID_PREFIX }}
   LIPSYNC_APP_STORE_URL: ${{ vars.LIPSYNC_APP_STORE_URL }}
   LIPSYNC_LAB_APP_STORE_URL: ${{ vars.LIPSYNC_LAB_APP_STORE_URL }}
-  # Channel that pushes to main publish to: release (default), lab or off.
-  LIPSYNC_OTA_AUTO: ${{ vars.LIPSYNC_OTA_AUTO || 'release' }}
+  # Channel that pushes to main publish to: release or lab. Off when unset.
+  LIPSYNC_OTA_AUTO: ${{ vars.LIPSYNC_OTA_AUTO }}
 
 # Secrets and npm dependencies never share a runner.
 jobs:
@@ -75,7 +75,8 @@ jobs:
     name: Check setup
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (vars.LIPSYNC_CI_RELEASE == 'on' && vars.LIPSYNC_OTA_AUTO != 'off' && github.repository == 'cawd/lipsync')
+      (vars.LIPSYNC_CI_RELEASE == 'on' && github.repository == 'cawd/lipsync' &&
+        (vars.LIPSYNC_OTA_AUTO == 'release' || vars.LIPSYNC_OTA_AUTO == 'lab'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:

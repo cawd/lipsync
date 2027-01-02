@@ -170,7 +170,7 @@ This build supports visual-only English transcription. It has no voice mode and 
 
 ## Builds and releases
 
-Run `scripts/lab` to build **LipSync Lab**, a development copy that installs beside the public app. Run `scripts/check` for the fast checks CI uses. Pull requests get a downloadable preview, merging a change to the Mac app publishes a signed and notarized release, and `scripts/testflight` uploads the iPhone app to TestFlight. [Building and releasing](docs/releasing.md) covers setup and the details. [iPhone updates](docs/ota.md) covers over-the-air updates for the iPhone app.
+Run `scripts/lab` to build **LipSync Lab**, a development copy that installs beside the public app. Run `scripts/check` for the fast checks CI uses. The `preview` label on a pull request builds a downloadable preview, merging a change to the Mac app publishes a signed and notarized release, and `scripts/testflight` uploads the iPhone app to TestFlight. [Building and releasing](docs/releasing.md) covers setup and the details. [iPhone updates](docs/ota.md) covers over-the-air updates for the iPhone app.
 
 ## Website
 

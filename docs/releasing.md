@@ -36,10 +36,10 @@ The script compiles the app, bundles the Python and MLX engine, signs everything
 | Workflow | Runs when | Runner |
 | --- | --- | --- |
 | `ci.yml` | Every branch push, and pull requests from forks | Linux |
-| `preview.yml` | Pull requests that touch the desktop app | macOS |
+| `preview.yml` | On request: pull requests labeled `preview`, and manual runs | macOS |
 | `release.yml` | Pushes to `main` that touch the desktop app; manual runs | Linux, then macOS |
 | `mac.yml` | Nightly when `main` has changed; manual runs | macOS |
-| `ota.yml` | Pushes to `main` that touch the iPhone app; manual runs ([ota.md](ota.md)) | Linux |
+| `ota.yml` | Manual runs; optionally pushes to `main` that touch the iPhone app ([ota.md](ota.md)) | Linux |
 
 `ci.yml` needs no secrets. It checks syntax, configuration, shell scripts, workflows, the website scripts, the build scripts, the iPhone update publisher and every engine test that runs without MLX. A second job typechecks and tests the iPhone app in `Mobile/` and checks its native fingerprint.
 
@@ -49,8 +49,8 @@ The script compiles the app, bundles the Python and MLX engine, signs everything
 
 | Owner | Paths | Triggers |
 | --- | --- | --- |
-| `desktop` | `Mac/`, `Engine/`, `Config/Mac*`, `Config/Entitlements/`, `Config/dmg/`, `LipSync.xcodeproj/`, `scripts/release`, `scripts/lib/lipsync_build.py` | Mac preview and release |
-| `ios` | `Mobile/`, `Phone/`, `Config/Phone*`, `Config/Clip*` and the other iPhone config | iPhone update |
+| `desktop` | `Mac/`, `Engine/`, `Config/Mac*`, `Config/Entitlements/`, `Config/dmg/`, `LipSync.xcodeproj/`, `scripts/release`, `scripts/lib/lipsync_build.py` | Mac release |
+| `ios` | `Mobile/`, `Phone/`, `Config/Phone*`, `Config/Clip*` and the other iPhone config | iPhone update, when automatic updates are on |
 | `shared` | `Shared/`, `Config/release.env` | Both |
 | `none` | Tests, docs, `site/`, `Tools/`, workflows and other scripts | Neither |
 
@@ -60,11 +60,20 @@ The later rule wins. The `paths:` filters in the workflows are generated from th
 
 ### Pull request previews
 
-Every pull request that touches the desktop app builds **LipSync Preview** and links the download in a comment and in the run summary. Downloads are kept for 14 days, and a newer push cancels an unfinished build.
+Previews are built only on request. Add the `preview` label to a pull request to build **LipSync Preview**. The download is linked in a comment and kept for 14 days. While the label stays on, each new push rebuilds the preview and cancels an unfinished build. `scripts/setup-ci` creates the label.
+
+You can also run **Actions → Mac preview → Run workflow** on any branch:
+
+```sh
+gh pr edit 123 --add-label preview
+gh workflow run preview.yml --ref BRANCH -f pr=123    # pr is optional and links the download there
+```
+
+**Waiting for a preview is optional.** It is not a required check, so you can merge while it runs or after it fails. `scripts/setup-ci` makes no check required. Leave the preview out of required status checks.
 
 - The preview has its own bundle ID (`<prefix>.lipsync.viewer.preview`), history and corrections, and no updater. It shares model weights.
 - It pairs with the regular iPhone app and appears there as a separate Mac named `Preview: …`.
-- It is ad hoc signed and uses no secrets, so pull requests from forks get one too. Their link is only in the run summary. macOS blocks the first launch until you choose **Open Anyway** in System Settings → Privacy & Security.
+- It is ad hoc signed and uses no secrets, so pull requests from forks get one too. Forks can't start a separate run, so their build appears among the checks and its link is only in the run summary. macOS blocks the first launch until you choose **Open Anyway** in System Settings → Privacy & Security.
 
 ### Other Mac builds
 
@@ -74,8 +83,8 @@ These repository variables adjust CI:
 
 | Variable | Effect |
 | --- | --- |
-| `LIPSYNC_CI_RELEASE` | `on` enables automatic releases. `paused` stops them and keeps manual runs. Unset means CI releases are off. |
-| `LIPSYNC_OTA_AUTO` | Channel that pushes publish iPhone updates to: `release` (default), `lab` or `off` |
+| `LIPSYNC_CI_RELEASE` | `on` enables automatic releases. `paused` stops them and keeps manual runs. `pending` allows only rehearsals. Unset means CI releases are off. |
+| `LIPSYNC_OTA_AUTO` | `release` or `lab` publishes an iPhone update on every relevant push to `main`. Off when unset ([details](ota.md#continuous-integration)). |
 | `LIPSYNC_NIGHTLY=false` | Turn off the nightly Mac build |
 | `LIPSYNC_PUBLISH_LAB=true` | Sign, notarize and publish nightly builds to the lab feed |
 | `LIPSYNC_MAC_RUNNER` | Runner label, `xcode-27` by default |
@@ -91,7 +100,7 @@ Create an App Store Connect API team key with the Developer role (**Users and Ac
 scripts/setup-ci
 ```
 
-It checks every key, then protects `main`, creates the `release` environment, uploads the secrets without printing them, turns releases on and starts a signed rehearsal. Run it again at any time. `--replace` uploads everything again, `--p12` takes an exported certificate, `--apple-id` notarizes with an app-specific password, and `--skip-ota` leaves iPhone updates local.
+It checks every key, then protects `main`, creates the `release` environment and the `preview` label, uploads the secrets without printing them and waits for a signed rehearsal, which takes about 15 minutes. Automatic releases turn on only if it passes. Run it again at any time. Replacing Mac signing secrets requires another rehearsal. `--replace` uploads everything again, `--p12` takes an exported certificate, `--apple-id` notarizes with an app-specific password, and `--skip-ota` leaves iPhone updates local.
 
 | Secret in `release` | Source |
 | --- | --- |

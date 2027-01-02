@@ -18,6 +18,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -27,6 +28,8 @@ from lipsync_build import (REPO, ROOT, Config, Failure, choose_identity, clean_e
 
 ENVIRONMENT = "release"
 SWITCH = "LIPSYNC_CI_RELEASE"
+PASSED_STEP = "Rehearsal passed"
+POLL = 20
 KEYS = Path.home() / ".config" / "lipsync"
 API_PAGE = "https://appstoreconnect.apple.com/access/integrations/api"
 CERT = ("MACOS_CERTIFICATE_P12", "MACOS_CERTIFICATE_PASSWORD")
@@ -38,6 +41,7 @@ MAIN_RULES = "LipSync: only releasers update main"
 GUARD_RULES = "LipSync: keep main"
 TAG_RULES = "LipSync: protect release tags"
 TEAM = "lipsync-releasers"
+LABEL = "preview"
 
 
 # ---------------------------------------------------------------- GitHub
@@ -108,6 +112,7 @@ def check_access(names):
 
 
 def rulesets(actors):
+    # No required status checks, so a preview build never holds up a merge.
     main = {"ref_name": {"include": ["refs/heads/main"], "exclude": []}}
     update = {"type": "update", "parameters": {"update_allows_fetch_and_merge": False}}
     return [
@@ -182,6 +187,13 @@ def remove_stray_secrets():
     for name in sorted(found & set(ALL_SECRETS)):
         repo_api(f"actions/secrets/{name}", method="DELETE")
         print(f"    removed the repository-wide copy of {name}")
+
+
+def create_label():
+    if repo_api(f"labels/{LABEL}", missing_ok=True) is None:
+        repo_api("labels", method="POST", body={
+            "name": LABEL, "color": "8a94a6", "description": "Build a downloadable Mac preview"})
+        log(f"Created the '{LABEL}' label")
 
 
 # ---------------------------------------------------------------- local keys
@@ -354,6 +366,56 @@ def workflow_ready():
     return result.returncode == 0 and SWITCH in result.stdout
 
 
+def current_switch():
+    found = repo_api(f"actions/variables/{SWITCH}", missing_ok=True)
+    return found["value"] if found else ""
+
+
+def start_rehearsal():
+    runs = "actions/workflows/release.yml/runs?event=workflow_dispatch&branch=main&per_page=20"
+    before = {r["id"] for r in repo_api(runs)["workflow_runs"]}
+    started = repo_api("actions/workflows/release.yml/dispatches", method="POST",
+                       body={"ref": "main", "inputs": {"mode": "rehearse"}})
+    if started.get("workflow_run_id"):
+        return started["workflow_run_id"]
+    for _ in range(30):
+        time.sleep(2)
+        new = [r["id"] for r in repo_api(runs)["workflow_runs"] if r["id"] not in before]
+        if new:
+            return max(new)
+    raise Failure("The signed test build did not start. Automatic releases stay off. Run scripts/setup-ci again.")
+
+
+def rehearse():
+    """Wait for a signed test build. Raises unless it passed."""
+    run_id = start_rehearsal()
+    url = f"https://github.com/{REPO}/actions/runs/{run_id}"
+    log("Running a signed test build. This takes about 15 minutes and publishes nothing.")
+    print(f"    {url}\n    Leave this open. Automatic releases turn on when it passes.", flush=True)
+    misses = 0
+    while True:
+        try:
+            state = repo_api(f"actions/runs/{run_id}")
+            misses = 0
+        except Failure:
+            misses += 1
+            if misses > 15:
+                raise
+            state = {}
+        if state.get("status") == "completed":
+            break
+        time.sleep(POLL)
+    passed = False
+    if state.get("conclusion") == "success":
+        jobs = repo_api(f"actions/runs/{run_id}/jobs?per_page=100")["jobs"]
+        passed = any(step["name"] == PASSED_STEP and step.get("conclusion") == "success"
+                     for job in jobs for step in job.get("steps", []))
+    if not passed:
+        raise Failure(f"The signed test build did not pass ({state.get('conclusion')}): {url}\n"
+                      "Automatic releases stay off. Fix the problem and run scripts/setup-ci again.")
+    log("The signed test build passed")
+
+
 def setup(args):
     if not shutil.which("gh"):
         raise Failure("Install the GitHub CLI first: brew install gh")
@@ -365,14 +427,20 @@ def setup(args):
     config["APPLE_TEAM_ID"] = team
     config["SPARKLE_PUBLIC_KEY"] = committed.public_key("release")
 
-    me, people = check_access(releasers(committed))
+    _, people = check_access(releasers(committed))
     if not workflow_ready():
         raise Failure("The automatic release workflow is not on main yet. Merge it first.")
     have = stored_secrets()
     values = collect(config, args, have)
+    switch = current_switch()
+    # New Mac signing secrets must pass a rehearsal before releases use them.
+    proven = switch in ("on", "paused") and not set(values) - set(OTA)
 
     protect(people)
     limit_environment()
+    create_label()
+    if not proven:
+        set_variable(SWITCH, "pending")
     log("Uploading secrets" if values else "All secrets are already stored")
     for name, value in values.items():
         store_secret(name, value)
@@ -383,18 +451,16 @@ def setup(args):
                 gh("secret", "delete", name, "-R", REPO, "--env", ENVIRONMENT)
     remove_stray_secrets()
     set_variable("APPLE_TEAM_ID", team)
-    if args.skip_ota and "OTA_PRIVATE_KEY" not in have:
-        set_variable("LIPSYNC_OTA_AUTO", "off")
-    elif "OTA_PRIVATE_KEY" in values and "OTA_PRIVATE_KEY" not in have:
-        set_variable("LIPSYNC_OTA_AUTO", "release")
     gh("workflow", "enable", "release.yml", "-R", REPO, check=False)
     gh("workflow", "enable", "ota.yml", "-R", REPO, check=False)
-    set_variable(SWITCH, "on")
+    if not proven:
+        rehearse()
+        set_variable(SWITCH, "on")
+    elif switch == "paused":
+        log("Automatic releases are still paused")
+        print(f"    To resume: gh variable set {SWITCH} -R {REPO} --body on")
+        return
     log("Automatic releases are on")
-    if values and not args.no_rehearsal:
-        gh("workflow", "run", "release.yml", "-R", REPO, "--ref", "main", "-f", "mode=rehearse")
-        print(f"    A signed test build is running as {me}. It publishes nothing.\n"
-              f"    https://github.com/{REPO}/actions/workflows/release.yml")
     print(f"    To pause: gh variable set {SWITCH} -R {REPO} --body paused")
 
 
@@ -406,7 +472,6 @@ def main(argv=None):
     parser.add_argument("--p12", metavar="PATH", help="an exported Developer ID certificate")
     parser.add_argument("--skip-ota", action="store_true", help="leave iPhone updates local")
     parser.add_argument("--replace", action="store_true", help="upload every secret again")
-    parser.add_argument("--no-rehearsal", action="store_true", help="don't start a signed test build")
     args = parser.parse_args(argv)
     try:
         setup(args)
@@ -414,6 +479,7 @@ def main(argv=None):
         print(f"error: {exc}", file=sys.stderr)
         return 1
     except (KeyboardInterrupt, EOFError):
+        print("\nStopped. Run scripts/setup-ci again to finish.", file=sys.stderr)
         return 130
     return 0
 
