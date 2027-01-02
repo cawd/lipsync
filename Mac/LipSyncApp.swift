@@ -409,49 +409,6 @@ struct LiveMesh: View {
     }
 }
 
-struct PairingPrompt: View {
-    let session: ReadingSession
-    let code: String
-
-    var body: some View {
-        HStack(spacing: DesktopStyle.rowPadding) {
-            Text("\(code.prefix(code.count / 2)) \(code.suffix(code.count / 2))")
-                .font(.system(size: 20, weight: .semibold, design: .rounded))
-                .monospacedDigit().tracking(1)
-                .fixedSize()
-                .accessibilityLabel("Pairing code \(code.map(String.init).joined(separator: " "))")
-            Text("If the codes match, tap **Allow Lip Reading** on your iPhone.")
-                .font(.callout)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-            Button("Cancel") { session.disable() }
-                .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
-                .fixedSize()
-        }
-    }
-}
-
-// Extend only the shaft so the tail and the label stay still.
-private struct ConnectArrow: Shape {
-    var extensionLength: CGFloat
-    var animatableData: CGFloat {
-        get { extensionLength }
-        set { extensionLength = newValue }
-    }
-
-    func path(in rect: CGRect) -> Path {
-        let tip = CGPoint(x: rect.minX + 5 - extensionLength, y: rect.midY)
-        return Path { path in
-            path.move(to: CGPoint(x: rect.maxX - 1, y: tip.y))
-            path.addLine(to: tip)
-            path.move(to: CGPoint(x: tip.x + 4, y: tip.y - 4))
-            path.addLine(to: tip)
-            path.addLine(to: CGPoint(x: tip.x + 4, y: tip.y + 4))
-        }
-    }
-}
-
 private struct ReadingPanel: View {
     let viewer: Viewer
     let access: TypingAccess
@@ -464,8 +421,6 @@ private struct ReadingPanel: View {
     var held: String? = nil
     let showSettings: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var hoveringConnect = false
-    @State private var arrowReach: CGFloat = 0
     @State private var confirmingForget = false
     private var session: ReadingSession { viewer.reading }
     private var active: Bool {
@@ -496,42 +451,22 @@ private struct ReadingPanel: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            if case let .pairing(code) = session.phase {
-                PairingPrompt(session: session, code: code)
-            } else if firstUse != nil {
+            if firstUse != nil {
                 ZStack(alignment: .leading) {
                     if active {
-                        draft.transition(FirstUseHint.swap)
+                        draft.transition(Self.swap)
                     } else {
-                        StatusBoxRow(art: statusArt) { status }
-                            .transition(FirstUseHint.swap)
+                        row.transition(Self.swap)
                     }
                 }
                 // The first phrase leaves at once, carried into History.
                 .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.25)), removal: .identity))
             } else if active {
                 draft.transition(.identity)
-            } else if viewer.phonePaused, viewer.idleConnection != nil {
-                connection
-            } else if viewer.phonePaused {
-                connectButton
-            } else if session.phase == .off, let refusal = session.updateRequired {
-                Label(refusal.message, systemImage: "arrow.down.circle")
-                Spacer(minLength: 0)
-                if let link = refusal.appStore {
-                    Link("App Store", destination: link).fixedSize()
-                }
-                Button("Try Again") { viewer.presentSetup() }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(.tint)
-                    .fixedSize()
-            } else if session.phase == .off {
-                connection
             } else {
                 // Only the handoff from a completed draft should delay the
                 // prompt. Keep its container mounted when tracking changes.
-                StatusBoxRow(art: statusArt) { status }
-                    .transition(promptTransition)
+                row.transition(promptTransition)
             }
         }
         .frame(maxWidth: .infinity, minHeight: DesktopStyle.plateHeight - 2 * DesktopStyle.rowPadding,
@@ -566,181 +501,144 @@ private struct ReadingPanel: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    @ViewBuilder private var connection: some View {
-        #if LIPSYNC_CLIP_PREVIEW
-        if viewer.link == .error(NearbyReceiver.localNetworkDenied) {
-            Text("Allow Local Network access to connect.")
-            Spacer(minLength: 0)
-            Button("Open Settings", action: ClipCode.preview.openSettings)
-                .buttonStyle(.borderless)
-                .fixedSize()
+    private static var swap: AnyTransition { StatusBoxRow<ShortcutHint>.swap }
+    private var appName: String { PairingChannel.current.appName }
+
+    @ViewBuilder private var row: some View {
+        let content = content
+        let box = StatusBoxRow(content: content, wave: firstUse != nil, fades: firstUse != nil) { ready }
+        if content.menu {
+            box.contextMenu {
+                if session.remembersPhone {
+                    if viewer.phonePaused {
+                        Button("Pair Another iPhone", action: viewer.presentSetup)
+                    }
+                    Button("Forget iPhone") { confirmingForget = true }
+                }
+            }
+            .forgetConfirmation(viewer, presented: $confirmingForget)
         } else {
-            connectButton
+            box
         }
+    }
+
+    private var content: StatusContent {
+        if case let .pairing(code) = session.phase {
+            return StatusContent(message: StatusMessage(title: "Code \(code.prefix(code.count / 2)) \(code.suffix(code.count / 2))",
+                                                        detail: "If it matches, tap Allow Lip Reading on your iPhone",
+                                                        spoken: "Pairing code \(code.map(String.init).joined(separator: " "))"),
+                                 actions: [cancel])
+        }
+        if firstUse != nil { return status }
+        if viewer.phonePaused { return connection }
+        if session.phase == .off, let refusal = session.updateRequired {
+            var actions = [StatusContent.Action]()
+            if let link = refusal.appStore {
+                actions.append(.init(title: "App Store", quiet: true) { NSWorkspace.shared.open(link) })
+            }
+            actions.append(.init(title: "Try Again", run: viewer.presentSetup))
+            return StatusContent(message: .update(phone: refusal.device == .phone), badge: "arrow.down", actions: actions)
+        }
+        return session.phase == .off ? connection : status
+    }
+
+    private var cancel: StatusContent.Action { .init(title: "Cancel", quiet: true) { session.disable() } }
+
+    private var connection: StatusContent {
+        #if LIPSYNC_CLIP_PREVIEW
+        if viewer.phonePaused { return connect }
+        if viewer.link == .error(NearbyReceiver.localNetworkDenied) {
+            return StatusContent(message: .network, muted: true, badge: "exclamationmark",
+                                 actions: [.init(title: "Open Settings", run: ClipCode.preview.openSettings)])
+        }
+        return connect
         #else
         if let idle = viewer.idleConnection {
-            IdleConnectionCard(state: idle, viewer: viewer, confirmingForget: $confirmingForget)
-                .forgetConfirmation(viewer, presented: $confirmingForget)
-        } else if (!session.remembersPhone && viewer.link == .disconnected) ||
-            (viewer.nearby && !session.reconnecting && viewer.link == .connected) {
-            connectButton
-            if let message = session.message, message != ReadingSession.connectionEnded {
-                Text(message).foregroundStyle(.secondary)
+            var content: StatusContent = switch idle {
+            case .unpaired:
+                StatusContent(message: .connect,
+                              actions: [.init(title: "Connect", label: "Connect your iPhone", run: viewer.presentSetup)])
+            case .waiting:
+                // The saved iPhone may be gone or may have forgotten this Mac.
+                StatusContent(message: .waiting(appName),
+                              actions: [.init(title: "Pair Again", quiet: true,
+                                              help: "Pair this iPhone again or pair another one", run: viewer.presentSetup)])
+            case .paused:
+                StatusContent(message: .paused, actions: [.init(title: "Reconnect", run: viewer.reconnectPhone)])
+            case .reconnecting:
+                StatusContent(message: .reconnecting, busy: true)
+            case .failed(NearbyReceiver.localNetworkDenied):
+                StatusContent(message: .network, muted: true, badge: "exclamationmark", actions: [.init(title: "Open Settings") {
+                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")!)
+                }])
+            case .failed(let message):
+                StatusContent(message: .connection(message, app: appName), muted: true, badge: "exclamationmark",
+                              actions: [.init(title: "Try Again", run: viewer.presentSetup)])
             }
-        } else {
-            connectionHint
+            content.menu = true
+            return content
+        }
+        if viewer.phonePaused { return connect }
+        let reason = session.message == ReadingSession.connectionEnded ? nil : session.message
+        if (!session.remembersPhone && viewer.link == .disconnected) ||
+            (viewer.nearby && !session.reconnecting && viewer.link == .connected) {
+            var content = connect
+            if let reason { content.message.detail = StatusMessage.plain(reason) }
+            return content
+        }
+        let open = StatusMessage(title: "Open \(appName) on your iPhone")
+        switch viewer.link {
+        case .waitingForApp where !viewer.nearby && ConnectPage.hasClip,
+             .disconnected where !viewer.nearby && ConnectPage.hasClip:
+            return connect
+        case .disconnected, .waitingForApp:
+            return StatusContent(message: open)
+        case .waitingForConnect:
+            if session.reconnecting { return StatusContent(message: .reconnecting, busy: true) }
+            if viewer.findsNearby && viewer.nearby { return StatusContent(message: open) }
+            return StatusContent(message: StatusMessage(title: "Tap Connect to Mac on your iPhone"))
+        case .error(let message):
+            return StatusContent(message: StatusMessage(title: StatusMessage.plain(message)), muted: true,
+                                 badge: "exclamationmark")
+        case .connected:
+            return StatusContent(message: StatusMessage(title: session.message.map(StatusMessage.plain)
+                                                            ?? "Images are shared only while reading"),
+                                 actions: [.init(title: reason != nil ? "Try Again" : "Pair iPhone") { session.enable() }])
         }
         #endif
     }
 
-    private var connectButton: some View {
-        Button {
+    private var connect: StatusContent {
+        StatusContent(message: .connect, actions: [.init(title: "Connect", label: "Connect your iPhone") {
             if viewer.phonePaused { viewer.reconnectPhone() }
             else if !session.reconnecting { viewer.presentSetup() }
-        } label: {
-            HStack(spacing: 7) {
-                ConnectionTitle(motion: motion, expanded: false)
-                ConnectArrow(extensionLength: arrowReach)
-                    .stroke(style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
-                    .frame(width: 19, height: 12)
-                    .opacity(hoveringConnect ? 1 : 0.73)
-                    .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: hoveringConnect)
-                    .matchedGeometryEffect(id: ConnectPage.Element.arrow, in: motion, properties: .position)
-                    .accessibilityHidden(true)
-                    .task(id: hoveringConnect || reduceMotion) {
-                        if reduceMotion { arrowReach = 0; return }
-                        if hoveringConnect {
-                            withAnimation(.smooth(duration: 0.2)) { arrowReach = 4 }
-                            return
-                        }
-                        withAnimation(.easeOut(duration: 0.28)) { arrowReach = 0 }
-                        do {
-                            try await Task.sleep(for: .milliseconds(480))
-                            while !Task.isCancelled {
-                                withAnimation(.easeInOut(duration: 0.42)) { arrowReach = 4 }
-                                try await Task.sleep(for: .milliseconds(420))
-                                withAnimation(.easeInOut(duration: 0.55)) { arrowReach = 0 }
-                                try await Task.sleep(for: .seconds(2))
-                            }
-                        } catch { return }
-                    }
-            }
-            .frame(maxWidth: .infinity, minHeight: DesktopStyle.iconSize, alignment: .leading)
-            .padding(DesktopStyle.rowPadding)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .modifier(DesktopActionAppearance(idleColor: .primary.opacity(0.82)))
-        .onHover { hoveringConnect = $0 }
-        .padding(-DesktopStyle.rowPadding)
-        .accessibilityLabel("Connect your iPhone")
-        .contextMenu {
-            if session.remembersPhone {
-                if viewer.phonePaused {
-                    Button("Pair Another iPhone", action: viewer.presentSetup)
-                }
-                Button("Forget iPhone") { confirmingForget = true }
-            }
-        }
-        .forgetConfirmation(viewer, presented: $confirmingForget)
+        }], menu: true)
     }
 
-    @ViewBuilder private var connectionHint: some View {
-        switch viewer.link {
-        case .waitingForApp where !viewer.nearby && ConnectPage.hasClip,
-             .disconnected where !viewer.nearby && ConnectPage.hasClip:
-            connectButton
-        case .disconnected:
-            Text("Open LipSync on your iPhone.")
-        case .waitingForApp:
-            Text("Open **\(PairingChannel.current.appName)** on your iPhone.")
-        case .waitingForConnect:
-            if session.reconnecting {
-                Text("Reconnecting to iPhone")
-            } else if viewer.findsNearby && viewer.nearby {
-                Text("Open **\(PairingChannel.current.appName)** on your iPhone.")
-            } else {
-                Text("Tap **Connect to Mac** on your iPhone.")
-            }
-        case .error(let message):
-            Label(message, systemImage: "exclamationmark.triangle")
-        case .connected:
-            let retry = session.message != nil && session.message != ReadingSession.connectionEnded
-            if let message = session.message {
-                Text(message)
-            } else {
-                Text("Images are shared only while reading.")
-            }
-            Spacer(minLength: 0)
-            Button(retry ? "Try Again" : "Pair iPhone") { session.enable() }
-                .buttonStyle(.borderless)
-                .foregroundStyle(.tint)
-                .font(DesktopStyle.fieldLabel)
-                .fixedSize()
-        }
-    }
-
-    private func statusArt(_ narrow: Bool) -> StatusBoxArt {
-        let connected = session.phase == .ready && !seeking
-        if firstUse != nil { return StatusBoxArt(narrow: narrow, muted: seeking, wave: true) }
-        return StatusBoxArt(narrow: narrow, muted: seeking, badge: connected ? "checkmark" : nil, connected: connected)
-    }
-
-    /// The first-use wording of `status`. Nil leaves the usual one.
-    private var firstPrompt: FirstUsePrompt? {
-        guard firstUse != nil, session.phase == .ready, session.review == nil else { return nil }
-        if seeking { return .seeking }
+    private var status: StatusContent {
+        if session.phase == .ready, session.review != nil { return StatusContent(message: .review) }
+        if seeking { return StatusContent(message: .seeking, muted: true) }
         if let message = session.message, !message.isEmpty, viewer.link == .connected {
-            return FirstUsePrompt(message: message)
+            return StatusContent(message: .reading(message))
         }
-        return invites ? .invitation : nil
-    }
-
-    @ViewBuilder private var status: some View {
-        if let firstPrompt {
-            FirstUseHint(prompt: firstPrompt)
-        } else if session.phase == .ready, session.review != nil {
-            Label("Check the last phrase beside the pill.", systemImage: "questionmark.bubble")
-        } else if seeking {
-            Label("Face your iPhone", systemImage: "viewfinder")
-        } else if let message = session.message, viewer.link == .connected {
-            Label(message, systemImage: "info.circle")
-        } else if session.phase == .ready, let issue = session.insertionIssue,
-                  issue != CursorInsertion.permissionHint || !access.allowed {
-            Label(issue, systemImage: "text.cursor")
-            if issue == CursorInsertion.permissionHint {
-                Spacer()
-                Button("Settings", action: showSettings)
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(.tint)
-                    .fixedSize()
-            }
-        } else {
-            switch session.phase {
-            case .preparing, .connecting:
-                ProgressView().controlSize(.small)
-                Text(session.phase == .preparing ? "Preparing lip reading" : "Pairing with iPhone")
-                Spacer(minLength: 0)
-                Button("Cancel") { session.disable() }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(.secondary)
-                    .fixedSize()
-            case .ready:
-                ready
-            case .off, .pairing, .recording, .finishing, .decoding: EmptyView()
-            }
+        if session.phase == .ready, let issue = session.insertionIssue,
+           issue != CursorInsertion.permissionHint || !access.allowed {
+            let actions: [StatusContent.Action] = issue == CursorInsertion.permissionHint
+                ? [.init(title: "Settings", run: showSettings)] : []
+            return StatusContent(message: .delivery(issue), actions: actions)
+        }
+        switch session.phase {
+        case .preparing, .connecting:
+            return StatusContent(message: session.phase == .preparing ? .preparing : .pairing, busy: true, actions: [cancel])
+        case .ready:
+            return firstUse != nil ? StatusContent(message: .invitation)
+                                   : StatusContent(message: StatusMessage(title: ""), hint: true)
+        case .off, .pairing, .recording, .finishing, .decoding:
+            return StatusContent(message: StatusMessage(title: ""))
         }
     }
 
-    /// Whether `status` reaches its plain ready prompt.
-    private var invites: Bool {
-        guard session.phase == .ready, session.review == nil, !seeking,
-              session.message == nil || viewer.link != .connected else { return false }
-        guard let issue = session.insertionIssue else { return true }
-        return issue == CursorInsertion.permissionHint && access.allowed
-    }
-
-    private var ready: some View {
+    private var ready: ShortcutHint {
         ShortcutHint(shortcut: preferences.shortcutEnabled && preferences.shortcutError == nil ? preferences.shortcut : nil,
                      change: showSettings)
     }

@@ -20,16 +20,6 @@ import Foundation
         precondition(S.idle.offersChoice && !held.offersChoice && !released.offersChoice
                      && !stage(.holding, .other)!.offersChoice && !S.success.offersChoice)
 
-        typealias P = FirstUsePrompt
-        precondition(P(message: "No words recognized.").title == "No words recognized")
-        precondition(P(message: "No words recognized.").detail != nil)
-        precondition(P(message: "Try a slightly longer phrase.").detail == P.how)
-        precondition(P(message: "Tracking lost. Try again.").detail == P(message: "No words recognized.").detail)
-        precondition(P(message: "Tracking changed. Face the camera and try again.")
-                     == P(title: "Tracking changed", detail: "Face the camera and try again"))
-        precondition(P(message: "Video stopped.").title == "Video stopped")
-        precondition(P(message: "Paused").title == "Paused")
-
         // Default, smallest and a large window.
         let areas = [CGSize(width: 676, height: 330), CGSize(width: 312, height: 260), CGSize(width: 1800, height: 1100)]
         for area in areas {

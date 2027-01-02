@@ -24,4 +24,5 @@ build cursor Mac/TypedText.swift Mac/SelfImprovement.swift Mac/CursorInsertion.s
 build dock Mac/SettingsDock.swift Tools/SettingsDockCheck.swift
 build menu Mac/Updates/*.swift Mac/StatusMenuContent.swift Tools/StatusMenuCheck.swift
 build statusbox Mac/StatusBoxLayout.swift Tools/StatusBoxCheck.swift
+build statusmessage Mac/StatusMessage.swift Tools/StatusMessageCheck.swift
 build firstuse Mac/HoldShortcut.swift Mac/FirstUseModel.swift Tools/FirstUseCheck.swift

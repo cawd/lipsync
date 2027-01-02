@@ -55,53 +55,130 @@ struct StatusBoxArt: View {
     }
 }
 
-/// Frames a connected or preparing status like the disconnected card.
-struct StatusBoxRow<Content: View>: View {
-    let art: (Bool) -> StatusBoxArt
-    @ViewBuilder let content: Content
+/// Everything the status box shows outside a reading.
+struct StatusContent {
+    struct Action {
+        let title: String
+        var quiet = false
+        var label: String? = nil
+        var help: String? = nil
+        let run: () -> Void
+    }
+    var message: StatusMessage
+    /// Shows the hold hint in place of `message`.
+    var hint = false
+    var muted = false
+    var badge: String? = nil
+    var busy = false
+    var actions = [Action]()
+    /// Offers the pairing menu on right-click.
+    var menu = false
+}
+
+/// The one layout of the status box: the iPhone, a line of text and any actions.
+struct StatusBoxRow<Hint: View>: View {
+    let content: StatusContent
+    var wave = false
+    var fades = false
+    @ViewBuilder let hint: Hint
     @State private var narrow = false
 
     var body: some View {
         HStack(spacing: 0) {
-            art(narrow)
-            HStack(spacing: 14) { content }
-                .font(.system(size: 14))
+            StatusBoxArt(narrow: narrow, muted: content.muted, badge: content.hint ? "checkmark" : content.badge,
+                         connected: content.hint, wave: wave)
+            let stacks = narrow && !content.actions.isEmpty
+            let layout = stacks ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                                : AnyLayout(HStackLayout(spacing: 12))
+            layout {
+                ZStack(alignment: .leading) {
+                    Group {
+                        if content.hint { hint } else { text }
+                    }
+                    .id(content.message)
+                    .transition(fades ? Self.swap : .identity)
+                }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, narrow ? 12 : 16)
-                .padding(.vertical, DesktopStyle.rowPadding)
+                if content.busy || !content.actions.isEmpty {
+                    HStack(spacing: 8) {
+                        if content.busy { ProgressView().controlSize(.small).accessibilityHidden(true) }
+                        ForEach(content.actions, id: \.title) { action in
+                            CardButton(action.title, quiet: action.quiet, action: action.run)
+                                .accessibilityLabel(action.label ?? action.title)
+                                .help(action.help ?? "")
+                        }
+                    }
+                    .fixedSize()
+                }
+            }
+            .font(.system(size: 14))
+            .padding(.horizontal, narrow ? 12 : 16)
+            .padding(.vertical, DesktopStyle.rowPadding)
         }
         .frame(maxWidth: .infinity, minHeight: DesktopStyle.plateHeight)
         .fixedSize(horizontal: false, vertical: true)
         .clipShape(DesktopStyle.surface)
+        .contentShape(DesktopStyle.surface)
         .onGeometryChange(for: Bool.self) { $0.size.width < 440 } action: { narrow = $0 }
         // Fill the whole box, over the panel's own padding.
         .padding(.horizontal, -DesktopStyle.inset)
         .padding(.vertical, -DesktopStyle.rowPadding)
+        .accessibilityElement(children: .contain)
     }
-}
 
-/// The status above the first-use cards.
-struct FirstUseHint: View {
-    let prompt: FirstUsePrompt
-    var body: some View {
-        ZStack(alignment: .leading) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: prompt.title).font(.system(size: 15, weight: .semibold))
-                if let detail = prompt.detail {
-                    Text(verbatim: detail).font(.system(size: 13)).foregroundStyle(.secondary)
-                }
+    private var text: some View {
+        let m = content.message
+        return HStack(spacing: 8) {
+            if let symbol = m.symbol {
+                Image(systemName: symbol).frame(width: 18).accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: m.title).accessibilityLabel(m.spoken ?? m.title)
+                if let detail = m.detail { Text(verbatim: detail).foregroundStyle(.secondary) }
             }
             .fixedSize(horizontal: false, vertical: true)
-            .accessibilityElement(children: .combine)
-            .id(prompt)
-            .transition(Self.swap)
         }
+        .accessibilityElement(children: .combine)
     }
 
     /// The old content leaves before the new arrives, so text never overlaps.
     static var swap: AnyTransition {
         .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.22).delay(0.08)),
                     removal: .opacity.animation(.easeIn(duration: 0.12)))
+    }
+}
+
+/// A smaller `SetupPrimaryButton` that leaves Return to the workspace.
+struct CardButton: View {
+    let title: String
+    let quiet: Bool
+    let action: () -> Void
+    @State private var hovered = false
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    init(_ title: String, quiet: Bool = false, action: @escaping () -> Void) {
+        self.title = title
+        self.quiet = quiet
+        self.action = action
+    }
+
+    var body: some View {
+        let fill = (contrast == .increased ? 0.16 : 0.07) + (hovered ? 0.05 : 0)
+        Button {
+            if let event = NSApp.currentEvent, event.type == .leftMouseUp, event.clickCount > 1 { return }
+            action()
+        } label: {
+            Text(verbatim: title)
+                .font(DesktopStyle.fieldLabel)
+                .foregroundStyle(quiet ? Color.primary : Color(nsColor: .windowBackgroundColor))
+                .padding(.horizontal, 16)
+                .frame(height: 30)
+                .background(Color.primary.opacity(quiet ? fill : hovered ? 0.85 : 1), in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(SetupPressStyle())
+        .onHover { hovered = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovered)
     }
 }
 
