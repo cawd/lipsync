@@ -26,12 +26,49 @@ enum FirstUseStage: Equatable {
         if case .reading(let source, _) = self { source } else { nil }
     }
 
+    /// "or" offers a choice, so it leaves once a reading starts.
+    var offersChoice: Bool { self == .idle }
+
     func holds(_ device: Source) -> Bool { self == .reading(device, held: true) }
 
     /// The card for the other device steps back during a reading.
     func dims(_ device: Source) -> Bool {
         guard let source, source != .other else { return false }
         return source != device
+    }
+}
+
+/// The two lines above the first-use cards.
+struct FirstUsePrompt: Hashable {
+    static let how = "Hold, speak silently, then release"
+    static let invitation = FirstUsePrompt(title: "Try your first phrase", detail: how)
+    static let seeking = FirstUsePrompt(title: "Face your iPhone", detail: "Keep your face in view of its camera")
+
+    let title: String
+    let detail: String?
+
+    init(title: String, detail: String? = nil) {
+        self.title = title
+        self.detail = detail
+    }
+
+    /// Splits what a reading left behind into a headline and what to do next.
+    init(message: String) {
+        let retry = "Hold and try again when you’re ready"
+        switch message {
+        case "No words recognized.": self.init(title: "No words recognized", detail: retry)
+        case "Try a slightly longer phrase.": self.init(title: "Try a slightly longer phrase", detail: Self.how)
+        case "Phrase discarded.": self.init(title: "Phrase discarded", detail: retry)
+        default:
+            let text = message.hasSuffix(".") ? String(message.dropLast()) : message
+            if let cut = text.range(of: ". "), cut.upperBound < text.endIndex {
+                let next = String(text[cut.upperBound...])
+                self.init(title: String(text[..<cut.lowerBound]),
+                          detail: next == "Try again" || next == "Please try again" ? retry : next)
+            } else {
+                self.init(title: text, detail: retry)
+            }
+        }
     }
 }
 

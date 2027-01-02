@@ -60,7 +60,8 @@ struct HistoryView: View {
                     if entries.isEmpty && firstUse == nil {
                         DesktopEmptyState(icon: "text.quote", title: "No phrases yet",
                                           detail: "Your last 50 phrases stay on this Mac.")
-                            .transition(reduceMotion ? .identity : .opacity.animation(.easeOut(duration: 0.14)))
+                            .transition(reduceMotion ? .identity : .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.1)),
+                                                       removal: .opacity.animation(.easeOut(duration: 0.14))))
                     }
                 }
         }

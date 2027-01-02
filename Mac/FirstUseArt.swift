@@ -5,6 +5,7 @@ struct KeyboardArt: View {
     let map: KeyboardMap
     let size: CGSize
     let down: Bool
+    var staggered = false
     let still: Bool
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -32,7 +33,7 @@ struct KeyboardArt: View {
                     let beside = map.pressed.filter { $0.frame.minY == key.frame.minY }
                     let between = beside.contains { $0.frame.maxX <= key.frame.minX }
                         && beside.contains { $0.frame.minX >= key.frame.maxX }
-                    let lift = between ? 1.8 : 1.0
+                    let lift = between ? 1.3 : 1.0
                     context.fill(shape, with: .color(ink.opacity((palette.dark ? 0.045 : 0.045) * lift)))
                     context.stroke(shape, with: .color(ink.opacity(palette.strong ? 0.3 : 0.08 * lift)), lineWidth: 0.75)
                     let legend: String
@@ -43,7 +44,7 @@ struct KeyboardArt: View {
                     }
                     guard !legend.isEmpty, f.unit >= 20, r.midX > 10, r.midX < size.width - 10 else { continue }
                     let text = Text(verbatim: legend).font(.system(size: f.unit * 0.27))
-                        .foregroundStyle(ink.opacity(palette.strong ? 0.6 : between ? 0.5 : palette.dark ? 0.3 : 0.36))
+                        .foregroundStyle(ink.opacity(palette.strong ? 0.6 : between ? 0.42 : palette.dark ? 0.3 : 0.36))
                     context.draw(text, at: CGPoint(x: r.midX, y: r.midY))
                 }
             }
@@ -52,19 +53,16 @@ struct KeyboardArt: View {
                     .frame(width: reach.width * 2, height: reach.height * 2)
                     .position(center)
             }
-            EllipticalGradient(colors: [Color(red: 0.24, green: 0.47, blue: 1).opacity(palette.dark ? 0.3 : 0.2), .clear])
-                .frame(width: focus.width * f.unit + 2.4 * f.unit, height: focus.height * f.unit + 2.6 * f.unit)
-                .position(center)
-                .opacity(down ? 1 : 0)
-                .animation(.easeOut(duration: 0.4), value: down)
             ForEach(map.pressed) { key in
                 let r = rect(key)
                 let label = key.kind == .space ? map.spaceLabel(in: f.visible) * f.unit - gap / 2 : r.width / 2
+                // A real press lands at once. Only the demonstration rolls through the keys.
+                let delay = staggered ? 0.08 * Double(key.order ?? 0) : 0
                 RaisedKey(key: key, unit: f.unit, size: r.size, labelX: label, down: down, still: still,
                           palette: palette)
                     .animation(still ? SetupMotion.fade
-                               : down ? .easeOut(duration: 0.18).delay(0.1 * Double(key.order ?? 0))
-                               : .easeOut(duration: 0.25), value: down)
+                               : down ? .spring(response: staggered ? 0.24 : 0.16, dampingFraction: 0.9).delay(delay)
+                               : .spring(response: 0.3, dampingFraction: 0.8), value: down)
                     .position(x: r.midX, y: r.midY)
             }
         }
@@ -84,35 +82,44 @@ private struct RaisedKey: View {
     var body: some View {
         let dark = palette.dark
         let shape = RoundedRectangle(cornerRadius: unit * 0.18, style: .continuous)
-        let depth = max(2, unit * 0.065)
-        let blue = Color(red: 0.25, green: 0.52, blue: 1)
+        let sunk = down && !still
         let ink = dark ? Color.white : Color(white: 0.12)
-        ZStack(alignment: .top) {
-            shape.fill(dark ? Color(white: 0.07) : Color(white: 0.78))
-                .shadow(color: .black.opacity(dark ? 0.45 : 0.16), radius: unit * 0.16, y: unit * 0.14)
+        let lit = dark ? Color(red: 0.56, green: 0.74, blue: 1) : Color(red: 0.1, green: 0.4, blue: 0.95)
+        ZStack {
+            shape.fill(LinearGradient(colors: dark ? [Color(white: 0.24), Color(white: 0.19)]
+                                                   : [.white, Color(white: 0.965)],
+                                      startPoint: .top, endPoint: .bottom))
+                .shadow(color: .black.opacity(dark ? 0.5 : 0.14), radius: sunk ? 0.5 : 1, y: sunk ? 0.25 : 1)
+                .shadow(color: .black.opacity((dark ? 0.4 : 0.12) * (sunk ? 0.3 : 1)),
+                        radius: unit * (sunk ? 0.04 : 0.14), y: unit * (sunk ? 0.02 : 0.1))
+            // Pressed, the face sits a little deeper and takes a faint tint.
             ZStack {
-                shape.fill(LinearGradient(colors: dark ? [Color(white: 0.235), Color(white: 0.175)]
-                                                       : [.white, Color(white: 0.94)],
+                shape.fill(LinearGradient(colors: dark ? [Color(white: 0.18), Color(white: 0.2)]
+                                                       : [Color(white: 0.925), Color(white: 0.95)],
                                           startPoint: .top, endPoint: .bottom))
-                shape.strokeBorder(dark ? Color.white.opacity(palette.strong ? 0.5 : 0.12)
-                                        : Color.black.opacity(palette.strong ? 0.5 : 0.13), lineWidth: 0.75)
-                if dark {
-                    shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.16), .clear],
-                                                      startPoint: .top, endPoint: .center), lineWidth: 1)
-                }
-                ZStack {
-                    shape.fill(LinearGradient(colors: [blue.opacity(dark ? 0.34 : 0.2), blue.opacity(dark ? 0.22 : 0.12)],
-                                              startPoint: .top, endPoint: .bottom))
-                    shape.strokeBorder(blue.opacity(dark ? 0.75 : 0.7), lineWidth: 1)
-                }
-                .opacity(down ? 1 : 0)
-                legend(ink)
+                shape.fill(Color(red: 0.25, green: 0.52, blue: 1).opacity(dark ? 0.1 : 0.06))
             }
-            .frame(height: size.height - depth)
-            .offset(y: down && !still ? depth * 0.85 : 0)
+            .opacity(down ? 1 : 0)
+            shape.strokeBorder(dark ? Color.white.opacity(palette.strong ? 0.5 : 0.1)
+                                    : Color.black.opacity(palette.strong ? 0.5 : 0.12), lineWidth: 0.75)
+            if dark {
+                shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.14), .clear],
+                                                  startPoint: .top, endPoint: .center), lineWidth: 1)
+                    .opacity(down ? 0.4 : 1)
+            }
+            if palette.strong {
+                shape.strokeBorder(lit, lineWidth: 1.5).opacity(down ? 1 : 0)
+            }
+            legend(ink).opacity(down ? 0 : 1)
+            legend(lit).opacity(down ? 1 : 0)
         }
         .frame(width: size.width, height: size.height)
+        // Sink by the same distance on every side, however wide the key.
+        .scaleEffect(x: sunk ? 1 - inset / max(size.width, 1) : 1, y: sunk ? 1 - inset / max(size.height, 1) : 1)
+        .offset(y: sunk ? max(1, unit * 0.03) : 0)
     }
+
+    private var inset: CGFloat { max(1.5, unit * 0.05) }
 
     @ViewBuilder private func legend(_ ink: Color) -> some View {
         switch key.kind {
@@ -142,7 +149,7 @@ private struct RaisedKey: View {
                 .font(.system(size: max(9, unit * 0.24), weight: .medium))
                 .foregroundStyle(ink.opacity(0.92))
                 .fixedSize()
-                .position(x: labelX, y: (size.height - max(2, unit * 0.065)) / 2)
+                .position(x: labelX, y: size.height / 2)
         default:
             Text(verbatim: key.label)
                 .font(.system(size: max(9, unit * 0.36), weight: .medium))
@@ -160,6 +167,7 @@ struct TouchArt: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
     @State private var clock = WaveClock()
+    @State private var ticking = false
 
     var body: some View {
         let palette = SetupPalette(scheme, contrast)
@@ -171,7 +179,13 @@ struct TouchArt: View {
             }
         }
         .frame(width: metrics.stage.width, height: metrics.stage.height)
-        .onChange(of: moving, initial: true) { clock.run(moving) }
+        .task(id: moving) {
+            clock.run(moving)
+            if moving { ticking = true; return }
+            // Keep drawing until the wave has coasted to a stop.
+            do { try await Task.sleep(for: .seconds(WaveClock.ease)) } catch { return }
+            ticking = false
+        }
         .accessibilityHidden(true)
     }
 
@@ -183,7 +197,7 @@ struct TouchArt: View {
         return ZStack(alignment: .topLeading) {
             (dark ? Color.black : .white)
             TouchLight(level: down ? 1 : 0, rest: 0.45, screen: full, touch: touch, dark: dark, still: still)
-                .animation(still ? SetupMotion.fade : .easeOut(duration: down ? 0.6 : 0.45), value: down)
+                .animation(still ? SetupMotion.fade : .easeInOut(duration: down ? 0.5 : 0.6), value: down)
             if w >= 110 {
                 HStack(spacing: w * 0.02) {
                     Image(systemName: "laptopcomputer")
@@ -193,8 +207,9 @@ struct TouchArt: View {
                 .foregroundStyle((dark ? Color.white : Color(white: 0.12)).opacity(0.85))
                 .position(x: inner / 2, y: w * 0.22)
             }
-            TimelineView(.animation(minimumInterval: 1 / 30, paused: !moving)) { time in
+            TimelineView(.animation(minimumInterval: 1 / 30, paused: !ticking)) { time in
                 WaveArt(time: clock.time(at: time.date), energy: down ? 1 : 0, dark: dark)
+                    .animation(still ? SetupMotion.fade : .easeInOut(duration: 0.5), value: down)
             }
             .frame(width: wave, height: wave * 0.36)
             .position(x: inner / 2, y: max(w * 0.42, visible * 0.36))
@@ -203,15 +218,35 @@ struct TouchArt: View {
     }
 }
 
-/// Keeps the wave where it stopped.
+/// Keeps the wave where it stopped, and eases its speed in and out.
 @MainActor private final class WaveClock {
+    static let ease = 0.8
     private var banked = 2.0
-    private var since: Date?
+    private var since = Date.now
+    private var from = 0.0
+    private var to = 0.0
+
     func run(_ on: Bool) {
-        if on, since == nil { since = .now }
-        else if !on, let since { banked += Date.now.timeIntervalSince(since); self.since = nil }
+        let target = on ? 1.0 : 0.0
+        guard target != to else { return }
+        let now = Date.now
+        banked = time(at: now)
+        from = speed(after: now.timeIntervalSince(since))
+        to = target
+        since = now
     }
-    func time(at date: Date) -> Double { banked + (since.map { max(0, date.timeIntervalSince($0)) } ?? 0) }
+
+    private var ramp: Double { Self.ease * abs(to - from) }
+
+    private func speed(after t: Double) -> Double {
+        ramp > 0 && t < ramp ? from + (to - from) * max(0, t) / ramp : to
+    }
+
+    func time(at date: Date) -> Double {
+        let t = max(0, date.timeIntervalSince(since))
+        let eased = min(t, ramp)
+        return banked + eased * (from + speed(after: eased)) / 2 + (t - eased) * to
+    }
 }
 
 /// The colors and falloff of the iPhone's reading light

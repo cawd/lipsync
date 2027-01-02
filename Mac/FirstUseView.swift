@@ -14,6 +14,7 @@ struct FirstUseView: View {
     @State private var demo: FirstUseStage.Source?
     @State private var map: KeyboardMap?
     @State private var rested = false
+    @State private var tried = false
 
     private var succeeded: Bool { stage == .success }
 
@@ -28,15 +29,16 @@ struct FirstUseView: View {
                              spoken: "Hold \(shortcut.label) on your Mac. Works in any app.") {
                             if let map {
                                 KeyboardArt(map: map, size: m.stage,
-                                            down: stage.holds(.mac) || demo == .mac, still: reduceMotion)
+                                            down: stage.holds(.mac) || (demo == .mac && stage == .idle),
+                                            staggered: stage == .idle, still: reduceMotion)
                             }
                         }
                         .modifier(entrance(0))
                     }
                     card(.phone, m, title: "Hold on your iPhone", detail: "Press anywhere on the screen",
                          spoken: "Hold on your iPhone. Press anywhere on the screen.") {
-                        TouchArt(metrics: m, down: stage.holds(.phone) || demo == .phone,
-                                 moving: !reduceMotion && (stage.source != nil || (stage == .idle && !rested)), still: reduceMotion)
+                        TouchArt(metrics: m, down: stage.holds(.phone) || (demo == .phone && stage == .idle),
+                                 moving: !reduceMotion && !(stage == .idle && rested), still: reduceMotion)
                     }
                     .modifier(entrance(shortcut == nil ? 0 : 0.1))
                 }
@@ -45,10 +47,14 @@ struct FirstUseView: View {
                 .opacity(succeeded ? (shortcut == nil || reduceMotion ? 0.2 : scheme == .dark ? 0.4 : 0.45) : 1)
                 .accessibilityHidden(succeeded)
 
-                FirstUseBadge(size: m.badge, succeeded: succeeded, alone: shortcut == nil)
-                    .opacity(stage.source == nil ? 1 : 0.5)
-                    .position(x: m.width / 2, y: m.stage.height / 2)
-                    .modifier(entrance(0.25))
+                ZStack {
+                    if shortcut != nil {
+                        ChoiceBadge(size: m.badge, shown: stage.offersChoice)
+                            .modifier(entrance(0.25))
+                    }
+                    SuccessBadge(size: m.badge, succeeded: succeeded)
+                }
+                .position(x: m.width / 2, y: m.stage.height / 2)
             }
             .frame(width: m.width, height: m.height)
             .padding(.top, max(0, (max(room, bounds.size.height) - m.height) / 2))
@@ -65,9 +71,11 @@ struct FirstUseView: View {
         .task(id: DemoRun(on: stage == .idle && !reduceMotion, keys: shortcut != nil)) {
             demo = nil
             rested = false
+            if stage != .idle { tried = true }
             guard stage == .idle, !reduceMotion else { return }
             do {
-                try await Task.sleep(for: .seconds(1.1))
+                // After a failed try, leave time to read what happened.
+                try await Task.sleep(for: .seconds(tried ? 2.5 : 1.1))
                 // A few rounds teach the gesture. Then the cards rest.
                 for _ in 0..<3 {
                     for device in shortcut == nil ? [.phone] : [FirstUseStage.Source.mac, .phone] {
@@ -145,26 +153,48 @@ private struct Entrance: ViewModifier {
     }
 }
 
-/// "or" between the cards, which becomes a check after the first phrase.
-private struct FirstUseBadge: View {
+/// "or" between the cards, until a reading starts.
+private struct ChoiceBadge: View {
     let size: CGFloat
-    let succeeded: Bool
-    /// A single card has nothing to join.
-    let alone: Bool
+    let shown: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         let palette = SetupPalette(scheme, contrast)
-        let side = succeeded ? size * 1.5 : size
-        let green = Color(red: 0.19, green: 0.78, blue: 0.35)
         ZStack {
+            Circle().fill(palette.stage).padding(-4)
             Circle().fill(palette.dark ? Color(white: 0.18) : .white)
             Circle().strokeBorder(Color.primary.opacity(palette.strong ? 0.45 : 0.12), lineWidth: 0.75)
             Text("or").font(.system(size: size * 0.36)).foregroundStyle(.secondary)
-                .opacity(succeeded ? 0 : 1)
-            Circle().fill(green).opacity(succeeded ? 1 : 0)
+        }
+        .frame(width: size, height: size)
+        .compositingGroup()
+        .scaleEffect(shown || reduceMotion ? 1 : 0.7)
+        .opacity(shown ? 1 : 0)
+        // Leave quickly, and return once the cards have settled.
+        .animation(reduceMotion ? SetupMotion.fade
+                   : shown ? .easeOut(duration: 0.3).delay(0.15) : .easeOut(duration: 0.15), value: shown)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("or")
+        .accessibilityHidden(!shown)
+    }
+}
+
+/// A check in the same spot after the first phrase.
+private struct SuccessBadge: View {
+    let size: CGFloat
+    let succeeded: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let full = size * 1.5
+        let side = succeeded || reduceMotion ? full : size
+        let green = Color(red: 0.19, green: 0.78, blue: 0.35)
+        ZStack {
+            Circle().fill(green)
             CheckMark()
                 .trim(from: 0, to: succeeded || reduceMotion ? 1 : 0)
                 .stroke(.white, style: StrokeStyle(lineWidth: side * 0.085, lineCap: .round, lineJoin: .round))
@@ -173,11 +203,11 @@ private struct FirstUseBadge: View {
                 .animation(reduceMotion ? SetupMotion.fade : .easeOut(duration: 0.35).delay(0.12), value: succeeded)
         }
         .frame(width: side, height: side)
-        .background { Circle().fill(palette.stage).padding(-4).opacity(succeeded ? 0 : 1) }
         .background {
-            Circle().fill(green.opacity(palette.dark ? 0.35 : 0.25)).blur(radius: 14).opacity(succeeded ? 1 : 0)
+            Circle().fill(green.opacity(scheme == .dark ? 0.35 : 0.25)).blur(radius: 14)
         }
-        .opacity(alone && !succeeded ? 0 : 1)
+        .opacity(succeeded ? 1 : 0)
+        .animation(reduceMotion ? SetupMotion.fade : .easeOut(duration: 0.15), value: succeeded)
         .overlay(alignment: .top) {
             Text("Success")
                 .font(.system(size: size < 34 ? 14 : 16, weight: .semibold))
@@ -188,8 +218,8 @@ private struct FirstUseBadge: View {
         }
         .animation(reduceMotion ? SetupMotion.fade : .spring(response: 0.4, dampingFraction: 0.68), value: succeeded)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(succeeded ? "Success" : "or")
-        .accessibilityHidden(alone && !succeeded)
+        .accessibilityLabel("Success")
+        .accessibilityHidden(!succeeded)
     }
 }
 

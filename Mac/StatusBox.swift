@@ -21,6 +21,9 @@ struct StatusBoxArt: View {
                 if wave {
                     SetupSwarm(deepened: !palette.dark)
                         .frame(width: width * 0.54, height: width * 0.4)
+                        .saturation(muted ? 0 : 1)
+                        .opacity(muted ? 0.4 : 1)
+                        .animation(.easeInOut(duration: 0.3), value: muted)
                 } else {
                     PhoneArt(pose: PhonePose(width: phone, x: width / 2, top: 14), stage: stage,
                              tone: muted ? .muted : .vivid) { w, _ in
@@ -79,13 +82,26 @@ struct StatusBoxRow<Content: View>: View {
 
 /// The status above the first-use cards.
 struct FirstUseHint: View {
+    let prompt: FirstUsePrompt
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text("Try your first phrase").font(.system(size: 15, weight: .semibold))
-            Text("Hold, speak silently, then release").font(.system(size: 13)).foregroundStyle(.secondary)
+        ZStack(alignment: .leading) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(verbatim: prompt.title).font(.system(size: 15, weight: .semibold))
+                if let detail = prompt.detail {
+                    Text(verbatim: detail).font(.system(size: 13)).foregroundStyle(.secondary)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .combine)
+            .id(prompt)
+            .transition(Self.swap)
         }
-        .fixedSize(horizontal: false, vertical: true)
-        .accessibilityElement(children: .combine)
+    }
+
+    /// The old content leaves before the new arrives, so text never overlaps.
+    static var swap: AnyTransition {
+        .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.22).delay(0.08)),
+                    removal: .opacity.animation(.easeIn(duration: 0.12)))
     }
 }
 

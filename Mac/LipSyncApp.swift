@@ -498,6 +498,17 @@ private struct ReadingPanel: View {
         HStack(spacing: 14) {
             if case let .pairing(code) = session.phase {
                 PairingPrompt(session: session, code: code)
+            } else if firstUse != nil {
+                ZStack(alignment: .leading) {
+                    if active {
+                        draft.transition(FirstUseHint.swap)
+                    } else {
+                        StatusBoxRow(art: statusArt) { status }
+                            .transition(FirstUseHint.swap)
+                    }
+                }
+                // The first phrase leaves at once, carried into History.
+                .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.25)), removal: .identity))
             } else if active {
                 draft.transition(.identity)
             } else if viewer.phonePaused, viewer.idleConnection != nil {
@@ -528,7 +539,17 @@ private struct ReadingPanel: View {
         .padding(.horizontal, DesktopStyle.inset)
         .padding(.vertical, DesktopStyle.rowPadding)
         .background {
-            if active {
+            if firstUse != nil {
+                ReadingPlate(shape: DesktopStyle.surface, active: active, seeking: seeking)
+                    .animation(.easeInOut(duration: 0.25), value: active)
+                    .animation(.easeInOut(duration: 0.3), value: seeking)
+                    .matchedGeometryEffect(id: ConnectPage.Element.plate, in: motion)
+                    .transition(.identity)
+                Color.clear
+                    .matchedGeometryEffect(id: ConnectPage.Element.symbol, in: motion)
+                    .frame(width: DesktopStyle.plateHeight, height: DesktopStyle.plateHeight)
+                    .allowsHitTesting(false)
+            } else if active {
                 ReadingPlate(shape: DesktopStyle.surface, active: true).transition(.identity)
             } else {
                 ReadingPlate(shape: DesktopStyle.surface, active: false, seeking: seeking)
@@ -661,12 +682,24 @@ private struct ReadingPanel: View {
 
     private func statusArt(_ narrow: Bool) -> StatusBoxArt {
         let connected = session.phase == .ready && !seeking
-        if firstUse == .idle && invites { return StatusBoxArt(narrow: narrow, wave: true) }
+        if firstUse != nil { return StatusBoxArt(narrow: narrow, muted: seeking, wave: true) }
         return StatusBoxArt(narrow: narrow, muted: seeking, badge: connected ? "checkmark" : nil, connected: connected)
     }
 
+    /// The first-use wording of `status`. Nil leaves the usual one.
+    private var firstPrompt: FirstUsePrompt? {
+        guard firstUse != nil, session.phase == .ready, session.review == nil else { return nil }
+        if seeking { return .seeking }
+        if let message = session.message, !message.isEmpty, viewer.link == .connected {
+            return FirstUsePrompt(message: message)
+        }
+        return invites ? .invitation : nil
+    }
+
     @ViewBuilder private var status: some View {
-        if session.phase == .ready, session.review != nil {
+        if let firstPrompt {
+            FirstUseHint(prompt: firstPrompt)
+        } else if session.phase == .ready, session.review != nil {
             Label("Check the last phrase beside the pill.", systemImage: "questionmark.bubble")
         } else if seeking {
             Label("Face your iPhone", systemImage: "viewfinder")
@@ -693,7 +726,7 @@ private struct ReadingPanel: View {
                     .foregroundStyle(.secondary)
                     .fixedSize()
             case .ready:
-                if firstUse == .idle { FirstUseHint() } else { ready }
+                ready
             case .off, .pairing, .recording, .finishing, .decoding: EmptyView()
             }
         }
@@ -713,14 +746,30 @@ private struct ReadingPanel: View {
     }
 
     private var draft: some View {
-        DraftText(transcript: held ?? session.transcript, limit: draftLimit, memory: memory)
+        let text = held ?? session.transcript
+        let swap: AnyTransition = firstUse == nil ? .identity : .opacity.animation(.easeInOut(duration: 0.2))
+        return DraftText(transcript: text, limit: draftLimit, memory: memory)
+        .overlay(alignment: .leading) {
+            if firstUse != nil && text.isEmpty && session.message == nil {
+                Text(session.phase == .recording ? "Speak silently…" : "One moment…")
+                    .font(DesktopStyle.phrase)
+                    .foregroundStyle(.secondary)
+                    .contentTransition(.opacity)
+                    .animation(.easeInOut(duration: 0.2), value: session.phase == .recording)
+                    .allowsHitTesting(false)
+                    .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(.easeOut(duration: 0.1))))
+            }
+        }
         .padding(.trailing, DesktopStyle.actionWidth + DesktopStyle.actionMargin)
         .overlay(alignment: .trailing) {
-            if session.phase == .recording {
-                ReadingWaveform(viewer: viewer)
-            } else if held == nil {
-                ProgressView("Transcribing").labelsHidden().controlSize(.small)
-                    .frame(width: DesktopStyle.iconSize)
+            ZStack {
+                if session.phase == .recording {
+                    ReadingWaveform(viewer: viewer).transition(swap)
+                } else if held == nil {
+                    ProgressView("Transcribing").labelsHidden().controlSize(.small)
+                        .frame(width: DesktopStyle.iconSize)
+                        .transition(swap)
+                }
             }
         }
     }
