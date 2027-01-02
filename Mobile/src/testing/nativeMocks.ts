@@ -57,7 +57,7 @@ jest.mock('@expo/ui/swift-ui', () => {
   return {
     Host: pass,
     RNHostView: pass,
-    ContextMenu: Object.assign(({ children }: any) => React.createElement(View, { testID: 'native-menu' }, children), { Trigger: pass, Items: pass }),
+    Section: pass,
     Menu: ({ label, children, onPrimaryAction, modifiers }: any) => {
       const find = (key: string) => modifiers.find((m: any) => key in m)?.[key];
       return React.createElement(View, { testID: 'native-menu' },

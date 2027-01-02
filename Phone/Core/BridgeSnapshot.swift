@@ -88,7 +88,13 @@ struct BridgeSnapshot: Codable, Equatable, Sendable {
         var code: String
         var message: String
     }
+    struct SavedMac: Codable, Equatable, Sendable {
+        var id: String
+        var name: String
+    }
     struct Pairing: Codable, Equatable, Sendable {
+        /// Most recent first. The first is the one in use.
+        var macs: [SavedMac] = []
         var remembersMac = false
         var paused = false
         var discovering = false

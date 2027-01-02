@@ -156,11 +156,12 @@ final class RawMac: Sendable {
             try await wait(line) { session.phase == .pairing(prompt.code) }
             return prompt
         }
-        func allow(_ prompt: PairingPrompt) {
-            camera.allowPairing(prompt.request)
+        func allow(_ request: UUID, on camera: Camera) {
+            camera.allowPairing(request)
             if camera.state == .requesting { FaceCapture.current!.authorize(true) }
             FaceCapture.current!.firstFrame()
         }
+        func allow(_ prompt: PairingPrompt) { allow(prompt.request, on: camera) }
 
         let ready = NWEndpoint.service(name: NearbyPairing.pairingServiceName(), type: "_lipsync._tcp", domain: "local.", interface: nil)
         let paired = NWEndpoint.service(name: UUID().uuidString, type: "_lipsync._tcp", domain: "local.", interface: nil)
@@ -331,6 +332,51 @@ final class RawMac: Sendable {
         returning.stop()
         returningPhone.stop()
         print("A pairing from an earlier build reconnected")
+
+        // Several saved Macs, starting from that earlier pairing.
+        let list = SavedMacs(storage: SavedMacsMemory(), earlier: oldPhone)
+        let several = Camera(pairingStore: list, limiter: phoneLimit)
+        defer { several.stop() }
+        precondition(several.savedMacs.map(\.name) == ["Mac"] && oldPhone.load() == nil)
+        let first = several.savedMacs[0].id
+        try await Task.sleep(for: .milliseconds(300))
+        let nextStore = TestPairingStore()
+        let nextSession = ReadingSession(pairingStore: nextStore)
+        nextSession.pairingLimiter = macLimit
+        let nextMac = Viewer(reading: nextSession, defaults: defaults, findsNearby: true)
+        defer { nextMac.stop() }
+        nextMac.launch()
+        nextMac.presentSetup()
+        nextMac.connect()
+        nextSession.macIdentity = MacIdentity(name: "Desk Mac")
+        several.discoverMac()
+        try await wait { several.prompt != nil }
+        precondition(!several.replaces("Desk Mac"))
+        allow(several.prompt!.request, on: several)
+        try await wait { several.paired && nextSession.phase == .ready }
+        precondition(several.savedMacs.map(\.name) == ["Desk Mac", "Mac"])
+        let desk = several.savedMacs[0].id
+        precondition((try? list.load()) == nextStore.load())
+
+        nextMac.stop()
+        try await wait { !several.paired }
+        try await Task.sleep(for: .milliseconds(300))
+        returning.launch()
+        precondition(several.connect(to: first))
+        try await wait { several.paired && returning.reading.phase == .ready }
+        precondition(several.savedMacs.first?.id == first)
+        several.forgetMac(desk)
+        precondition(several.paired && several.savedMacs.map(\.id) == [first])
+        try list.save(Data(repeating: 9, count: 32), name: "Spare")
+        try list.save(Data(repeating: 8, count: 32), name: "Spare")
+        precondition((try? list.all().count) == 2)
+        _ = several.connect(to: try list.all()[1].id)
+        several.forgetMac()
+        precondition(several.canResumeSavedMac && several.savedMacs.map(\.id) == [first])
+        several.forgetMac()
+        precondition(!several.remembersMac && several.savedMacs.isEmpty)
+        returning.stop()
+        print("Several saved Macs were kept, switched and forgotten one at a time")
 
         let tight = PairingLimiter(limit: 1)
         let limited = ReadingSession(pairingStore: TestPairingStore())

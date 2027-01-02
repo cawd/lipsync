@@ -1,6 +1,6 @@
 {
   "runtime": 1,
-  "fingerprint": "4be9e36574cbdccf7a181b9f9846ec9028b0c600ebd867233890676f6a587d78",
+  "fingerprint": "5604abe906a037d42d9bc26045aeb2df5444ac929356bada826b36d795e26853",
   "keys": {
     "release": "07e1a2cbb83e6b33",
     "lab": "19dcebb1aa6319a9"
@@ -13,21 +13,25 @@
     {
       "fingerprint": "f9460175636280956d5d4a773c99625ff87e014ddf7af08e2114136c0eed509c",
       "reason": "Adds getTouch for drawing press intensity and keeps haptic generators ready; JavaScript checks core.touch and estimates intensity on earlier builds"
+    },
+    {
+      "fingerprint": "4be9e36574cbdccf7a181b9f9846ec9028b0c600ebd867233890676f6a587d78",
+      "reason": "Adds saved Macs with connectMac and forgetSavedMac; JavaScript falls back to one Mac on earlier builds"
     }
   ],
   "sources": {
     "expoAutolinkingConfig:ios": "108ebd71ef",
     "expoConfig": "fe3bb410b0",
     "Mobile/modules/lipsync/expo-module.config.json": "4490c3b305",
-    "Mobile/modules/lipsync/ios/Core/ConsentScreen.swift": "ae15de9a29",
-    "Mobile/modules/lipsync/ios/Core/CoreController.swift": "e992d1e62e",
+    "Mobile/modules/lipsync/ios/Core/ConsentScreen.swift": "76e3bbd411",
+    "Mobile/modules/lipsync/ios/Core/CoreController.swift": "3d82efb5c1",
     "Mobile/modules/lipsync/ios/Core/Egress.swift": "02cbe4201a",
     "Mobile/modules/lipsync/ios/Core/Haptics.swift": "8f3c23fdb2",
     "Mobile/modules/lipsync/ios/Core/LSEgressHooks.h": "9d9e4e6fab",
     "Mobile/modules/lipsync/ios/Core/LSEgressHooks.m": "bab884957b",
     "Mobile/modules/lipsync/ios/Core/LipSyncAppDelegate.swift": "474f1b7f61",
-    "Mobile/modules/lipsync/ios/Core/LipSyncCore.swift": "88e2ca4266",
-    "Mobile/modules/lipsync/ios/Core/LipSyncModule.swift": "3384a49902",
+    "Mobile/modules/lipsync/ios/Core/LipSyncCore.swift": "9490752194",
+    "Mobile/modules/lipsync/ios/Core/LipSyncModule.swift": "d9ee31f855",
     "Mobile/modules/lipsync/ios/Core/TouchObserver.swift": "5b196bfc8a",
     "Mobile/modules/lipsync/ios/Data/DataBridge.swift": "92e7020fbf",
     "Mobile/modules/lipsync/ios/Data/DataHub.swift": "268ed66477",
@@ -41,16 +45,16 @@
     "Mobile/modules/lipsync/ios/Updates/UpdatesFallbackScreen.swift": "02ad08f761",
     "Mobile/patches/expo-updates+58.0.25.patch": "d128d06997",
     "Mobile/scripts/prepare-native.sh": "a2f29e302f",
-    "Phone/Camera.swift": "b3f17e0062",
-    "Phone/Core/BridgeContract.swift": "c927dbd287",
+    "Phone/Camera.swift": "fa60fdc5e8",
+    "Phone/Core/BridgeContract.swift": "077ea0b08b",
     "Phone/Core/BridgeDisclosure.swift": "3e59b97644",
     "Phone/Core/BridgeEgress.swift": "71fa38c358",
     "Phone/Core/BridgeGate.swift": "a8e57f49ba",
-    "Phone/Core/BridgeSnapshot.swift": "6cbf8e0a79",
+    "Phone/Core/BridgeSnapshot.swift": "655d2f0c33",
     "Phone/Core/ChannelInbox.swift": "1ad64e95e7",
     "Phone/Core/ChannelMotion.swift": "9a2be205fe",
     "Phone/FaceCapture.swift": "92fe720093",
-    "Phone/PhoneStream.swift": "c0bf449ca9",
+    "Phone/PhoneStream.swift": "dc4cbec164",
     "Phone/ReadingTouch.swift": "74f59c417d",
     "Phone/SignalSwarm.swift": "a83f279cb6",
     "Shared/DepthFit.swift": "532f6b5483",
@@ -67,7 +71,7 @@
     "Shared/NearbyPairing.swift": "1539148bf4",
     "Shared/OpticalFit.swift": "83208caa23",
     "Shared/OralFit.swift": "4bde0bf2ca",
-    "Shared/PairingStore.swift": "bf25d091bc",
+    "Shared/PairingStore.swift": "81379e9ffe",
     "Shared/ReadingWire.swift": "672d843b7d",
     "Shared/SensorProjection.swift": "d34fe54d96",
     "Shared/SurfaceFit.swift": "b08fcabb9d",

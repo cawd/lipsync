@@ -1203,8 +1203,9 @@ final class PhoneStream: Sendable {
 
     private func saveApprovedPair() {
         guard let pairingStore else { return }
-        if let credential = session.withLock({ $0.channel?.approvedCredential }) {
-            do { try pairingStore.save(credential) }
+        let (approved, name) = session.withLock { ($0.channel?.approvedCredential, $0.prompt?.macName) }
+        if let credential = approved {
+            do { try pairingStore.save(credential, name: name) }
             catch { onStorageError(); return }
             #if APPCLIP
             if pairingStore is PairingKeychain && !Self.previewWireless { Self.forgetPreview() }

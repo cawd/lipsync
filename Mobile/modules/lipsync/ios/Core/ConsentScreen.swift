@@ -15,7 +15,7 @@ final class ConsentCoordinator {
         guard let prompt, let scene = CoreController.keyWindow()?.windowScene else { return }
         let id = prompt.request
         let screen = ConsentScreen(
-            prompt: prompt, replaces: camera.remembersMac,
+            prompt: prompt, replaces: camera.replaces(prompt.macName),
             allow: { _ = CoreController.shared.approve(id) },
             decline: { _ = CoreController.shared.decline(id.uuidString) },
             cancel: { _ = CoreController.shared.disconnect() })
