@@ -148,10 +148,18 @@ describe('controls', () => {
 
   it('forgets one saved Mac and keeps the rest', async () => {
     const { commands } = await show('several-paused');
-    await fireEvent.press(screen.getAllByRole('menuitem', { name: 'Forget Mac' })[1]);
+    await fireEvent.press(byId('forget-mac-2'));
     expect(commands()).toEqual(['forgetSavedMac mac-2']);
     expect(screen.queryByText('Mac Studio')).toBeNull();
     expect(screen.getByText('iMac')).toBeTruthy();
+  });
+
+  it('forgets a saved Mac through its accessibility action', async () => {
+    const { commands } = await show('several-paused');
+    const row = screen.getByRole('button', { name: 'Connect to iMac' });
+    expect(row.props.accessibilityActions).toEqual([{ name: 'forget', label: 'Forget Mac' }]);
+    await fireEvent(row, 'accessibilityAction', { nativeEvent: { actionName: 'forget' } });
+    expect(commands()).toEqual(['forgetSavedMac mac-3']);
   });
 
   it('fixes the header title at the width measured outside the menu', async () => {

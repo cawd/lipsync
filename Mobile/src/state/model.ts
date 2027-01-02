@@ -16,14 +16,14 @@ export interface Action {
   checked?: boolean;
 }
 
-export interface MacRow { id: string; name: string; connect: Action; options: Action[] }
+export interface MacRow { id: string; name: string; connect: Action; forget: Action }
 
 export type Control =
   | { kind: 'text'; text: string }
   | { kind: 'spinner' }
   | { kind: 'primary'; action: Action }
   | { kind: 'plain'; action: Action }
-  | { kind: 'macs'; rows: MacRow[] }
+  | { kind: 'macs'; rows: MacRow[]; add: Action }
   | { kind: 'paired'; name: string; code: string };
 
 export interface Header {
@@ -189,8 +189,8 @@ function streamControls(s: Snapshot): Control[] {
 
 export function controls(s: Snapshot, appName: string): Control[] {
   if (s.pairing.canResumeSavedMac) {
-    const rows = savedMacs(s).map((mac) => ({ id: mac.id, name: mac.name, connect: connectTo(mac), options: [forget(mac)] }));
-    return [{ kind: 'macs', rows }, { kind: 'plain', action: add(s) }];
+    const rows = savedMacs(s).map((mac) => ({ id: mac.id, name: mac.name, connect: connectTo(mac), forget: forget(mac) }));
+    return [{ kind: 'macs', rows, add: add(s) }];
   }
   if (connecting(s)) {
     const [current] = savedMacs(s);

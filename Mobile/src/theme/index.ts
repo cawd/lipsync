@@ -43,7 +43,9 @@ export interface Palette {
   buttonGlass: boolean;
   buttonGlassTint: string | undefined;
   surface: string;
+  pressed: string;
   separator: string;
+  destructive: string;
   /** The reading light. The last field stop matches `background`. */
   field: GradientStop[];
   glint: GradientStop[];
@@ -75,7 +77,9 @@ export const palettes: Record<Scheme, Palette> = {
     buttonText: white,
     buttonFill: 'rgba(255, 255, 255, 0.18)',
     buttonGlass: true,
-    surface: 'rgba(255, 255, 255, 0.1)',
+    surface: '#1C1C1E',
+    pressed: 'rgba(255, 255, 255, 0.1)',
+    destructive: '#FF453A',
     separator: 'rgba(255, 255, 255, 0.14)',
     buttonGlassTint: undefined,
     field: [
@@ -106,7 +110,9 @@ export const palettes: Record<Scheme, Palette> = {
     buttonText: white,
     buttonFill: ink,
     buttonGlass: false,
-    surface: 'rgba(0, 0, 0, 0.05)',
+    surface: '#F2F2F7',
+    pressed: 'rgba(0, 0, 0, 0.07)',
+    destructive: '#FF3B30',
     separator: 'rgba(0, 0, 0, 0.1)',
     buttonGlassTint: undefined,
     field: [
@@ -149,7 +155,7 @@ export const theme = {
 
   symbols: {
     mac: { name: 'sf:laptopcomputer', weight: 'medium', width: 1.55, height: 1.0 },
-    more: { name: 'sf:ellipsis', weight: 'semibold', width: 1.2, height: 0.5, size: 16 },
+    add: { name: 'sf:plus', weight: 'medium', width: 1.55, height: 1.0 },
     menu: { name: 'sf:chevron.down', weight: 'semibold', width: 1.05, height: 0.7, size: 12 },
     privacy: { name: 'sf:lock.fill', weight: 'regular', width: 0.9, height: 1.15 },
     slideUp: { name: 'sf:chevron.up', weight: 'semibold', width: 1.1, height: 0.7 },
@@ -201,7 +207,11 @@ export const theme = {
     plainPressedOpacity: 0.4,
   },
 
-  macs: { rowHeight: 52, radius: 18, padding: 16, gap: 12, visible: 4 },
+  macs: {
+    rowHeight: 54, radius: 20, padding: 18, gap: 12, visible: 4,
+    /** Width of the revealed action, drag before a swipe starts, and share of the row for a full swipe. */
+    action: 88, slop: 10, full: 0.6, settle: 280,
+  },
 
   privacy: { padding: 20, iconGap: 8.5 },
 
