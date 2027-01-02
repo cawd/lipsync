@@ -17,8 +17,8 @@ build session Shared/FaceFrame.swift Shared/ReadingWire.swift Shared/PairingStor
 build reader Shared/ReadingWire.swift Mac/ReaderProcess.swift Mac/SelfImprovement.swift \
     Tools/ReaderLearningCheck.swift
 build preferences Mac/LipPreferences.swift Mac/HoldShortcut.swift Tools/PreferencesCheck.swift
-build prompt Mac/CorrectionPromptModel.swift Mac/IndicatorPlacement.swift Tools/CorrectionPromptCheck.swift
-build indicator Mac/IndicatorPlacement.swift Mac/IndicatorPresence.swift Tools/IndicatorPlacementCheck.swift
+build prompt Mac/CorrectionPromptModel.swift Mac/IndicatorPlacement.swift Mac/IndicatorPresence.swift Mac/IndicatorDisplay.swift Tools/CorrectionPromptCheck.swift
+build indicator Mac/IndicatorPlacement.swift Mac/IndicatorPresence.swift Mac/IndicatorDisplay.swift Tools/IndicatorPlacementCheck.swift
 build typed Mac/TypedText.swift Tools/TypedTextCheck.swift
 build cursor Mac/TypedText.swift Mac/SelfImprovement.swift Mac/CursorInsertion.swift Tools/CursorInsertionCheck.swift
 build dock Mac/SettingsDock.swift Tools/SettingsDockCheck.swift
