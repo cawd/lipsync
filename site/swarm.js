@@ -1,5 +1,5 @@
 // A light canvas version of the particle wave in Mac/PillSwarmRenderer.swift,
-// in its colors for a white pill.
+// in its colors for a light background.
 
 (function () {
   const { sin, cos, exp, sqrt, abs, min, max, floor, round } = Math;
@@ -40,7 +40,6 @@
         const n1 = hash(i, r), n2 = hash(r + 7, i);
         let y = env * ((0.185 + 0.18 * a + 0.025 * live) * v + (0.068 + 0.345 * a) * sin(crest) + (0.026 + 0.087 * a) * cos(curl));
         y += bell(1.25 * x) * lift + 0.034 * sin(5.4 * x - 0.73 * phase) * bell(0.74 * x) + (0.005 + 0.04 * v * v) * sin(t + 6.28 * n1) * env;
-        if (o.pill) y *= 1.95 / (1 + 0.93 * abs(y));
         const focus = (0.52 + 0.48 * cos(3.2 * x - 1.87 * v - 0.95 * phase)) * 0.51 + (0.5 + 0.5 * cos(crest + 0.36 * sin(curl))) * 0.49;
         const hue = round((0.5 + 0.5 * sin(1.7 * x - 2.7 * v - 0.83 * phase)) * 5);
         const warm = sin(2.5 * x + 2.8 * v + 0.52 * phase) > 0.8 ? 1 : 0;
@@ -68,28 +67,12 @@
   }
 
   // The caller drives the motion, so any moment can be drawn on its own.
-  function add(canvas) {
-    const w = 94, h = 28, k = 4;
-    canvas.width = w * k; canvas.height = h * k;
-    const g = canvas.getContext('2d');
-    g.setTransform(k, 0, 0, k, 0, 0);
-    const o = { ex: 1.6, ey: 1.45, rows: 7, sp: 0.045, dot: 1, alpha: 0.85, pill: true, m: { t: 3.2, ...REST, live: 0 } };
-    return {
-      draw(t, live) {
-        // Gentle, syllable-like movement.
-        const syl = 0.5 + 0.5 * sin(t * 7.1) * sin(t * 2.3 + 1);
-        Object.assign(o.m, { t: 3.2 + t * 0.8, live, a: REST.a + (0.12 + 0.14 * syl) * live, open: REST.open + (0.02 + 0.14 * syl) * live });
-        g.clearRect(0, 0, w, h); wave(g, w, h, o);
-      },
-    };
-  }
-
   // The wider, flatter wave on the iPhone's reading screen.
   function screen(canvas, w, h, k) {
     canvas.width = Math.round(w * k); canvas.height = Math.round(h * k);
     const g = canvas.getContext('2d');
     g.setTransform(k, 0, 0, k, 0, 0);
-    const o = { ex: 1.6, ey: 1.9, rows: 13, sp: 0.022, dot: 1.7, alpha: 0.9, pill: false, m: { t: 3.2, ...REST, live: 0 } };
+    const o = { ex: 1.6, ey: 1.9, rows: 13, sp: 0.022, dot: 1.7, alpha: 0.9, m: { t: 3.2, ...REST, live: 0 } };
     return {
       draw(t, live) {
         const syl = 0.5 + 0.5 * sin(t * 7.1) * sin(t * 2.3 + 1);
@@ -99,5 +82,5 @@
     };
   }
 
-  window.Swarm = { add, screen };
+  window.Swarm = { screen };
 })();

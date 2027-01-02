@@ -33,29 +33,42 @@
 
   <section class="stage" id="stage" aria-label="How LipSync works">
     <canvas id="light" aria-hidden="true"></canvas>
-    <p class="sr">You hold your iPhone screen and mouth a phrase. Its camera reads your lips and the words appear on the iPhone. When you let go, LipSync types the same words into the text field on your Mac.</p>
+    <p class="sr">You hold your iPhone screen and mouth a phrase. Its camera reads your lips and the words appear on the iPhone. The same words appear in LipSync on your Mac and move into History when you let go.</p>
     <div class="scene app" id="scene" aria-hidden="true">
       <div class="world" id="world">
       <div class="cam" id="cam">
         <div class="shell" id="shell">
-          <div class="agent">
-            <div class="bar"><div class="lights"><i></i><i></i><i></i></div><span>storefront</span><code>main</code></div>
-            <div class="chat">
-              <p class="reply earlier">The cart page is ready for review.</p>
-              <p class="me">why is the build failing on main</p>
-              <p class="step"><svg viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7"/></svg>Edited <code>src/cart/total.ts</code></p>
-              <p class="reply">Fixed the empty cart case. The build passes.</p>
-            </div>
-            <div class="composer">
-              <i class="ring"></i>
-              <div class="field" id="field"><span class="ghost" id="ghost">Ask the agent</span><span id="typed"></span><i class="caret" id="caret"></i></div>
-              <div class="tools"><span class="mode">Agent</span><span class="send" id="send"><svg viewBox="0 0 16 16"><path d="M8 13V3.5M4 7.5l4-4 4 4"/></svg></span></div>
+          <div class="side" id="side">
+            <p class="on"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5"/><path d="M8 4.5V8l2.5 1.6"/></svg>History</p>
+            <p><svg viewBox="0 0 16 16"><path d="M6 6h4v4H6zM6 6V4.3A1.7 1.7 0 1 0 4.3 6zm4 0h1.7A1.7 1.7 0 1 0 10 4.3zm0 4v1.7a1.7 1.7 0 1 0 1.7-1.7zM6 10H4.3A1.7 1.7 0 1 0 6 11.7z"/></svg>Shortcuts</p>
+            <p><svg viewBox="0 0 16 16"><path d="M1 6.2 8 3l7 3.2L8 9.4zM4 7.8v3.4c1.2 1.3 2.5 1.8 4 1.8s2.8-.5 4-1.8V7.8M15 6.2v4"/></svg>Learning</p>
+          </div>
+          <div class="chrome"><div class="lights"><i></i><i></i><i></i></div><svg viewBox="0 0 18 14"><rect x="1" y="1" width="16" height="12" rx="2.5"/><path d="M6.5 1v12"/></svg></div>
+          <div class="detail" id="detail">
+            <i class="conn"></i>
+            <div class="work">
+              <div class="rows" id="rows"></div>
+              <div class="row fresh" id="fresh"><i class="fill on" id="lift"></i><span id="fresh-text"></span><time id="fresh-time">9:41 AM</time></div>
+              <div class="plate" id="plate">
+                <i class="fill"></i><i class="fill on" id="fill-on"></i>
+                <div class="idle-box" id="idle-box">
+                  <div class="lead"><div class="phone mini"><div class="glass"><img src="icon.svg" alt=""></div></div><i class="ok"><svg viewBox="0 0 16 16"><path d="m4 8.5 2.8 2.8L12 5.5"/></svg></i></div>
+                  <p class="say"><span>Hold</span><kbd><svg viewBox="0 0 16 16"><path d="m3.5 10 4.5-5 4.5 5"/></svg><svg viewBox="0 0 16 16"><path d="M2 4.5h3.8l4.4 7H14M10.5 4.5H14"/></svg>Space</kbd><span>or iPhone to read</span></p>
+                </div>
+                <div class="live" id="live">
+                  <span class="hinting" id="hinting">Speak silently…</span>
+                  <p id="draft"></p>
+                  <span class="bars" id="bars"><i></i><i></i><i></i><i></i><i></i></span>
+                  <svg class="spin" id="spin" viewBox="-8 -8 16 16"></svg>
+                </div>
+              </div>
             </div>
           </div>
         </div>
-        <div class="device" id="device">
-          <i class="cast"></i>
-          <div class="body" id="body"></div>
+      </div>
+      </div>
+      <div class="lens" id="lens"></div>
+      <div class="device" id="device">
           <div class="phone" id="phone"><i class="keys-l"></i><i class="keys-r"></i><div class="glass"><div class="screen" id="screen">
             <canvas id="touch-art"></canvas>
             <canvas id="wave"></canvas>
@@ -68,12 +81,8 @@
               <span id="g-done">Transcribing…</span>
             </div>
           </div><i class="island"></i><i class="lens-dot"></i></div></div>
-        </div>
+        
       </div>
-      </div>
-      <div class="lens" id="lens"></div>
-      <div class="steps" id="steps"><p>Your iPhone reads your lips.</p><p>Your Mac types it.</p></div>
-      <div class="hud" id="hud"><span class="pill" id="pill"><canvas></canvas></span></div>
     </div>
     <button class="pause" id="pause" aria-label="Pause animation"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="p" d="M5.5 4v8M10.5 4v8"/><path class="g" d="M5.5 3.8v8.4L12 8z"/></svg></button>
     <div class="pick" id="pick" role="group" aria-label="Choose a step" hidden>
