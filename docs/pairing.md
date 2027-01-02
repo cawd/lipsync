@@ -13,6 +13,8 @@ The Mac and the full iPhone app find each other over Bonjour. Both screens show 
 
 To pair again later, choose **Pair Again** on the Mac while it waits for the saved iPhone, or **iPhone Setup** from the connected indicator.
 
+After **Pair Again**, the Mac also accepts its saved iPhone. An iPhone that still has this Mac selected reconnects without a new code. To pair an iPhone that is waiting for a different Mac, tap **Add Mac** on the iPhone. **iPhone Setup** and **Pair Another iPhone** look only for a new pairing.
+
 The QR code only leads to the install page and carries no secret.
 
 ## Handshake
@@ -32,13 +34,13 @@ The QR code only leads to the install page and carries no secret.
 - Because the Mac no longer asks, any device nearby that completes the exchange while setup is open can pair. The user checks the digits on the iPhone, and **Not This iPhone** or **Cancel** on the Mac turns a device away.
 - Steps 5 and 6 are valid in either order, so this works with earlier builds. An earlier Mac still asks for **Pair**.
 - The hello is the same 35 bytes used for reconnection. Both hellos must offer protocol negotiation.
-- There is no fallback. The older comparison exchange and reconnection messages are refused while pairing.
+- There is no fallback. The older comparison exchange and reconnection messages are refused on a pairing connection.
 - Each device allows 10 attempts in 15 minutes. The count survives relaunching and clears after a successful pairing.
 - `LSPairEnd1` reports a cancel, timeout, refusal or denied camera. After step 4 it is authenticated.
 
 ## Several devices
 
-An iPhone waiting to pair advertises a name starting with `pair-`. A Mac in setup connects only to those, and a Mac reconnecting skips them. An iPhone talks to one Mac at a time and tells others it is busy. **Not My Mac** and **Not This iPhone** skip that device until the user starts over.
+An iPhone waiting to pair advertises a name starting with `pair-`. A Mac in setup connects to those first, and a Mac reconnecting skips them. After **Pair Again**, the Mac also tries other iPhones with its saved credential, at most twice per advertised name. Those connections accept only the reconnection exchange and give way to an iPhone waiting to pair. An iPhone talks to one Mac at a time and tells others it is busy. **Not My Mac** and **Not This iPhone** skip that device until the user starts over.
 
 ## Several saved Macs
 
