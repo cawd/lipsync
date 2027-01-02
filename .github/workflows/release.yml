@@ -1,29 +1,8 @@
 name: Release
 
-# Signs, notarizes and publishes the Mac app. See docs/releasing.md.
-# Tags start nothing, so releases published from a Mac are unaffected.
+# Signs, notarizes and publishes the Mac app on request (scripts/ship).
+# Pushes and tags start nothing. See docs/releasing.md.
 on:
-  push:
-    branches: [main]
-    # paths: begin (generated from Config/platforms.json by scripts/lib/platforms.py sync)
-    paths:
-      - "Mac/**"
-      - "Engine/**"
-      - "Config/Mac*"
-      - "Config/Entitlements/**"
-      - "Config/dmg/**"
-      - "LipSync.xcodeproj/**"
-      - "!LipSync.xcodeproj/xcshareddata/xcschemes/LipSync Phone*"
-      - "!LipSync.xcodeproj/xcshareddata/xcschemes/LipSync Clip*"
-      - "Shared/**"
-      - "Config/release.env"
-      - "!Engine/test_*.py"
-      - "!Engine/**/*.md"
-      - "!Config/dmg/background.html"
-      - "!Config/dmg/render.mjs"
-      - "scripts/release"
-      - "scripts/lib/lipsync_build.py"
-    # paths: end
   workflow_dispatch:
     inputs:
       mode:
@@ -44,16 +23,11 @@ on:
         description: Release notes, separated by " | " (optional, generated when empty)
         type: string
         default: ""
-      handoff:
-        description: Internal. Set when a run restarts itself on a newer main.
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
-# One release at a time. A newer waiting run replaces an older one, and its
-# notes cover everything since the last release.
+# One release at a time. Notes cover everything since the last release.
 concurrency:
   group: mac-release
   cancel-in-progress: false
@@ -68,22 +42,18 @@ env:
 jobs:
   plan:
     name: Plan release
-    # scripts/setup-ci sets this to on once a signed rehearsal has passed.
-    if: >-
-      github.repository == 'cawd/lipsync' && (
-        github.event_name == 'workflow_dispatch' || vars.LIPSYNC_CI_RELEASE == 'on')
+    if: github.repository == 'cawd/lipsync'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
       pull-requests: read
-      actions: write
     outputs:
-      go: ${{ steps.plan.outputs.go }}
       mode: ${{ steps.plan.outputs.mode }}
       version: ${{ steps.plan.outputs.version }}
       commit: ${{ steps.plan.outputs.commit }}
     steps:
+      # scripts/setup-ci sets this to on once a signed rehearsal has passed.
       - name: Require setup
         if: >-
           vars.LIPSYNC_CI_RELEASE != 'on' && vars.LIPSYNC_CI_RELEASE != 'paused' &&
@@ -100,31 +70,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/lib/ci_release.py plan --notes "$RUNNER_TEMP/notes.md"
-      - if: steps.plan.outputs.go == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-notes
           path: ${{ runner.temp }}/notes.md
           retention-days: 7
           overwrite: true
-      - if: steps.plan.outputs.go == 'true'
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.14.0"
-      - if: steps.plan.outputs.go == 'true'
-        run: scripts/check
+      - run: scripts/check
 
   release:
     name: Build and publish ${{ needs.plan.outputs.version }}
     needs: plan
-    if: needs.plan.outputs.go == 'true'
     runs-on: ${{ vars.LIPSYNC_MAC_RUNNER || 'xcode-27' }}
     timeout-minutes: 120
     # GitHub lets only main use this environment.
     environment: release
     permissions:
       contents: write
-      actions: write
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       MODE: ${{ needs.plan.outputs.mode }}
@@ -149,10 +114,7 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
-          AUTO: ${{ github.event_name == 'push' }}
-        run: |
-          if [ "$AUTO" = true ]; then /usr/bin/python3 scripts/lib/preflight.py release --soft
-          else /usr/bin/python3 scripts/lib/preflight.py release; fi
+        run: /usr/bin/python3 scripts/lib/preflight.py release
       - if: env.MODE == 'dry-run' || steps.secrets.outputs.ready == 'true'
         uses: ./.github/actions/setup-mac
         with:

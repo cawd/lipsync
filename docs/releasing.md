@@ -6,7 +6,7 @@ The Mac app ships in two channels that install side by side.
 | --- | --- | --- |
 | Channel | `lab` | `release` |
 | Bundle ID | `<prefix>.lipsync.viewer.lab` | `<prefix>.lipsync.viewer` |
-| Built by | `scripts/lab`, or CI nightly | CI on every merge to `main` |
+| Built by | `scripts/lab`, or CI nightly | CI, on request with `scripts/ship` |
 | History and corrections | `~/Library/Application Support/LipSync Lab` | `~/Library/Application Support/LipSync` |
 | Update feed | `releases/download/lab/appcast.xml` | `releases/latest/download/appcast.xml` |
 
@@ -37,7 +37,7 @@ The script compiles the app, bundles the Python and MLX engine, signs everything
 | --- | --- | --- |
 | `ci.yml` | Every branch push, and pull requests from forks | Linux |
 | `preview.yml` | On request: pull requests labeled `preview`, and manual runs | macOS |
-| `release.yml` | Pushes to `main` that touch the desktop app; manual runs | Linux, then macOS |
+| `release.yml` | On request: `scripts/ship` or a manual run | Linux, then macOS |
 | `mac.yml` | Nightly when `main` has changed; manual runs | macOS |
 | `ota.yml` | Manual runs; optionally pushes to `main` that touch the iPhone app ([ota.md](ota.md)) | Linux |
 
@@ -47,14 +47,14 @@ The script compiles the app, bundles the Python and MLX engine, signs everything
 
 `Config/platforms.json` says where each path ships.
 
-| Owner | Paths | Triggers |
+| Owner | Paths | Counts toward |
 | --- | --- | --- |
 | `desktop` | `Mac/`, `Engine/`, `Config/Mac*`, `Config/Entitlements/`, `Config/dmg/`, `LipSync.xcodeproj/`, `scripts/release`, `scripts/lib/lipsync_build.py` | Mac release |
 | `ios` | `Mobile/`, `Phone/`, `Config/Phone*`, `Config/Clip*` and the other iPhone config | iPhone update, when automatic updates are on |
 | `shared` | `Shared/`, `Config/release.env` | Both |
 | `none` | Tests, docs, `site/`, `Tools/`, workflows and other scripts | Neither |
 
-The later rule wins. The `paths:` filters in the workflows are generated from this file. After editing it, run `python3 scripts/lib/platforms.py sync`. `python3 scripts/lib/platforms.py of PATH` shows an owner.
+The later rule wins. Mac release notes and the `paths:` filter in `ota.yml` follow this file. After editing it, run `python3 scripts/lib/platforms.py sync`. `python3 scripts/lib/platforms.py of PATH` shows an owner.
 
 `scripts/check` fails when a file has no owner, when the filters are stale, or when one app builds a file that belongs only to the other. Put code both apps use in `Shared/`.
 
@@ -83,7 +83,7 @@ These repository variables adjust CI:
 
 | Variable | Effect |
 | --- | --- |
-| `LIPSYNC_CI_RELEASE` | `on` enables automatic releases. `paused` stops them and keeps manual runs. `pending` allows only rehearsals. Unset means CI releases are off. |
+| `LIPSYNC_CI_RELEASE` | `on` allows releases. `pending` allows only rehearsals. `paused` stops optional automatic iPhone and lab publishing. Unset means CI releases are off. |
 | `LIPSYNC_OTA_AUTO` | `release` or `lab` publishes an iPhone update on every relevant push to `main`. Off when unset ([details](ota.md#continuous-integration)). |
 | `LIPSYNC_NIGHTLY=false` | Turn off the nightly Mac build |
 | `LIPSYNC_PUBLISH_LAB=true` | Sign, notarize and publish nightly builds to the lab feed |
@@ -92,7 +92,7 @@ These repository variables adjust CI:
 
 ## One-time release setup
 
-Until this is done, pushes skip automatic releases and releases from your own Mac work as before.
+Until this is done, release from your own Mac as before.
 
 Create an App Store Connect API team key with the Developer role (**Users and Access → Integrations**), download it to `~/Downloads`, then run this on the Mac that holds the signing keys:
 
@@ -100,7 +100,7 @@ Create an App Store Connect API team key with the Developer role (**Users and Ac
 scripts/setup-ci
 ```
 
-It checks every key, then protects `main`, creates the `release` environment and the `preview` label, uploads the secrets without printing them and waits for a signed rehearsal, which takes about 15 minutes. Automatic releases turn on only if it passes. Run it again at any time. Replacing Mac signing secrets requires another rehearsal. `--replace` uploads everything again, `--p12` takes an exported certificate, `--apple-id` notarizes with an app-specific password, and `--skip-ota` leaves iPhone updates local.
+It checks every key, then protects `main`, creates the `release` environment and the `preview` label, uploads the secrets without printing them and waits for a signed rehearsal, which takes about 15 minutes. Releases are allowed only if it passes. Run it again at any time. Replacing Mac signing secrets requires another rehearsal. `--replace` uploads everything again, `--p12` takes an exported certificate, `--apple-id` notarizes with an app-specific password, and `--skip-ota` leaves iPhone updates local.
 
 | Secret in `release` | Source |
 | --- | --- |
@@ -111,12 +111,12 @@ It checks every key, then protects `main`, creates the `release` environment and
 
 ### Who can release
 
-Releases need no approval, so whoever can change `main` can ship.
+Releases need no further approval, and code on `main` runs beside the signing keys.
 
 - `LIPSYNC_RELEASERS` in `Config/release.env` lists the GitHub accounts. Rerun `scripts/setup-ci` after changing it.
 - A ruleset lets only those accounts update `main`. Nobody can force-push or delete it.
 - The `release` environment holds every signing secret and serves only `main`. No workflow that runs for pull requests reads secrets, and none uses `pull_request_target`.
-- Manual releases and iPhone updates run only for those accounts.
+- Only those accounts can start releases and iPhone updates.
 - Only those accounts can move or delete `v*` tags.
 
 Repository admins can change these rules. Anyone with write access can still edit published release files, though not forge a signed update.
@@ -133,7 +133,13 @@ Set `LIPSYNC_APP_STORE_URL` in `Config/release.env`, or as a repository variable
 
 ## Publish a release
 
-Merging a change to the desktop app publishes it. The workflow then:
+Merging publishes nothing. When you're ready to ship everything merged since the last release, run:
+
+```sh
+scripts/ship
+```
+
+It shows the version and notes and asks once. `--dry-run` only shows them, `--yes` skips the question and `--no-wait` returns right away. It always releases the tip of `main` on GitHub. The workflow then:
 
 1. Chooses the next patch version and writes release notes.
 2. Runs the tests and builds the app.
@@ -143,24 +149,23 @@ Merging a change to the desktop app publishes it. The workflow then:
 6. Signs the `.aar` with the Sparkle key, confirms it matches the public key in the app, and writes `appcast.xml`.
 7. Tags the built commit, uploads everything to a draft release and publishes it as the latest.
 
-One release runs at a time. When several merges land meanwhile, the newest one is released next and covers the others. A run whose commit is already released does nothing.
+One release runs at a time. Changes merged while it runs wait for the next one.
 
-- **Version.** The patch number goes up. Put `[release minor]` or `[release major]` in a pull request title, or raise `LIPSYNC_VERSION` in `Config/release.env`. `[skip release]` in the title or commit message skips that push.
-- **Notes.** One bullet per pull request title since the last release. Titles starting with `chore:`, `ci:`, `test:`, `docs:`, `build:`, `refactor:` or `style:` are left out. For your own wording, add a `## Release notes` heading with bullets such as `- **Faster setup.** Models download sooner.` to the description. An empty section hides the change. `docs/release-notes/X.Y.Z.md` overrides both.
-- **Failures.** Rerun the failed workflow, or merge a fix.
+- **Version.** The patch number goes up. `scripts/ship minor`, `scripts/ship major` or `scripts/ship 2.0.0` choose another. `[release minor]` or `[release major]` in a pull request title, or a higher `LIPSYNC_VERSION` in `Config/release.env`, work too.
+- **Notes.** One bullet for every pull request that changed the desktop app since the last release. `scripts/ship -m "First note | Second note"` or `--notes-file PATH` replaces them. Titles starting with `chore:`, `ci:`, `test:`, `docs:`, `build:`, `refactor:` or `style:` are left out. For your own wording per change, add a `## Release notes` heading with bullets such as `- **Faster setup.** Models download sooner.` to the description. An empty section hides the change. `docs/release-notes/X.Y.Z.md` also overrides generated notes.
+- **Nothing new.** When the desktop app hasn't changed since the last release, name a version to release anyway.
+- **Failures.** Run `scripts/ship` again. This includes the rare case where a workflow file changed on `main` during the build, which stops GitHub from tagging the commit.
 
-To release by hand, open **Actions → Release → Run workflow**, or:
+Without a checkout, open **Actions → Release → Run workflow**, or:
 
 ```sh
-gh workflow run release.yml --ref main                       # next patch version
-gh workflow run release.yml --ref main -f bump=minor -f notes="First note | Second note"
-gh workflow run release.yml --ref main -f mode=rehearse      # sign and notarize, publish nothing
-gh workflow run release.yml --ref main -f mode=dry-run       # unsigned
+gh workflow run release.yml -R cawd/lipsync --ref main
+gh workflow run release.yml -R cawd/lipsync --ref main -f bump=minor -f notes="First note | Second note"
+gh workflow run release.yml -R cawd/lipsync --ref main -f mode=rehearse   # sign and notarize, publish nothing
+gh workflow run release.yml -R cawd/lipsync --ref main -f mode=dry-run    # unsigned
 ```
 
-GitHub doesn't let a workflow tag a commit whose workflow files differ from the tip of `main`. When that happens, the run starts over on the tip.
-
-The stable download link is `https://github.com/cawd/lipsync/releases/latest/download/LipSync.dmg`. A published version is never replaced. To fix a bad release, merge a fix. Debug symbols are kept as a workflow artifact for 30 days.
+The stable download link is `https://github.com/cawd/lipsync/releases/latest/download/LipSync.dmg`. A published version is never replaced. To fix a bad release, merge a fix and release again. Debug symbols are kept as a workflow artifact for 30 days.
 
 `CFBundleVersion` is the Unix time of the build, so it always increases.
 
@@ -178,7 +183,7 @@ iPhone updates use the `ota-release` and `ota-lab` prereleases in this repositor
 
 ### Release from your own Mac
 
-If automatic releases are on, pause them first with `gh variable set LIPSYNC_CI_RELEASE --body paused`.
+Don't do this while a release is running on GitHub.
 
 ```sh
 xcrun notarytool store-credentials lipsync   # once

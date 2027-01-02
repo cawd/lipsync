@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Turn on automatic releases from GitHub Actions.
+"""Set up releases from GitHub Actions.
 
 Run once through scripts/setup-ci on the Mac that holds the signing keys.
 Secrets go to `gh` on standard input and are never printed. Running it again
@@ -383,7 +383,7 @@ def start_rehearsal():
         new = [r["id"] for r in repo_api(runs)["workflow_runs"] if r["id"] not in before]
         if new:
             return max(new)
-    raise Failure("The signed test build did not start. Automatic releases stay off. Run scripts/setup-ci again.")
+    raise Failure("The signed test build did not start. Releases stay off. Run scripts/setup-ci again.")
 
 
 def rehearse():
@@ -391,7 +391,7 @@ def rehearse():
     run_id = start_rehearsal()
     url = f"https://github.com/{REPO}/actions/runs/{run_id}"
     log("Running a signed test build. This takes about 15 minutes and publishes nothing.")
-    print(f"    {url}\n    Leave this open. Automatic releases turn on when it passes.", flush=True)
+    print(f"    {url}\n    Leave this open. Releases turn on when it passes.", flush=True)
     misses = 0
     while True:
         try:
@@ -412,7 +412,7 @@ def rehearse():
                      for job in jobs for step in job.get("steps", []))
     if not passed:
         raise Failure(f"The signed test build did not pass ({state.get('conclusion')}): {url}\n"
-                      "Automatic releases stay off. Fix the problem and run scripts/setup-ci again.")
+                      "Releases stay off. Fix the problem and run scripts/setup-ci again.")
     log("The signed test build passed")
 
 
@@ -429,7 +429,7 @@ def setup(args):
 
     _, people = check_access(releasers(committed))
     if not workflow_ready():
-        raise Failure("The automatic release workflow is not on main yet. Merge it first.")
+        raise Failure("The release workflow is not on main yet. Merge it first.")
     have = stored_secrets()
     values = collect(config, args, have)
     switch = current_switch()
@@ -456,12 +456,8 @@ def setup(args):
     if not proven:
         rehearse()
         set_variable(SWITCH, "on")
-    elif switch == "paused":
-        log("Automatic releases are still paused")
-        print(f"    To resume: gh variable set {SWITCH} -R {REPO} --body on")
-        return
-    log("Automatic releases are on")
-    print(f"    To pause: gh variable set {SWITCH} -R {REPO} --body paused")
+    log("Releases from GitHub Actions are ready")
+    print("    To publish one: scripts/ship")
 
 
 def main(argv=None):

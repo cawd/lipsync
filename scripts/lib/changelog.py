@@ -30,7 +30,7 @@ def sentence(text):
 def clean_title(title):
     title = re.sub(r"\s*\(#\d+\)\s*$", "", title.strip())
     title = re.sub(r"^(feat|fix|perf)(\(.*?\))?!?:\s*", "", title, flags=re.I)
-    title = re.sub(r"\[(skip release|release \w+)\]\s*", "", title, flags=re.I).strip()
+    title = re.sub(r"\[(release \w+)\]\s*", "", title, flags=re.I).strip()
     return sentence(title[:1].upper() + title[1:])
 
 
@@ -55,8 +55,6 @@ def generate(changes):
         else:
             found = ["- " + clean_title(title)] if clean_title(title) else []
         lines += [line for line in found if line not in lines]
-    if len(lines) > 10:
-        lines = lines[:9] + ["- Other small fixes and improvements."]
     return "\n".join(lines) or f"- {FALLBACK}"
 
 

@@ -19,6 +19,7 @@ import lipsync_build as lb  # noqa: E402
 import platforms  # noqa: E402
 import publish  # noqa: E402
 import setup_ci  # noqa: E402
+import ship  # noqa: E402
 
 SIG = base64.b64encode(bytes(64)).decode()
 WORKFLOWS = lb.ROOT / ".github/workflows"
@@ -107,7 +108,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_release_triggers(self):
         head, _ = self.jobs("release.yml")
-        self.assertIn("branches: [main]", head)
+        self.assertNotIn("push:", head)
         self.assertIn("workflow_dispatch:", head)
         self.assertNotIn("tags:", head)
         self.assertIn("cancel-in-progress: false", head)
@@ -236,10 +237,9 @@ class PlanTests(unittest.TestCase):
     def env(self, inputs=None, actor="alice", **extra):
         env = {"GITHUB_REPOSITORY": lb.REPO, "GITHUB_REF": "refs/heads/main", "GITHUB_EVENT_NAME": "push",
                "GITHUB_TRIGGERING_ACTOR": actor}
-        if inputs is not None:
-            event = self.temp / "event.json"
-            event.write_text(json.dumps({"inputs": inputs}))
-            env.update(GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_EVENT_PATH=str(event))
+        event = self.temp / "event.json"
+        event.write_text(json.dumps({"inputs": inputs or {}}))
+        env.update(GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_EVENT_PATH=str(event))
         env.update(extra)
         return env
 
@@ -252,53 +252,91 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(ci.next_version("v1.2.9", "1.0.0", "minor"), "1.3.0")
         self.assertEqual(ci.next_version("v1.2.9", "2.0.0"), "2.0.0")
 
-    def test_push_bumps_and_describes_desktop_changes(self):
+    def test_release_covers_every_desktop_change_since_the_last(self):
         self.commit("Mobile/a.ts", "Phone only")
-        self.assertFalse(self.plan()["go"])
+        with self.assertRaisesRegex(lb.Failure, "Nothing in the desktop app"):
+            self.plan({"mode": "publish", "bump": "patch"})
         self.commit("Shared/B.swift", "Merge pull request #7 from o/b", "Faster pairing")
         self.hub.pulls["7"] = {"title": "Faster pairing", "body": ""}
         head = self.commit("Mac/A.swift", "Calmer pill")
-        result = self.plan()
-        self.assertEqual((result["go"], result["version"], result["commit"], result["mode"]),
-                         (True, "1.2.4", head, "publish"))
+        result = self.plan({"mode": "publish", "bump": "patch"})
+        self.assertEqual((result["version"], result["commit"], result["mode"]), ("1.2.4", head, "publish"))
         self.assertEqual(result["notes"], "- Calmer pill.\n- Faster pairing.")
 
-    def test_skips(self):
-        self.assertIn("already contains", self.plan()["reason"])
-        self.commit("Mac/A.swift", "Tidy [skip release]")
-        self.assertFalse(self.plan()["go"])
+    def test_long_batches_keep_every_note(self):
+        notes = changelog.generate([(f"Change {i}", "") for i in range(60)])
+        self.assertEqual(len(notes.splitlines()), 60)
 
     def test_markers_and_stray_tags(self):
         self.commit("Mac/A.swift", "Big change [release minor]")
         self.git("tag", "v1.3.0", "v1.2.3")
-        self.assertEqual(self.plan()["version"], "1.3.1")
+        self.assertEqual(self.plan({"bump": "patch"})["version"], "1.3.1")
 
     def test_manual(self):
         result = self.plan({"mode": "rehearse", "bump": "minor", "notes": "One | Two"}, actor="bob")
         self.assertEqual((result["mode"], result["version"], result["notes"]), ("rehearse", "1.3.0", "- One\n- Two"))
+        self.assertEqual(self.plan({"mode": "rehearse"})["version"], "1.2.4")
         self.assertEqual(self.plan({"version": "3.0.0"})["version"], "3.0.0")
         with self.assertRaises(lb.Failure):
             self.plan({"version": "1.0.0"})
         with self.assertRaisesRegex(lb.Failure, "may not release"):
             self.plan({}, actor="mallory")
-        with self.assertRaisesRegex(lb.Failure, "may not release"):
-            self.plan({"handoff": "true"}, actor="mallory")
+        with self.assertRaisesRegex(lb.Failure, "only on request"):
+            self.plan({}, GITHUB_EVENT_NAME="push")
         with self.assertRaisesRegex(lb.Failure, "only on main"):
             self.plan({}, GITHUB_REF="refs/heads/dev")
         with self.assertRaises(lb.Failure):
             self.plan(GITHUB_REPOSITORY="fork/lipsync")
 
-    def test_drifted_workflows_hand_off(self):
-        old = self.commit("Mac/A.swift", "Change")
-        self.commit(".github/workflows/ci.yml", "CI")
-        self.git("checkout", "-q", old)
-        with redirect_stderr(io.StringIO()):
-            self.assertFalse(self.plan()["go"])
-        self.assertIn(["workflow", "run", "release.yml", "-R", lb.REPO, "--ref", "main", "-f", "handoff=true"],
-                      self.hub.calls)
-        self.git("checkout", "-q", "main")
-        result = self.plan({"handoff": "true", "mode": "publish", "bump": "patch"}, actor="github-actions[bot]")
-        self.assertEqual(result["notes"], "- Change.")
+    def command(self, *argv, switch="on", user="stockeh", active=False):
+        started = []
+        runs = [{"id": 1, "status": "in_progress" if active else "completed", "html_url": "https://run/1"}]
+
+        def api(path, body=None):
+            if path == "user":
+                return {"login": user}
+            if body:
+                started.append(body)
+                return {"workflow_run_id": 2}
+            return {"workflow_runs": runs}
+
+        def gh(*args, check=True):
+            if args[:2] == ("auth", "status"):
+                return done()
+            if "/actions/variables/" in args[1]:
+                return done(switch)
+            return self.hub(*args, check=check)
+
+        self.git("remote", "remove", "origin", check=False)
+        self.git("remote", "add", "origin", str(self.root))
+        out = io.StringIO()
+        with mock.patch.object(ship, "api", api), mock.patch.object(publish, "gh", gh), \
+                mock.patch.object(ci, "Git", return_value=self.git), \
+                mock.patch.object(ship.shutil, "which", return_value="gh"), \
+                mock.patch.object(sys.stdin, "isatty", return_value=False), \
+                redirect_stdout(out), redirect_stderr(out):
+            code = ship.main(list(argv))
+        return code, out.getvalue(), started
+
+    def test_ship_command(self):
+        code, out, _ = self.command("--yes")
+        self.assertEqual(code, 1)
+        self.assertIn("scripts/ship 1.2.4", out)
+        self.commit("Mac/A.swift", "Calmer pill")
+        code, out, started = self.command("--dry-run")
+        self.assertEqual((code, started), (0, []))
+        self.assertIn("LipSync 1.2.4 (after v1.2.3)\n\n- Calmer pill.", out)
+        self.assertIn("--yes", self.command()[1])
+        code, out, started = self.command("--yes", "--no-wait")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(started, [{"ref": "main", "inputs": {"mode": "publish", "version": "1.2.4"}}])
+        self.assertEqual(self.command("minor", "-y", "--no-wait", "-m", "Hi")[2][0]["inputs"],
+                         {"mode": "publish", "version": "1.3.0", "notes": "Hi"})
+        for extra, message in (({"switch": "pending"}, "setup-ci"), ({"user": "mallory"}, "may not release"),
+                               ({"active": True}, "already running")):
+            code, out, started = self.command("-y", **extra)
+            self.assertEqual((code, started), (1, []))
+            self.assertIn(message, out)
 
     def build(self, version, build):
         folder = self.temp / f"out-{version}"
@@ -314,7 +352,7 @@ class PlanTests(unittest.TestCase):
 
     def ship(self, folder):
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-            ci.ship(folder, self.env(), self.git)
+            ci.ship(folder, self.env(actor="stockeh"), self.git)
 
     def test_publish_pins_the_commit_and_extends_the_changelog(self):
         head = self.commit("Mac/A.swift", "One")
@@ -328,17 +366,12 @@ class PlanTests(unittest.TestCase):
         self.ship(self.build("1.2.5", "11"))
         self.assertEqual([e["version"] for e in self.hub.site["v1.2.5"]["changelog"]], ["1.2.5", "1.2.4"])
 
-    def test_refused_tag_hands_off(self):
+    def test_refused_tag_publishes_nothing(self):
         self.commit("Mac/A.swift", "One")
         self.hub.refuse = True
-        folder = self.build("1.2.4", "10")
-        with self.assertRaises(publish.TagRefused):
-            self.ship(folder)
-        self.commit(".github/workflows/ci.yml", "CI")
-        self.git("checkout", "-q", "HEAD~1")
-        self.ship(folder)
+        with self.assertRaisesRegex(lb.Failure, "scripts/ship again"):
+            self.ship(self.build("1.2.4", "10"))
         self.assertEqual(self.hub.released, ["v1.2.3"])
-        self.assertEqual(self.hub.calls[-1][:2], ["workflow", "run"])
 
 
 class PreviewTests(unittest.TestCase):

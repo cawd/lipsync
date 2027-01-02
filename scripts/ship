@@ -1,0 +1,3 @@
+#!/bin/sh
+# Publish a new Mac release through GitHub Actions. See docs/releasing.md.
+exec /usr/bin/python3 -B "$(dirname "$0")/lib/ship.py" "$@"
