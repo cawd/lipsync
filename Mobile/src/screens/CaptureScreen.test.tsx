@@ -159,7 +159,7 @@ describe('controls', () => {
     const list = within(byId('macs-scroll'));
     expect(list.getAllByRole('button')).toHaveLength(12);
     expect(list.queryByRole('button', { name: 'Add Mac' })).toBeNull();
-    expect(styleOf('macs-scroll').height).toBeLessThan(220);
+    expect(styleOf('macs-scroll').height).toBe(262);
     await press('Connect to Editing Mac');
     expect(commands()).toEqual(['connectMac mac-12']);
   });
@@ -171,6 +171,38 @@ describe('controls', () => {
     await show('many-paused', { env: large });
     expect(byId('layout-scroll')).toBeTruthy();
     expect(maybeId('macs-scroll')).toBeNull();
+  });
+
+  it.each([
+    ['portrait', {}, ['macs-scroll']],
+    ['landscape', { metrics: landscape }, ['macs-scroll', 'wide-controls']],
+    ['large text', { env: large }, ['layout-scroll']],
+  ])('holds scrolling still during a swipe in %s', async (_, o, ids) => {
+    await show('many-paused', o);
+    const touchAt = (x: number, t: number, active: boolean) => ({
+      nativeEvent: { touches: [], changedTouches: [] },
+      touchHistory: {
+        numberActiveTouches: active ? 1 : 0, indexOfSingleActiveTouch: 0, mostRecentTimeStamp: t,
+        touchBank: [{
+          touchActive: active, startPageX: 300, startPageY: 100, startTimeStamp: 0,
+          currentPageX: x, currentPageY: 100, currentTimeStamp: t,
+          previousPageX: 300, previousPageY: 100, previousTimeStamp: 0,
+        }],
+      },
+    });
+    const row = byId('mac-mac-1').props;
+    const scrolling = () => ids.map((id) => byId(id).props.scrollEnabled);
+    let t = 0;
+    for (const end of ['onResponderRelease', 'onResponderTerminate']) {
+      t += 100;
+      await change(() => {
+        row.onStartShouldSetResponderCapture(touchAt(300, t, true));
+        row.onResponderGrant(touchAt(280, t + 10, true));
+      });
+      expect(scrolling()).toEqual(ids.map(() => false));
+      await change(() => row[end](touchAt(280, t + 20, false)));
+      expect(scrolling()).toEqual(ids.map(() => true));
+    }
   });
 
   it('forgets a saved Mac through its accessibility action', async () => {

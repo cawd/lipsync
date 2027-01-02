@@ -36,7 +36,8 @@ describe('list window', () => {
 
   it('caps a long list and leaves part of the next row showing', () => {
     expect(listWindow(12, 50, 1000)).toBe(window(visible - 1));
-    expect(listWindow(12, 50, 220)).toBe(window(3));
+    expect(listWindow(12, 50, 262)).toBe(window(4));
+    expect(listWindow(12, 50, 204)).toBe(window(3));
   });
 
   it('keeps a few rows on a short screen', () => {

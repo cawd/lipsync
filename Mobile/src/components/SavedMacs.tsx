@@ -1,6 +1,6 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { useEffect, useRef, useState } from 'react';
-import { PanResponder, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { PanResponder, Pressable, StyleSheet, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { isFullSwipe, listWindow, reveal, settle, startsSwipe } from '../gestures/swipeRow';
 import { smooth } from '../motion/animation';
@@ -9,6 +9,7 @@ import type { Action, MacRow } from '../state/model';
 import { useSession } from '../state/session';
 import { strings } from '../strings';
 import { defaultTypeSize, fontSize, lineBox, theme } from '../theme';
+import { LockableScrollView, useScrollLock } from './LockableScrollView';
 import { hidden, Icon, Label } from './primitives';
 
 const m = theme.macs;
@@ -26,6 +27,7 @@ function Row({ row, width, measured, open, setOpen }: { row: MacRow; width: numb
   const { largeType, reduceMotion } = useEnvironment();
   const colors = usePalette();
   const sizes = useSizes();
+  const lock = useScrollLock();
   const capsule = Math.min(sizes.action, width * 0.5);
   const rest = capsule + m.actionGap;
   const x = useSharedValue(0);
@@ -38,12 +40,15 @@ function Row({ row, width, measured, open, setOpen }: { row: MacRow; width: numb
   latest.current = { open, setOpen, forget, move, width, rest };
 
   useEffect(() => { if (!drag.current.active) latest.current.move(open ? rest : 0); }, [open, rest]);
+  // A row removed mid-swipe must not leave scrolling off.
+  useEffect(() => () => { if (drag.current.active) lock(false); }, [lock]);
 
   const [pan] = useState(() => PanResponder.create({
     onMoveShouldSetPanResponderCapture: (_, g) => startsSwipe(g.dx, g.dy),
     onPanResponderTerminationRequest: () => false,
     onPanResponderGrant: () => {
       Object.assign(drag.current, { from: latest.current.open ? latest.current.rest : 0, full: false, active: true });
+      lock(true);
     },
     onPanResponderMove: (_, g) => {
       const d = drag.current;
@@ -60,6 +65,7 @@ function Row({ row, width, measured, open, setOpen }: { row: MacRow; width: numb
       const d = drag.current;
       const { setOpen, forget, move, width, rest } = latest.current;
       d.active = false;
+      lock(false);
       const to = settle(reveal(d.from, g.dx, width), g.vx, width, rest);
       move(to === 'open' ? rest : 0);
       setOpen(to === 'open');
@@ -67,6 +73,7 @@ function Row({ row, width, measured, open, setOpen }: { row: MacRow; width: numb
     },
     onPanResponderTerminate: () => {
       drag.current.active = false;
+      lock(false);
       latest.current.move(latest.current.open ? latest.current.rest : 0);
     },
   }));
@@ -148,7 +155,7 @@ export function SavedMacs({ rows, add, room }: { rows: MacRow[]; add: Action; ro
     <View style={styles.list} onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}>
       {window === null ? list : (
         <View>
-          <ScrollView
+          <LockableScrollView
             testID="macs-scroll" style={{ height: window }} contentContainerStyle={styles.rows}
             showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} scrollEventThrottle={32} onScrollBeginDrag={() => setOpen(null)}
             onScroll={({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }) => {
@@ -158,7 +165,7 @@ export function SavedMacs({ rows, add, room }: { rows: MacRow[]; add: Action; ro
             }}
           >
             {list}
-          </ScrollView>
+          </LockableScrollView>
           {edges.top && <Fade edge="top" />}
           {edges.bottom && <Fade edge="bottom" />}
         </View>

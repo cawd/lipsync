@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { ScrollView, StyleSheet, View} from 'react-native';
+import { StyleSheet, View} from 'react-native';
 import { useSafeAreaFrame, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Artwork } from '../components/Artwork';
 import { ConnectionHeader } from '../components/ConnectionHeader';
 import { Controls, PrivacyNote } from '../components/Controls';
 import { LiveCaption } from '../components/LiveCaption';
+import { LockableScrollView } from '../components/LockableScrollView';
 import { ReadingGuide } from '../components/ReadingGuide';
 import { TouchSurface } from '../components/TouchSurface';
 import { ReadingLight } from '../motion/ReadingLight';
@@ -41,7 +42,7 @@ export function CaptureScreen() {
       >
         {layout.connected && <TouchSurface />}
         {layout.kind === 'scroll' ? (
-          <ScrollView
+          <LockableScrollView
             testID="layout-scroll"
             // Content scrolls on under the status bar and home indicator.
             style={{ flex: 1, marginTop: -insets.top, marginBottom: -insets.bottom }}
@@ -58,7 +59,7 @@ export function CaptureScreen() {
             {layout.artwork && <Artwork {...swarm} style={{ minHeight: layout.artworkMinHeight, flexGrow: 1 }} />}
             {layout.controls && <Controls />}
             <PrivacyNote />
-          </ScrollView>
+          </LockableScrollView>
         ) : (
           <CappedType>
             <FixedLayout layout={layout} height={height} swarm={swarm} />
@@ -91,9 +92,9 @@ function FixedLayout({ layout, height, swarm }: { layout: Layout; height: number
           <ReadingGuide availableHeight={height} style={{ paddingBottom: layout.bottom }} />
         ))}
         {layout.controls && (wide ? (
-          <ScrollView style={styles.fill} alwaysBounceVertical={false} contentInsetAdjustmentBehavior="never" contentContainerStyle={styles.wideControls}>
+          <LockableScrollView testID="wide-controls" style={styles.fill} alwaysBounceVertical={false} contentInsetAdjustmentBehavior="never" contentContainerStyle={styles.wideControls}>
             <Controls room={layout.room} />
-          </ScrollView>
+          </LockableScrollView>
         ) : (
           <Controls room={layout.room} style={{ paddingBottom: layout.bottom }} />
         ))}

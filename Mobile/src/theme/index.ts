@@ -208,11 +208,11 @@ export const theme = {
   macs: {
     rowHeight: 50, spacing: 8, padding: 20, inset: 14, gap: 12,
     /** Most rows shown whole before the list scrolls, and how many always do. */
-    visible: 4, minVisible: 3,
+    visible: 5, minVisible: 4,
     /** Share of the next row left showing, and the height of the fade over it. */
     peek: 0.6, fade: 26,
     /** Space kept below the wave's center, as a share of its height. The wave itself is much thinner than its box. */
-    waveClearance: 0.3,
+    waveClearance: 0.05,
     /** Width of the Forget capsule at the default text size, and its distance from the row. */
     action: 104, actionGap: 8, actionIconGap: 6,
     /** Drag before a swipe starts, share of the row for a full swipe, and settling time. */

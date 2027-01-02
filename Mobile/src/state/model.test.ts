@@ -150,7 +150,7 @@ describe('layout', () => {
     expect(l.captionTop).toBeCloseTo(264.52 + 76.38);
     expect(l.bottom).toBeCloseTo(81.69);
     expect(chooseLayout(snap('idle'), 402, 778, false).bottom).toBeCloseTo(70.02);
-    expect(chooseLayout(snap('many-paused'), 402, 778, false).room).toBeCloseTo(308, 0);
+    expect(chooseLayout(snap('many-paused'), 402, 778, false).room).toBeCloseTo(346, 0);
     expect(chooseLayout(snap('many-paused'), 750, 382, false).room).toBeCloseTo(298, 0);
     expect(chooseLayout(snap('many-paused'), 402, 778, true).room).toBeUndefined();
   });
