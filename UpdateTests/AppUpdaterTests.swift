@@ -56,6 +56,16 @@ struct UpdateConfigurationTests {
         #expect(UpdateFeed.newestBuild(in: Data("<html".utf8)) == nil)
     }
 
+    @Test func shortVersionLeavesOutNameAndBuild() {
+        let config = UpdateConfiguration(info: info)
+        #expect(config.shortVersion == "Version 1.2.0")
+        #expect(config.versionDetail == "Version 1.2.0, build 40")
+        #expect(configuration(["CFBundleVersion": nil]).versionDetail == "Version 1.2.0")
+        #expect(configuration(["CFBundleShortVersionString": nil]).shortVersion == "Version 40")
+        #expect(configuration(["CFBundleShortVersionString": nil]).versionDetail == "Build 40")
+        #expect(UpdateConfiguration(info: [:]).shortVersion == "Version unknown")
+    }
+
     @Test func sameVersionShowsBuild() {
         let config = UpdateConfiguration(info: info)
         #expect(next.label(replacing: config) == "1.3.0")
@@ -558,5 +568,58 @@ struct AppUpdaterTests {
         h.advance()
         h.updater.checkSoon()
         #expect(h.backend.backgroundChecks == 1)
+    }
+
+    @Test func summaryFollowsACheck() {
+        let off = AppUpdater(configuration: UpdateConfiguration(info: [:])).summary
+        #expect(off.status == "Unavailable in this build" && off.action == "Check Now")
+
+        let h = Harness()
+        #expect(h.updater.summary == UpdateSummary())
+        h.updater.checkForUpdates()
+        #expect(h.updater.summary.status == "Checking…" && h.updater.summary.mark == .working)
+        h.updater.notFound(note: nil)
+        h.updater.cycleEnded()
+        #expect(h.updater.summary.status == "Up to date" && h.updater.summary.mark == .done)
+
+        h.updater.checkForUpdates()
+        h.updater.notFound(note: "A newer version needs a newer macOS.")
+        h.updater.cycleEnded()
+        #expect(h.updater.summary.status == nil && h.updater.summary.detail == "A newer version needs a newer macOS.")
+
+        h.updater.checkForUpdates()
+        h.updater.cycleEnded(failure: .offline)
+        let failed = h.updater.summary
+        #expect(failed.failed && failed.detail == h.updater.failure && failed.action == "Try Again")
+    }
+
+    @Test func summaryFollowsAnInstall() async {
+        let h = Harness()
+        h.offer(AvailableUpdate(version: "2.0.0", build: "50", page: URL(string: "https://example.com/update"),
+                                informational: true))
+        #expect(h.updater.summary.action == "View Update")
+        h.offer()
+        #expect(h.updater.summary.status == "1.3.0 available")
+        #expect(h.updater.summary.action == "Install" && h.updater.summary.prominent)
+        h.updater.install()
+        #expect(h.updater.summary.status == "Downloading…" && h.updater.summary.mark == .working)
+        h.updater.found(next) { h.choices.append($0) }
+        h.updater.downloadStarted()
+        h.updater.downloadExpects(200)
+        h.updater.downloadReceived(50)
+        #expect(h.updater.summary.status == "Downloading 25%" && h.updater.summary.mark == .progress(0.25))
+        h.updater.preparing()
+        #expect(h.updater.summary.status == "Preparing…")
+        h.reading = true
+        h.ready()
+        #expect(h.updater.summary.status == "Relaunches after this reading" && h.updater.summary.mark == .paused)
+        h.reading = false
+        await h.wait { !h.choices.isEmpty && h.updater.phase == .relaunching }
+        #expect(h.updater.summary.status == "Relaunching…")
+
+        let ahead = Harness()
+        ahead.offerAhead()
+        ahead.ready()
+        #expect(ahead.updater.summary.status == "1.3.0 ready")
     }
 }
