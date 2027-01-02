@@ -1,11 +1,10 @@
 // The demo: the iPhone reads a phrase and it lands in History on the Mac.
-// The Mac window lies tilted across the top left and the iPhone stands upright on the right.
-// The camera is fixed. Only the focus moves.
+// The Mac app has no window. Its content sits on the page and the iPhone stands upright on the right.
 // Every frame is a pure function of time, so the loop can pause or jump.
-// Sizes and motion follow Mac/DesktopStyle.swift, StatusBox*.swift, PhraseLift.swift and Mobile/src.
+// The iPhone screen follows Mobile/src and the landing follows Mac/PhraseLift.swift.
 
 (function () {
-  const { sin, cos, exp, abs, min, max, hypot, sqrt, PI } = Math;
+  const { sin, exp, abs, min, max, hypot } = Math;
   const $ = (id) => document.getElementById(id);
   const clamp = (x, a = 0, b = 1) => min(b, max(a, x));
   const seg = (t, a, d) => clamp((t - a) / d);
@@ -14,7 +13,6 @@
   const inout = (x) => (x < 0.5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2);
   const glide = (x) => x * x * x * (x * (6 * x - 15) + 10);
   const span = (t, a, b, i, o = i) => inout(seg(t, a, i)) * (1 - inout(seg(t, b, o)));
-  const rad = (d) => (d * PI) / 180;
   // PhraseLift.motion: timingCurve(0.32, 0.03, 0.22, 1).
   const lift = (x) => {
     const bz = (a, b, u) => 3 * a * u * (1 - u) ** 2 + 3 * b * u * u * (1 - u) + u ** 3;
@@ -25,18 +23,22 @@
 
   const PROMPT = 'Add tests for the checkout flow before merging';
   const HISTORY = [
-    ['Why is the build failing on main?', '9:32 AM'],
-    ['Can we move the design review to Thursday afternoon?', '9:14 AM'],
-    ['Rename this helper and update every caller', '8:57 AM'],
-    ['I’ll send over the notes after lunch.', '8:40 AM'],
-    ['Add a dark mode toggle to the settings page', '8:21 AM'],
-    ['That sounds great, let’s go with the second option.', '8:05 AM'],
-    ['Cache the search results for five minutes', '7:48 AM'],
-    ['Remind me to push my branch before the weekend', '7:30 AM'],
-    ['Split this component into two smaller ones', '7:12 AM'],
-    ['Write a short summary of yesterday’s incident', 'Dec 31'],
-    ['Looks good to me, ship it.', 'Dec 31'],
-    ['Move the retry logic into the client', 'Dec 31'],
+    ['Why is the build failing on main?', '9:32'],
+    ['Move the design review to Thursday', '9:14'],
+    ['Rename this helper and update every caller', '8:57'],
+    ['Add a dark mode toggle to settings', '8:40'],
+    ['Cache the search results for five minutes', '8:21'],
+    ['Looks good to me, ship it.', '8:05'],
+    ['Split this component into two smaller ones', '7:48'],
+    ['Write a summary of yesterday’s incident', '7:30'],
+    ['Move the retry logic into the client', '7:12'],
+    ['Find where this token gets refreshed', '7:04'],
+    ['Open a draft PR with these changes', '6:58'],
+    ['Bump the timeout to thirty seconds', '6:51'],
+    ['Revert the last commit on this branch', '6:45'],
+    ['Explain what this regex matches', '6:40'],
+    ['Add pagination to the orders table', '6:32'],
+    ['Check why this test is flaky', '6:25'],
   ];
   // Words arrive in small, uneven bursts that fill the given span.
   const cues = (text, start, length) => {
@@ -45,9 +47,10 @@
     const k = length / list.at(-1).at;
     return list.map((c) => ({ w: c.w, at: start + c.at * k }));
   };
-  const RACK = 1.1, LIFT = 0.5;
-  const T = { hold: 0.7, rack: 3.3, release: 4.4, land: 5.1, back: 8.7, end: 10 };
-  const draft = cues(PROMPT, T.hold + 0.4, 2.7);
+  // Each word shows on the iPhone first and reaches the Mac a moment later.
+  const LAG = 0.45, LIFT = 0.7;
+  const T = { hold: 0.7, release: 4.6, land: 5.3, back: 8.8, end: 10 };
+  const draft = cues(PROMPT, T.hold + 0.4, 2.6);
 
   const el = {};
   for (const n of document.querySelectorAll('#scene [id]')) el[n.id.replace(/-(\w)/g, (_, c) => c.toUpperCase())] = n;
@@ -64,20 +67,17 @@
   const op = (n, v) => { v = r3(clamp(v)); set(n, 'opacity', v); set(n, 'visibility', v ? 'inherit' : 'hidden'); };
   const tf = (n, v) => set(n, 'transform', v);
   const px = (n, k, v) => set(n, k, `${Math.round(v * 100) / 100}px`);
-  const mask = (n, v) => { set(n, 'webkitMaskImage', v); set(n, 'maskImage', v); };
-
   const fillWords = (n, list) => {
     n.innerHTML = list.map((c, i) => `<span>${i ? ' ' : ''}${c.w}</span>`).join('');
     return [...n.children];
   };
   const count = (list, t) => { let n = 0; while (n < list.length && t >= list[n].at) n++; return n; };
-  const reveal = (spans, n) => spans.forEach((s, i) => set(s, 'display', i < n ? '' : 'none'));
 
-  const caption = fillWords(el.caption, draft), live = fillWords(el.draft, draft);
+  const caption = fillWords(el.caption, draft);
+  el.draft.innerHTML = draft.map((c) => `<span>${c.w}</span>`).join(' ');
+  const live = [...el.draft.children];
   el.freshText.textContent = PROMPT;
-  el.rows.innerHTML = HISTORY.map(([p, at]) => `<div class="row"><span>${p}</span><time>${at}</time></div>`).join('');
-  el.spin.innerHTML = [...Array(8)].map((_, i) => `<path d="M0-6.5v3" stroke-opacity="${0.25 + (0.75 * i) / 7}" transform="rotate(${i * 45})"/>`).join('');
-  const bars = [...el.bars.children];
+  el.rows.innerHTML = HISTORY.map(([p, at]) => `<div class="row"><time>${at}</time><span>${p}</span></div>`).join('');
 
   /* ---------- The iPhone ---------- */
   const PW = 440, INSET = PW * 0.042, GW = PW - 2 * INSET, K = GW / 402, PH = 874 * K + 2 * INSET;
@@ -109,143 +109,82 @@
     }), 46 * 2.4, level);
   }
 
-  /* ---------- The lens ---------- */
-  // Stacked blurs, each starting further from the focus. Widths add up as squares.
-  const LENS = [1, 2.2, 4, 6.5, 10];
-  const layers = LENS.map(() => el.lens.appendChild(document.createElement('i')));
-
   /* ---------- Layout ---------- */
-  let L = null, still = false, drawn = -1, lit = -1, focused = '';
-  const intro = document.querySelector('.intro');
+  let L = null, still = false, drawn = -1, lit = -1;
 
   function layout() {
     const vw = stage.clientWidth, vh = stage.clientHeight;
     if (!vw || !vh) return;
     const narrow = !matchMedia('(min-width: 1000px)').matches;
-    // Turn the plane, then tip it back, without perspective.
-    const tip = cos(rad(narrow ? 30 : 36)), yaw = rad(narrow ? 10 : 12), c = cos(yaw), s = sin(yaw);
-    const m = [c, s * tip, -s, c * tip];
-    const proj = (x, y) => [m[0] * x + m[2] * y, m[1] * x + m[3] * y];
-
-    // The upright iPhone on the right.
-    const foot = still && narrow ? 56 : 0;
-    const ph = narrow ? min(vh * 0.56, 480) : min(vh * 0.8, vw * 0.54);
-    const P = ph / PH, pw = PW * P;
-    const px0 = narrow ? (vw - pw) / 2 + vw * 0.1 : vw - pw - clamp(vw * 0.075, 48, 220);
-    const py0 = narrow ? vh - ph - 24 - foot : (vh - ph) / 2 + vh * 0.02;
-    tf(el.device, `translate(${px0.toFixed(1)}px,${py0.toFixed(1)}px) scale(${P.toFixed(4)})`);
-
-    // The Mac window across the top left, its right edge just meeting the iPhone.
-    const ct = narrow ? vh : intro.offsetTop;
-    const z = narrow ? clamp(vw / 400, 0.9, 1.5) : clamp(min(vw / 960, vh / 600, (ct - 40) / 230), 0.95, 2);
-    const side = narrow ? 0 : 150;
-    el.side.hidden = narrow; el.shell.classList.toggle('bare', narrow);
-    const left = narrow ? 14 + 180 * z * s : max(intro.offsetLeft + 10, 300 * z * s);
-    const W = narrow ? (vw - 30) / z / c : (px0 + pw * 0.16 - left) / z / c;
-    px(el.shell, 'width', W); px(el.shell, 'height', 900);
-    const [, ry] = proj(W, 0);
-    const ex = left, ey = (narrow ? 14 : max(24, vh * 0.05)) - min(0, ry) * z;
-    tf(el.cam, `matrix(${m.map((v) => (v * z).toFixed(5)).join(',')},${ex.toFixed(2)},${ey.toFixed(2)})`);
-
-    // The sharp band runs along the lines of text.
-    const fa = Math.round((Math.atan2(m[1], m[0]) * 180) / PI);
-    const vx = sin(rad(fa)), vy = -cos(rad(fa)), len = abs(vw * vx) + abs(vh * vy);
-    const along = (x, y) => { const [a, b] = proj(x, y); return len / 2 + (a * z + ex - vw / 2) * vx + (b * z + ey - vh / 2) * vy; };
-    const cx = side + 200, top = along(cx, 40 + 50), row = along(cx, 40 + 96 + 10);
-    const u = clamp(z / 1.5, 0.55, 1.3);
-    layers.forEach((n, i) => {
-      const own = `blur(${(sqrt(LENS[i] ** 2 - (i ? LENS[i - 1] ** 2 : 0)) * u).toFixed(2)}px)`;
-      n.style.webkitBackdropFilter = own; n.style.backdropFilter = own;
-    });
-    // Older phrases dissolve into the page and clear the space around the copy.
-    const q = (v) => `${v.toFixed(0)}px`;
-    const from = along(cx, 136 + (narrow ? 60 : 200)), to = along(cx, 136 + (narrow ? 190 : 520));
-    let fade = `linear-gradient(${fa}deg,transparent ${q(to)},rgba(0,0,0,.45) ${q(mix(to, from, 0.5))},#000 ${q(from)})`;
-    if (!narrow) {
-      const r = document.createRange(); r.selectNodeContents(intro.querySelector('h1'));
-      const right = r.getBoundingClientRect().right, ch = vh - ct;
-      // Keep the newest phrase clear of the fade.
-      const keep = proj(side + 28, 136 + el.fresh.offsetHeight)[1] * z + ey;
-      const edge = max(ct - 6, keep + 50), up = min(ch * 0.6, edge - keep);
-      fade += `,radial-gradient(${q(right * 1.05)} ${q(ch + up)} at ${q(right * 0.45)} ${q(edge + ch)},transparent ${((ch / (ch + up)) * 100).toFixed(1)}%,#000 100%)`;
-    }
-    mask(el.world, fade);
-
-    const rh = el.fresh.offsetHeight;
-    L = { top, row, fa, z, rh };
-    drawn = -1; lit = -1; focused = '';
+    const ph = narrow ? vh - 308 - (still ? 52 : 0) : min(vh, (vw * 0.4 * PH) / PW);
+    const P = ph / PH;
+    px(el.slot, 'width', PW * P);
+    tf(el.device, `translateY(${narrow ? 0 : ((vh - ph) / 2).toFixed(1)}px) scale(${P.toFixed(4)})`);
+    L = { rh: el.fresh.offsetHeight, wire: el.wire.offsetWidth };
+    drawn = -1; lit = -1;
     $('scene').classList.add('ready');
-  }
-
-  // While the iPhone reads, the window rests out of focus. Then its status box sharpens.
-  function focus(r, d) {
-    const key = `${r3(r)},${r3(d)}`;
-    if (key === focused) return;
-    focused = key;
-    const { fa, z } = L, at = mix(L.top, L.row, d), d0 = mix(-170, 70, r) * z, k = 10 / (320 * z);
-    const q = (v) => `${v.toFixed(1)}px`;
-    layers.forEach((n, i) => {
-      const from = i ? LENS[i - 1] : 0, to = LENS[i];
-      const lo = d0 + from / k, hi = d0 + to / k;
-      // Once a step covers the focus itself, it blurs everything.
-      const a = clamp(-lo / (hi - lo));
-      mask(n, hi <= 0 ? 'none' : `linear-gradient(${fa}deg,#000 ${q(at - hi)},rgba(0,0,0,${r3(a)}) ${q(at - max(0, lo))},rgba(0,0,0,${r3(a)}) ${q(at + max(0, lo))},#000 ${q(at + hi)})`);
-    });
-    set(el.cam, 'opacity', r3(mix(0.88, 1, r)));
   }
 
   function render(t) {
     if (!L) return;
-    const r = still ? (t >= T.land ? 1 : 0) : glide(seg(t, T.rack, RACK)) * (1 - glide(seg(t, T.back, RACK)));
-    focus(r, still ? 1 : glide(seg(t, T.land - 0.1, 0.8)) * (1 - glide(seg(t, T.back, RACK))));
 
     // iPhone
     const held = inout(seg(t, T.hold, 0.2)) * (1 - inout(seg(t, T.release, 0.2)));
     const done = inout(seg(t, T.release, 0.2)) * (1 - inout(seg(t, T.land, 0.2)));
     op(el.gHold, held); op(el.gDone, done); op(el.gIdle, 1 - held - done);
-    const n = count(draft, t);
-    reveal(caption, t < T.land + 0.3 ? n : 0);
+    const n = t < T.land + 0.3 ? count(draft, t) : 0;
+    caption.forEach((s, i) => set(s, 'display', i < n ? '' : 'none'));
     op(el.caption, out(seg(t, draft[0].at, 0.16)) * (1 - out(seg(t, T.land, 0.16))));
     const level = r3(still ? (t < T.release ? 1 : 0) : out(seg(t, T.hold, 0.45)) * (1 - inout(seg(t, T.release, 0.4))));
     if (level !== lit) { lit = level; drawTouch(level); }
-    const tick = still ? -2 - r : Math.floor(t * 30);
+    const tick = still ? -2 : Math.floor(t * 30);
     if (tick !== drawn) {
       drawn = tick;
-      // Close the loop by easing the clock back while the phone is out of focus.
+      // The wave rests between phrases, so the clock can jump back there unseen.
       const clock = t < T.land + 1 ? t : t - T.end;
-      wave.draw(still ? 1.3 : 12 + clock, still ? 1 - r : span(t, T.hold, T.release, 0.4, 0.4));
+      wave.draw(still ? 1.3 : 12 + clock, still ? (t < T.release ? 1 : 0) : span(t, T.hold, T.release, 0.4, 0.4));
     }
 
-    // Mac: the same draft fills the status box, then drops into History.
+    // The link carries each word from the iPhone to the page.
+    const reading = inout(seg(t, T.hold + 0.1, 0.3)) * (1 - inout(seg(t, T.release + 0.1, 0.25)));
+    const finishing = inout(seg(t, T.release + 0.1, 0.25)) * (1 - inout(seg(t, T.land + 0.1, 0.4)));
+    op(el.sLive, reading); op(el.sDone, finishing); op(el.sIdle, 1 - reading - finishing);
+    op(el.wireOn, reading + finishing * 0.5);
+    let beat = 0, at = 0;
+    for (let i = 0; i < draft.length; i += 2) {
+      const u = seg(t, draft[i].at - 0.1, LAG + 0.25);
+      if (u > 0 && u < 1) { at = u; beat = sin(u * Math.PI); }
+    }
+    op(el.pulse, still ? 0 : beat);
+    tf(el.pulse, `translateX(${r3((L.wire - 80) * (1 - at))}px)`);
+
+    // Mac: the draft fills in, then settles into History.
     const landed = t >= T.land;
-    const reading = landed ? 0 : inout(seg(t, T.hold, 0.25));
     const p = !landed ? 0 : still ? 1 : lift(seg(t, T.land, LIFT));
-    const gone = still ? 0 : inout(seg(t, T.back + 0.4, 0.6));
-    op(el.fillOn, landed ? 1 - seg(p, 0.3, 0.6) : reading);
-    op(el.idleBox, landed ? out(seg(t, T.land + LIFT * 0.5, 0.3)) : 1 - seg(t, T.hold, 0.12));
-    op(el.live, landed ? 0 : out(seg(t, T.hold + 0.08, 0.22)));
-    op(el.hinting, 1 - seg(t, draft[0].at, 0.1));
-    draft.forEach((c, i) => op(live[i], out(seg(t, c.at, 0.14))));
-    const dec = inout(seg(t, T.release, 0.2));
-    op(el.bars, 1 - dec); op(el.spin, dec);
-    if (t > T.hold && t < T.release + 0.2) {
-      const lv = 0.5 + 0.5 * sin(t * 9) * sin(t * 3.1), o = 0.5 + 0.5 * sin(t * 11 + 1) * sin(t * 2.3);
-      [4 + 3 * lv, 8 + 5 * lv, 12 + 5 * o, 7 + 3 * o + 4 * lv, 4 + 2 * lv].forEach((b, i) => px(bars[i], 'height', b));
-    }
-    if (t > T.release && !landed) tf(el.spin, `rotate(${Math.floor(t * 12) * 45}deg)`);
-
-    op(el.fresh, landed ? 1 - gone : 0);
-    tf(el.fresh, `translateY(${r3(-96 * (1 - p))}px)`);
-    px(el.lift, 'bottom', -max(0, 84 - L.rh) * (1 - p));
-    op(el.lift, 1 - (still ? 1 : out(seg(t, T.land + LIFT + 0.5, 0.9))));
-    op(el.freshTime, still ? 1 : out(seg(t, T.land + LIFT, 0.24)));
-    tf(el.rows, `translateY(${r3((L.rh + 2) * p * (1 - gone))}px)`);
+    const gone = still ? 0 : inout(seg(t, T.back, 0.5));
+    const back = still ? 0 : glide(seg(t, T.back + 0.2, 0.8));
+    op(el.hint, landed ? out(seg(t, T.land + 0.5, 0.7)) : 1 - inout(seg(t, T.hold + 0.1, 0.35)));
+    const away = still ? p : inout(seg(t, T.land, 0.35));
+    op(el.draft, t < draft[0].at + LAG ? 0 : 1 - away);
+    tf(el.draft, `translateY(${r3(18 * away)}px)`);
+    draft.forEach((c, i) => {
+      const a = still ? 1 : out(seg(t, c.at + LAG, 0.35));
+      const cool = still ? 1 : inout(seg(t, c.at + LAG + 0.3, 0.7));
+      op(live[i], a);
+      tf(live[i], `translateX(${r3(12 * (1 - a))}px)`);
+      set(live[i], 'color', `rgb(${Math.round(mix(102, 23, cool))},${Math.round(mix(64, 22, cool))},${Math.round(mix(255, 43, cool))})`);
+    });
+    op(el.fresh, seg(p, 0.35, 0.6) * (1 - gone));
+    tf(el.fresh, `translateY(${r3(-16 * (1 - p))}px)`);
+    const warm = still ? 0 : 1 - inout(seg(t, T.land + 1.2, 1.2));
+    set(el.fresh, 'color', `rgb(${Math.round(mix(23, 102, warm))},${Math.round(mix(22, 64, warm))},${Math.round(mix(43, 255, warm))})`);
+    tf(el.rows, `translateY(${r3(L.rh * p * (1 - back))}px)`);
   }
   const speaking = (t) => span(t, T.hold, T.release, 0.6, 1);
 
   window.Story = {
     T, render, speaking, layout,
     still(on) { still = on; },
-    frames: [T.release - 0.05, T.land + 1],
+    frames: [T.release - 0.05, T.land + 1.5],
   };
 })();

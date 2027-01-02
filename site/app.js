@@ -84,7 +84,7 @@
 
   const drawLight = () => { if (gl) { light.uLive = still ? 0 : Story.speaking(t); gl.draw(light); } };
   const draw = () => { Story.render(t); drawLight(); };
-  const layout = () => { Story.layout(); if (gl) gl.resize(stage.clientWidth, stage.clientHeight); draw(); };
+  const layout = () => { Story.layout(); if (gl) gl.resize(canvas.clientWidth, canvas.clientHeight); draw(); };
 
   function frame(now) {
     raf = requestAnimationFrame(frame);
