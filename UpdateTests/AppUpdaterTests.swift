@@ -22,7 +22,8 @@ struct UpdateConfigurationTests {
         #expect(config.feed?.publicKey == key)
         #expect(config.versionLabel == "LipSync 1.2.0 (40)")
         #expect(configuration(["LipSyncChannel": "lab"]).versionLabel == "LipSync Lab 1.2.0 (40)")
-        #expect(configuration(["LipSyncChannel": "lab"]).checkInterval < config.checkInterval)
+        #expect(config.checkInterval == 3600)
+        #expect(configuration(["LipSyncChannel": "lab"]).checkInterval == 3600)
     }
 
     @Test func missingOrInvalidValuesLeaveNoFeed() {
@@ -82,14 +83,19 @@ private final class Harness {
     let backend = FakeBackend()
     let updater: AppUpdater
     var reading = false
+    var clock = ContinuousClock.now
     var choices = [AppUpdater.Choice]()
 
     init() {
         updater = AppUpdater(configuration: UpdateConfiguration(info: info), backend: backend)
         updater.timing = .init(poll: .milliseconds(5), settle: .milliseconds(40), hold: .seconds(5), discard: .milliseconds(10))
         updater.isReading = { [unowned self] in self.reading }
+        updater.timing.afterWake = .milliseconds(10)
+        updater.now = { [unowned self] in self.clock }
         updater.start()
     }
+
+    func advance(_ seconds: Int = 301) { clock += .seconds(seconds) }
 
     func offer(_ update: AvailableUpdate = next) {
         updater.found(update) { self.choices.append($0) }
@@ -424,5 +430,133 @@ struct AppUpdaterTests {
         h.updater.cycleEnded()
         await h.wait { h.backend.checks == 1 }
         #expect(h.backend.checks == 1)
+    }
+
+    @Test func returningChecksAtMostEveryFiveMinutes() {
+        let h = Harness()
+        h.updater.checkSoon()
+        h.advance(299)
+        h.updater.checkSoon()
+        #expect(h.backend.backgroundChecks == 0)
+        h.advance(1)
+        h.updater.checkSoon()
+        h.updater.checkSoon()
+        #expect(h.backend.backgroundChecks == 1 && h.backend.checks == 0)
+        #expect(h.updater.phase == .idle)
+
+        h.advance(100)
+        h.updater.cycleEnded(failure: .offline)
+        h.advance(250)
+        h.updater.checkSoon()
+        #expect(h.backend.backgroundChecks == 1 && h.updater.failure == nil)
+        h.advance(60)
+        h.updater.checkSoon()
+        #expect(h.backend.backgroundChecks == 2)
+        h.offer()
+        #expect(h.updater.showsButton)
+    }
+
+    @Test func returningRespectsSettingsAndBusyEngine() {
+        let unconfigured = AppUpdater(configuration: UpdateConfiguration(info: [:]))
+        unconfigured.checkSoon()
+        #expect(unconfigured.phase == .unavailable)
+
+        let h = Harness()
+        h.advance()
+        h.updater.setAutomaticallyChecks(false)
+        h.updater.checkSoon()
+        h.updater.setAutomaticallyChecks(true)
+        h.backend.canCheck = false
+        h.updater.checkSoon()
+        h.backend.canCheck = true
+        #expect(h.backend.backgroundChecks == 0)
+        h.updater.checkSoon()
+        #expect(h.backend.backgroundChecks == 1)
+    }
+
+    @Test func returningLeavesPreparedUpdateAlone() {
+        let h = Harness()
+        h.offerAhead()
+        h.backend.canCheck = true
+        h.advance()
+        h.updater.checkSoon()
+        h.ready()
+        h.updater.checkSoon()
+        #expect(h.backend.backgroundChecks == 0)
+        #expect(h.choices == [.install] && h.updater.isPrepared)
+    }
+
+    @Test func returningWaitsForReading() async {
+        let h = Harness()
+        h.advance()
+        h.reading = true
+        h.updater.checkSoon()
+        h.updater.checkSoon()
+        try? await Task.sleep(for: .milliseconds(40))
+        #expect(h.backend.backgroundChecks == 0)
+        h.reading = false
+        await h.wait { h.backend.backgroundChecks > 0 }
+        #expect(h.backend.backgroundChecks == 1)
+    }
+
+    @Test func wakingChecksAfterADelay() async {
+        let h = Harness()
+        h.advance()
+        h.updater.checkSoon(afterWake: true)
+        #expect(h.backend.backgroundChecks == 0)
+        await h.wait { h.backend.backgroundChecks > 0 }
+        #expect(h.backend.backgroundChecks == 1)
+    }
+
+    @Test func wakeRetriesACheckThatFailedOnWaking() async {
+        let h = Harness()
+        h.advance()
+        h.updater.cycleEnded(failure: .offline)
+        h.updater.checkSoon(afterWake: true)
+        await h.wait { h.backend.backgroundChecks > 0 }
+        #expect(h.backend.backgroundChecks == 1)
+        // The retry is the only one.
+        h.updater.cycleEnded(failure: .offline)
+        h.updater.checkSoon()
+        try? await Task.sleep(for: .milliseconds(40))
+        #expect(h.backend.backgroundChecks == 1)
+    }
+
+    @Test func wakeFoldsInActivationAndWaitsForRunningCheck() async {
+        let h = Harness()
+        h.advance()
+        h.updater.timing.afterWake = .milliseconds(30)
+        h.updater.checkSoon(afterWake: true)
+        h.updater.checkSoon()
+        #expect(h.backend.backgroundChecks == 0)
+        h.backend.canCheck = false
+        try? await Task.sleep(for: .milliseconds(80))
+        #expect(h.backend.backgroundChecks == 0)
+        h.backend.canCheck = true
+        h.updater.cycleEnded(failure: .unreachable)
+        await h.wait { h.backend.backgroundChecks > 0 }
+        #expect(h.backend.backgroundChecks == 1)
+    }
+
+    @Test func wakeKeepsThrottleAfterSuccessOrOldFailure() async {
+        let h = Harness()
+        h.advance()
+        h.updater.cycleEnded(failure: .offline)
+        h.advance(120)
+        h.updater.checkSoon(afterWake: true)
+        try? await Task.sleep(for: .milliseconds(60))
+        #expect(h.backend.backgroundChecks == 0)
+
+        h.advance()
+        h.backend.canCheck = false
+        h.updater.checkSoon(afterWake: true)
+        try? await Task.sleep(for: .milliseconds(40))
+        h.backend.canCheck = true
+        h.updater.cycleEnded()
+        try? await Task.sleep(for: .milliseconds(60))
+        #expect(h.backend.backgroundChecks == 0)
+        h.advance()
+        h.updater.checkSoon()
+        #expect(h.backend.backgroundChecks == 1)
     }
 }

@@ -48,8 +48,8 @@ struct UpdateConfiguration: Equatable, Sendable {
         return "\(name) \(version)" + (build.map { " (\($0))" } ?? "")
     }
 
-    /// How often to look for updates. Development builds arrive more often.
-    var checkInterval: TimeInterval { channel == "lab" ? 3600 : 6 * 3600 }
+    /// How often to look for updates. One hour is Sparkle's shortest interval.
+    var checkInterval: TimeInterval { 3600 }
 }
 
 /// One release offered by the feed.
