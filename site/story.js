@@ -123,7 +123,7 @@
     if (!vw || !vh) return;
     const narrow = !matchMedia('(min-width: 1000px)').matches;
     // Turn the plane, then tip it back, without perspective.
-    const tip = cos(rad(narrow ? 30 : 36)), yaw = rad(narrow ? 10 : 12), c = cos(yaw), s = sin(yaw);
+    const tip = cos(rad(narrow ? 26 : 32)), yaw = rad(narrow ? 8 : 11), c = cos(yaw), s = sin(yaw);
     const m = [c, s * tip, -s, c * tip];
     const proj = (x, y) => [m[0] * x + m[2] * y, m[1] * x + m[3] * y];
 
@@ -159,15 +159,15 @@
     });
     // Older phrases dissolve into the page and clear the space around the copy.
     const q = (v) => `${v.toFixed(0)}px`;
-    const from = along(cx, 136 + (narrow ? 60 : 200)), to = along(cx, 136 + (narrow ? 190 : 520));
-    let fade = `linear-gradient(${fa}deg,transparent ${q(to)},rgba(0,0,0,.45) ${q(mix(to, from, 0.5))},#000 ${q(from)})`;
+    const from = along(cx, 136 + (narrow ? 60 : 160)), to = along(cx, 136 + (narrow ? 200 : 560));
+    let fade = `linear-gradient(${fa}deg,transparent ${q(to)},rgba(0,0,0,.22) ${q(mix(to, from, 0.3))},rgba(0,0,0,.62) ${q(mix(to, from, 0.65))},#000 ${q(from)})`;
     if (!narrow) {
       const r = document.createRange(); r.selectNodeContents(intro.querySelector('h1'));
       const right = r.getBoundingClientRect().right, ch = vh - ct;
       // Keep the newest phrase clear of the fade.
       const keep = proj(side + 28, 136 + el.fresh.offsetHeight)[1] * z + ey;
-      const edge = max(ct - 6, keep + 50), up = min(ch * 0.6, edge - keep);
-      fade += `,radial-gradient(${q(right * 1.05)} ${q(ch + up)} at ${q(right * 0.45)} ${q(edge + ch)},transparent ${((ch / (ch + up)) * 100).toFixed(1)}%,#000 100%)`;
+      const edge = max(ct - 14, keep + 50), up = min(ch * 0.5, edge - keep), inner = (ch / (ch + up)) * 100;
+      fade += `,radial-gradient(${q(right * 1.15)} ${q(ch + up)} at ${q(right * 0.5)} ${q(edge + ch)},transparent ${inner.toFixed(1)}%,rgba(0,0,0,.45) ${mix(inner, 100, 0.5).toFixed(1)}%,#000 100%)`;
     }
     mask(el.world, fade);
 
@@ -182,7 +182,7 @@
     const key = `${r3(r)},${r3(d)}`;
     if (key === focused) return;
     focused = key;
-    const { fa, z } = L, at = mix(L.top, L.row, d), d0 = mix(-170, 70, r) * z, k = 10 / (320 * z);
+    const { fa, z } = L, at = mix(L.top, L.row, d), d0 = mix(-120, 80, r) * z, k = 10 / (360 * z);
     const q = (v) => `${v.toFixed(1)}px`;
     layers.forEach((n, i) => {
       const from = i ? LENS[i - 1] : 0, to = LENS[i];
@@ -191,7 +191,7 @@
       const a = clamp(-lo / (hi - lo));
       mask(n, hi <= 0 ? 'none' : `linear-gradient(${fa}deg,#000 ${q(at - hi)},rgba(0,0,0,${r3(a)}) ${q(at - max(0, lo))},rgba(0,0,0,${r3(a)}) ${q(at + max(0, lo))},#000 ${q(at + hi)})`);
     });
-    set(el.cam, 'opacity', r3(mix(0.88, 1, r)));
+    set(el.cam, 'opacity', r3(mix(0.9, 1, r)));
   }
 
   function render(t) {
@@ -237,7 +237,7 @@
     op(el.fresh, landed ? 1 - gone : 0);
     tf(el.fresh, `translateY(${r3(-96 * (1 - p))}px)`);
     px(el.lift, 'bottom', -max(0, 84 - L.rh) * (1 - p));
-    op(el.lift, 1 - (still ? 1 : out(seg(t, T.land + LIFT + 0.5, 0.9))));
+    op(el.lift, 1 - 0.5 * (still ? 1 : out(seg(t, T.land + LIFT + 0.5, 0.9))));
     op(el.freshTime, still ? 1 : out(seg(t, T.land + LIFT, 0.24)));
     tf(el.rows, `translateY(${r3((L.rh + 2) * p * (1 - gone))}px)`);
   }

@@ -70,24 +70,24 @@ void main(){
   float t = uTime;
   vec2 cool = vec2(0.);
 
-  // The page's own color, with a pale wash that gathers behind the scene.
+  // One wash of light across the whole page, so the glass window and the copy share it.
   vec3 PAGE = vec3(.965,.965,.976);
-  vec3 col = PAGE;
-  float wash = smoothstep(.15,.75,uv.x)*.9 + glow(uv, vec2(.35,.1), vec2(.5,.5))*.6;
-  wash = clamp(wash,0.,1.);
-  col = mix(col, vec3(.88,.89,1.), wash*.8);
-  col = mix(col, vec3(.70,.64,1.), glow(uv, vec2(.88+.02*sin(t*.3), .08), vec2(.4,.5))*.8);
-  col = mix(col, vec3(.60,.73,1.), glow(uv, vec2(.7, .7+.02*cos(t*.27)), vec2(.28,.4))*.55);
-  col = mix(col, vec3(1.,.76,.72), glow(uv, vec2(.98, .9), vec2(.25,.3))*.7);
-  col = mix(col, vec3(.82,.82,1.), glow(uv, vec2(.12, .08), vec2(.35,.4))*.6);
+  float wash = 1.-smoothstep(.1,.75,length((uv-vec2(-.05,1.05))*vec2(.8,1.)));
+  vec3 col = mix(PAGE, vec3(.90,.90,1.), wash);
+  col = mix(col, vec3(.66,.60,1.), glow(uv, vec2(.26+.02*sin(t*.3), .14), vec2(.42,.45))*.85);
+  col = mix(col, vec3(.56,.71,1.), glow(uv, vec2(.6, .45+.02*cos(t*.27)), vec2(.32,.45))*.8);
+  col = mix(col, vec3(.70,.64,1.), glow(uv, vec2(.95, .1), vec2(.32,.5))*.85);
+  col = mix(col, vec3(1.,.74,.71), glow(uv, vec2(.92, .9), vec2(.32,.34))*.8);
+  col = mix(col, vec3(1.,.82,.86), glow(uv, vec2(.02, .3), vec2(.22,.3))*.6);
+  col = mix(PAGE, col, .3+.7*wash);
 
   vec3 A = col;
   float k = S/1000.;
   vec2 q = p/k;
   vec2 R = uRes/k;
-  silk(A,q,vec2(R.x*.62,R.y*.95), .25, 420., vec2(500.,900.), 5.6, vec3(.75,.8,1.), mix(BLUE,ICE,.45), PEARL, .55,.35,cool);
-  silk(A,q,vec2(R.x*.98,R.y*.55), .2, 380., vec2(700.,800.), 2.2, vec3(.8,.78,1.), mix(IRIS,vec3(.8,.78,1.),.45), PEARL, .6,.35,cool);
-  col = mix(col, A, (.75+.1*uLive)*wash);
+  silk(A,q,vec2(R.x*.42,R.y*.75), .25, 420., vec2(500.,900.), 5.6, vec3(.75,.8,1.), mix(BLUE,ICE,.45), PEARL, .55,.35,cool);
+  silk(A,q,vec2(R.x*.95,R.y*.55), .2, 380., vec2(700.,800.), 2.2, vec3(.8,.78,1.), mix(IRIS,vec3(.8,.78,1.),.45), PEARL, .6,.35,cool);
+  col = mix(col, A, (.7+.1*uLive)*wash);
 
   col += (hash(frag)-0.5)*uGrain;
   gl_FragColor = vec4(col,1.);
