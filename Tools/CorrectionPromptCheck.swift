@@ -1,4 +1,4 @@
-// xcrun swiftc -swift-version 6 Mac/CorrectionPromptModel.swift Mac/IndicatorPlacement.swift Tools/CorrectionPromptCheck.swift -o .build/correction-check
+// xcrun swiftc -swift-version 6 Mac/CorrectionPromptModel.swift Mac/IndicatorPlacement.swift Mac/IndicatorPresence.swift Mac/IndicatorDisplay.swift Tools/CorrectionPromptCheck.swift -o .build/correction-check
 import CoreGraphics
 import Foundation
 
@@ -195,6 +195,23 @@ import Foundation
                 }
             }
         }
+        // Beside a shared edge, the card stays on the pill's display.
+        let arranged = [
+            IndicatorDisplay(id: "main", frame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+                             visibleFrame: CGRect(x: 0, y: 70, width: 1512, height: 879)),
+            IndicatorDisplay(id: "left", frame: CGRect(x: -2560, y: -200, width: 2560, height: 1440)),
+            IndicatorDisplay(id: "above", frame: CGRect(x: 0, y: 982, width: 1920, height: 1080))
+        ]
+        for display in arranged {
+            for saved in [[1, 0.5], [0, 0.5], [0.5, 0], [0.5, 1], [0, 1], [1, 0]] {
+                let pill = IndicatorPlacement.restore(saved, in: display.visibleFrame).frame(in: display.visibleFrame, active: false)
+                let found = IndicatorDisplay.nearest(to: pill, in: arranged)
+                precondition(found == display)
+                let card = CorrectionPromptLayout(pill: pill, size: CGSize(width: 392, height: 146), in: found!.visibleFrame).frame
+                precondition(display.visibleFrame.contains(card))
+            }
+        }
+
         let tiny = CGRect(x: 0, y: 0, width: 300, height: 120)
         let squeezed = CorrectionPromptLayout(pill: CGRect(x: 8, y: 8, width: 52, height: 19),
                                               size: CGSize(width: 392, height: 200), in: tiny)
