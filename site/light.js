@@ -73,19 +73,21 @@ void main(){
   // The page's own color, with a pale wash that gathers behind the scene.
   vec3 PAGE = vec3(.965,.965,.976);
   vec3 col = PAGE;
-  float wash = smoothstep(.42,1.,uv.x);
-  col = mix(col, vec3(.88,.89,1.), wash*.8);
-  col = mix(col, vec3(.72,.66,1.), glow(uv, vec2(.95+.02*sin(t*.3), .1), vec2(.3,.5))*.75);
-  col = mix(col, vec3(.62,.74,1.), glow(uv, vec2(.78, .62+.02*cos(t*.27)), vec2(.2,.36))*(.45+.15*uLive));
-  col = mix(col, vec3(1.,.76,.72), glow(uv, vec2(1., .88), vec2(.22,.3))*.7);
+  float wash = smoothstep(.2,.62,uv.x);
+  vec3 sky = mix(vec3(.90,.89,1.), vec3(.84,.89,1.), smoothstep(0.,1.,uv.y));
+  sky = mix(sky, vec3(.70,.64,1.), glow(uv, vec2(.95+.02*sin(t*.3), .04), vec2(.35,.5))*.85);
+  sky = mix(sky, vec3(.58,.71,1.), glow(uv, vec2(.62, 1.05+.02*cos(t*.27)), vec2(.3,.36))*.6);
+  sky = mix(sky, vec3(1.,.74,.70), glow(uv, vec2(1., 1.), vec2(.25,.32))*.8);
+  sky = mix(sky, PEARL, glow(uv, vec2(.5,.5), vec2(.24,.4))*.75);
+  col = mix(col, sky, wash*.9);
 
   vec3 A = col;
   float k = S/1000.;
   vec2 q = p/k;
   vec2 R = uRes/k;
-  silk(A,q,vec2(R.x*.78,R.y*.95), .25, 380., vec2(500.,900.), 5.6, vec3(.75,.8,1.), mix(BLUE,ICE,.45), PEARL, .5,.35,cool);
-  silk(A,q,vec2(R.x*1.,R.y*.55), .2, 360., vec2(700.,800.), 2.2, vec3(.8,.78,1.), mix(IRIS,vec3(.8,.78,1.),.45), PEARL, .55,.35,cool);
-  col = mix(col, A, (.7+.15*uLive)*wash);
+  silk(A,q,vec2(R.x*.62,R.y*.98), .25, 400., vec2(500.,900.), 5.6, vec3(.75,.8,1.), mix(BLUE,ICE,.45), PEARL, .5,.35,cool);
+  silk(A,q,vec2(R.x*.98,R.y*.55), .2, 360., vec2(700.,800.), 2.2, vec3(.8,.78,1.), mix(IRIS,vec3(.8,.78,1.),.45), PEARL, .55,.35,cool);
+  col = mix(col, A, (.7+.12*uLive)*wash);
 
   col += (hash(frag)-0.5)*uGrain;
   gl_FragColor = vec4(col,1.);
