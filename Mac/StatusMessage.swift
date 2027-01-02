@@ -11,13 +11,13 @@ struct StatusMessage: Hashable {
     static let seeking = StatusMessage(symbol: "viewfinder", title: "Face your iPhone")
     static let invitation = StatusMessage(title: "Try your first phrase", detail: "Hold, speak silently, then release")
     static let review = StatusMessage(symbol: "questionmark.bubble", title: "Check the last phrase beside the pill")
-    static let preparing = StatusMessage(title: "Getting ready")
     static let pairing = StatusMessage(title: "Pairing with iPhone")
-    static let reconnecting = StatusMessage(title: "Reconnecting")
+    static let connecting = StatusMessage(title: "Connecting")
+    static let looking = StatusMessage(title: "Looking for your iPhone")
     static let connect = StatusMessage(title: "Connect your iPhone")
     static let paused = StatusMessage(title: "iPhone disconnected")
     static func waiting(_ app: String) -> StatusMessage {
-        StatusMessage(title: "iPhone disconnected", detail: "Open \(app) on your iPhone")
+        StatusMessage(title: "Open \(app) on your iPhone")
     }
     static func update(phone: Bool) -> StatusMessage {
         StatusMessage(title: phone ? "Update LipSync on your iPhone" : "Update LipSync on your Mac")
@@ -34,6 +34,10 @@ struct StatusMessage: Hashable {
 
     static let saved = StatusMessage(symbol: "text.cursor", title: "Saved in History",
                                      detail: "Click a text field before reading to type there")
+    static let moved = StatusMessage(symbol: "text.cursor", title: saved.title,
+                                     detail: "The cursor or text field changed")
+    static let unsupported = StatusMessage(symbol: "text.cursor", title: saved.title,
+                                           detail: "Couldn’t type in that field")
     static let stoppedEarly = StatusMessage(symbol: "clock.arrow.circlepath", title: "Reading stopped early",
                                             detail: "Your text is saved in History")
     static let checkField = StatusMessage(symbol: "text.cursor", title: "Check your text field",
@@ -69,9 +73,9 @@ struct StatusMessage: Hashable {
     /// A reading whose text is in History but may not be where it was meant to go.
     static func delivery(_ reason: String) -> StatusMessage {
         switch reason {
-        case "Click where you want to type.", "Click a text field.",
-             "The cursor moved. Text stayed in LipSync.",
-             "This field doesn’t support direct typing.": saved
+        case "Click where you want to type.", "Click a text field.": saved
+        case "The cursor moved. Text stayed in LipSync.": moved
+        case "This field doesn’t support direct typing.": unsupported
         case "Couldn’t confirm typing. Check the editor before trying again.",
              "Couldn’t confirm the change. Check the text field.",
              "The previous phrase wasn’t fully updated. Check the text field and History.": checkField
@@ -87,10 +91,12 @@ struct StatusMessage: Hashable {
 
     static let network = StatusMessage(title: "Allow Local Network access")
     static let offline = StatusMessage(title: "Couldn’t connect to your iPhone")
+    static let readerFailed = StatusMessage(title: "Lip reading couldn’t start")
 
     /// Only reasons the user can act on keep their own wording.
-    static func connection(_ reason: String, app: String) -> StatusMessage {
-        switch reason {
+    static func connection(_ reason: String, app: String, readerFailed failed: Bool = false) -> StatusMessage {
+        if failed { return readerFailed }
+        return switch reason {
         case "Allow LipSync in System Settings → Privacy & Security → Local Network.": network
         case "Can’t search for iPhone. Check Wi-Fi on this Mac.":
             StatusMessage(title: offline.title, detail: "Check Wi-Fi on this Mac")
@@ -107,5 +113,36 @@ struct StatusMessage: Hashable {
 
     static func plain(_ text: String) -> String {
         text.hasSuffix(".") && !text.hasSuffix("..") ? String(text.dropLast()) : text
+    }
+}
+
+/// Keeps brief connection states out of the status box.
+enum StatusWait: Equatable {
+    case none
+    /// No saved iPhone in sight, at launch or after a drop.
+    case away
+    /// The saved iPhone is reconnecting or the reader is loading.
+    case joining
+    /// Just connected, before the camera has had time to find a face.
+    case arriving
+
+    enum Stage: Int, Comparable {
+        case brief, settled, long
+        static func < (a: Stage, b: Stage) -> Bool { a.rawValue < b.rawValue }
+    }
+
+    /// Seconds after which each later stage begins.
+    var delays: [Double] {
+        switch self {
+        case .none: []
+        case .away: [4, 20]
+        case .joining: [1]
+        case .arriving: [1.5]
+        }
+    }
+
+    func stage(after seconds: Double) -> Stage {
+        guard self != .none else { return .long }
+        return Stage(rawValue: delays.filter { seconds >= $0 }.count) ?? .long
     }
 }

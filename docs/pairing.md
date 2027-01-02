@@ -11,7 +11,7 @@ The Mac and the full iPhone app find each other over Bonjour. Both screens show 
 5. Only then does the iPhone ask for the camera. It sends its approval once the camera is running, and the Mac answers with its own.
 6. The Mac loads its reader, both sides [negotiate the protocol](protocol.md) and save a credential. Later sessions reconnect on their own.
 
-To pair again later, choose **Pair Again** on the Mac while it waits for the saved iPhone, or **iPhone Setup** from the connected indicator.
+To pair again later, choose **Pair Again** on the Mac while it waits for the saved iPhone (right-click the status box, or use the button that appears after 20 seconds), or **iPhone Setup** from the connected indicator.
 
 After **Pair Again**, the Mac also accepts its saved iPhone. An iPhone that still has this Mac selected reconnects without a new code. To pair an iPhone that is waiting for a different Mac, tap **Add Mac** on the iPhone. **iPhone Setup** and **Pair Another iPhone** look only for a new pairing.
 

@@ -26,6 +26,9 @@ final class ReadingSession {
 
     private(set) var phase = Phase.off
     private(set) var message: String?
+    /// The reader couldn't start for a saved iPhone. That drops the link and
+    /// the iPhone retries, so this outlasts `message` until the next success.
+    private(set) var readerFailed = false
     private(set) var transcript = ""
     private(set) var frameCount = 0
     private(set) var generation: UInt16?
@@ -358,6 +361,7 @@ final class ReadingSession {
     #endif
 
     func endPairingSearch() {
+        if readerFailed { readerFailed = false }
         pairingAllowed = false
         enrollment = nil
         endSeeking()
@@ -619,6 +623,7 @@ final class ReadingSession {
                 if !Task.isCancelled {
                     work = nil
                     disable(error.localizedDescription)
+                    if resumed != nil && nearby && !seeksPhone { readerFailed = true }
                 }
             }
         }
@@ -783,6 +788,7 @@ final class ReadingSession {
 
     private func becomeReady() {
         phase = .ready
+        if readerFailed { readerFailed = false }
         if exchange != nil { pairingLimiter.reset() }
         if let savedNotice {
             insertionIssue = savedNotice

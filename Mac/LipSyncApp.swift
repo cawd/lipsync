@@ -422,6 +422,10 @@ private struct ReadingPanel: View {
     let showSettings: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var confirmingForget = false
+    @State private var waited: (wait: StatusWait, stage: StatusWait.Stage) = (.none, .brief)
+    /// The camera hasn't found a face since this connection began.
+    @State private var arriving = true
+    @State private var shown = ShownStatus()
     private var session: ReadingSession { viewer.reading }
     private var active: Bool {
         held != nil || [.recording, .finishing, .decoding].contains(session.phase)
@@ -475,9 +479,9 @@ private struct ReadingPanel: View {
         .padding(.vertical, DesktopStyle.rowPadding)
         .background {
             if firstUse != nil {
-                ReadingPlate(shape: DesktopStyle.surface, active: active, seeking: seeking)
+                ReadingPlate(shape: DesktopStyle.surface, active: active, seeking: showsSeeking)
                     .animation(.easeInOut(duration: 0.25), value: active)
-                    .animation(.easeInOut(duration: 0.3), value: seeking)
+                    .animation(.easeInOut(duration: 0.3), value: showsSeeking)
                     .matchedGeometryEffect(id: ConnectPage.Element.plate, in: motion)
                     .transition(.identity)
                 Color.clear
@@ -487,9 +491,9 @@ private struct ReadingPanel: View {
             } else if active {
                 ReadingPlate(shape: DesktopStyle.surface, active: true).transition(.identity)
             } else {
-                ReadingPlate(shape: DesktopStyle.surface, active: false, seeking: seeking)
+                ReadingPlate(shape: DesktopStyle.surface, active: false, seeking: showsSeeking)
                     // A color change only, so it eases with Reduce Motion too.
-                    .animation(.easeInOut(duration: 0.3), value: seeking)
+                    .animation(.easeInOut(duration: 0.3), value: showsSeeking)
                     .matchedGeometryEffect(id: ConnectPage.Element.plate, in: motion)
                     .transition(plateTransition)
                 Color.clear
@@ -499,7 +503,48 @@ private struct ReadingPanel: View {
             }
         }
         .fixedSize(horizontal: false, vertical: true)
+        .task(id: wait) {
+            let wait = wait
+            waited = (wait, .brief)
+            var elapsed = 0.0
+            for delay in wait.delays {
+                do { try await Task.sleep(for: .seconds(delay - elapsed)) } catch { return }
+                elapsed = delay
+                withAnimation(reduceMotion ? nil : SetupMotion.fade) {
+                    waited = (wait, wait.stage(after: delay))
+                    if wait == .arriving { arriving = false }
+                }
+            }
+        }
+        .onChange(of: [.off, .preparing, .connecting].contains(session.phase), initial: true) { _, away in
+            // Returning from Settings is no arrival.
+            arriving = away || (!session.canStart && !active && viewer.readySince.duration(to: .now) < .seconds(5))
+        }
+        .onChange(of: session.canStart || active) { _, found in
+            if found { arriving = false }
+        }
     }
+
+    private var wait: StatusWait {
+        guard viewer.findsNearby, !viewer.phonePaused, !active, !session.readerFailed else { return .none }
+        if session.phase == .preparing { return .joining }
+        if seeking && arriving && (waited.wait == .arriving || viewer.readySince.duration(to: .now) < .seconds(5)) {
+            return .arriving
+        }
+        switch viewer.idleConnection {
+        case .waiting: return .away
+        case .reconnecting: return .joining
+        default: return .none
+        }
+    }
+
+    private var stage: StatusWait.Stage {
+        let wait = wait
+        if wait == .none { return .long }
+        return waited.wait == wait ? waited.stage : .brief
+    }
+
+    private var showsSeeking: Bool { seeking && !(wait == .arriving && stage == .brief) }
 
     private static var swap: AnyTransition { StatusBoxRow<ShortcutHint>.swap }
     private var appName: String { PairingChannel.current.appName }
@@ -512,6 +557,8 @@ private struct ReadingPanel: View {
                 if session.remembersPhone {
                     if viewer.phonePaused {
                         Button("Pair Another iPhone", action: viewer.presentSetup)
+                    } else if viewer.idleConnection == .waiting {
+                        Button("Pair Again", action: viewer.presentSetup)
                     }
                     Button("Forget iPhone") { confirmingForget = true }
                 }
@@ -523,6 +570,28 @@ private struct ReadingPanel: View {
     }
 
     private var content: StatusContent {
+        if viewer.findsNearby, !viewer.phonePaused, session.readerFailed, session.updateRequired == nil,
+           session.phase == .off || session.phase == .preparing {
+            shown.content = nil
+            return StatusContent(message: .connection("", app: appName, readerFailed: true), muted: true,
+                                 badge: "exclamationmark",
+                                 actions: [.init(title: "Try Again", run: viewer.presentSetup)], menu: true)
+        }
+        let next: StatusContent
+        switch (wait, stage) {
+        case (.joining, .brief), (.arriving, .brief):
+            // A quick connection goes straight on from what was showing.
+            return shown.content ?? StatusContent(message: .looking)
+        case (.joining, _):
+            next = StatusContent(message: .connecting, busy: true)
+        default:
+            next = settled
+        }
+        shown.content = wait == .none ? nil : next
+        return next
+    }
+
+    private var settled: StatusContent {
         if case let .pairing(code) = session.phase {
             return StatusContent(message: StatusMessage(title: "Code \(code.prefix(code.count / 2)) \(code.suffix(code.count / 2))",
                                                         detail: "If it matches, tap Allow Lip Reading on your iPhone",
@@ -558,21 +627,24 @@ private struct ReadingPanel: View {
             case .unpaired:
                 StatusContent(message: .connect,
                               actions: [.init(title: "Connect", label: "Connect your iPhone", run: viewer.presentSetup)])
+            case .waiting where stage == .brief:
+                StatusContent(message: .looking)
             case .waiting:
-                // The saved iPhone may be gone or may have forgotten this Mac.
+                // The saved iPhone reconnects by itself. Pairing again is for
+                // one that is gone or has forgotten this Mac.
                 StatusContent(message: .waiting(appName),
-                              actions: [.init(title: "Pair Again", quiet: true,
+                              actions: stage < .long ? [] : [.init(title: "Pair Again", quiet: true,
                                               help: "Pair this iPhone again or pair another one", run: viewer.presentSetup)])
             case .paused:
                 StatusContent(message: .paused, actions: [.init(title: "Reconnect", run: viewer.reconnectPhone)])
             case .reconnecting:
-                StatusContent(message: .reconnecting, busy: true)
+                StatusContent(message: .connecting, busy: true)
             case .failed(NearbyReceiver.localNetworkDenied):
                 StatusContent(message: .network, muted: true, badge: "exclamationmark", actions: [.init(title: "Open Settings") {
                     NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")!)
                 }])
             case .failed(let message):
-                StatusContent(message: .connection(message, app: appName), muted: true, badge: "exclamationmark",
+                StatusContent(message: .connection(message, app: appName, readerFailed: session.readerFailed), muted: true, badge: "exclamationmark",
                               actions: [.init(title: "Try Again", run: viewer.presentSetup)])
             }
             content.menu = true
@@ -594,7 +666,7 @@ private struct ReadingPanel: View {
         case .disconnected, .waitingForApp:
             return StatusContent(message: open)
         case .waitingForConnect:
-            if session.reconnecting { return StatusContent(message: .reconnecting, busy: true) }
+            if session.reconnecting { return StatusContent(message: .connecting, busy: true) }
             if viewer.findsNearby && viewer.nearby { return StatusContent(message: open) }
             return StatusContent(message: StatusMessage(title: "Tap Connect to Mac on your iPhone"))
         case .error(let message):
@@ -629,7 +701,7 @@ private struct ReadingPanel: View {
         }
         switch session.phase {
         case .preparing, .connecting:
-            return StatusContent(message: session.phase == .preparing ? .preparing : .pairing, busy: true, actions: [cancel])
+            return StatusContent(message: session.phase == .preparing ? .connecting : .pairing, busy: true, actions: [cancel])
         case .ready:
             return firstUse != nil ? StatusContent(message: .invitation)
                                    : StatusContent(message: StatusMessage(title: ""), hint: true)
@@ -673,6 +745,11 @@ private struct ReadingPanel: View {
             .frame(height: 16)
         }
     }
+}
+
+/// What the status box showed while waiting for the iPhone.
+@MainActor private final class ShownStatus {
+    var content: StatusContent?
 }
 
 /// Keep tracking updates local to the icon while the draft stays selectable.

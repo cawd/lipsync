@@ -8,6 +8,7 @@ import Synchronization
 @MainActor final class ReaderProcess {
     static var loads = 0
     static var waitForWarmUp = true
+    static var failsWarmUp = false
     private var loaded = false
     func cancel() { loaded = false }
     func retire() { cancel() }
@@ -21,6 +22,7 @@ import Synchronization
     func clearCorrections() async throws { fatalError() }
     func warmUp() async throws {
         while Self.waitForWarmUp { try await Task.sleep(for: .milliseconds(10)) }
+        if Self.failsWarmUp { throw CocoaError(.fileNoSuchFile) }
         if !loaded { Self.loads += 1 }
         loaded = true
     }
@@ -382,9 +384,13 @@ final class RawMac: Sendable {
 
         viewer.disconnectPhone()
         precondition(viewer.idleConnection == .paused)
+        ReaderProcess.failsWarmUp = true
         viewer.reconnectPhone()
+        // The failure stays known after the link drops.
+        try await wait { session.readerFailed && viewer.link != .connected }
+        ReaderProcess.failsWarmUp = false
         try await wait { camera.paired && session.phase == .ready }
-        precondition(viewer.idleConnection == nil)
+        precondition(viewer.idleConnection == nil && !session.readerFailed)
         precondition(IdleConnection.state(link: .waitingForConnect, nearby: true, remembers: true, paused: false,
                                           reconnecting: true, message: nil) == .reconnecting)
         precondition(IdleConnection.state(link: .error(NearbyReceiver.localNetworkDenied), nearby: true, remembers: true,

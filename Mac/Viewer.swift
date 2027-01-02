@@ -72,6 +72,8 @@ final class Viewer {
     @ObservationIgnored private var listener: Task<Void, Never>?
     @ObservationIgnored private var watchdog: Task<Void, Never>?
     private let output = MeasurementStream.requested()
+    /// When the current connection became ready.
+    @ObservationIgnored private(set) var readySince = ContinuousClock.now
 
     private enum Event: Sendable {
         case state(USBState)
@@ -338,6 +340,7 @@ final class Viewer {
         }
         reading.onReady = { [weak self] in
             guard let self else { return }
+            self.readySince = .now
             (self.receiver as? NearbyReceiver)?.finishedSeeking()
             if self.phonePaused { self.phonePaused = false }
             #if LIPSYNC_CLIP_PREVIEW
