@@ -105,7 +105,7 @@ struct FirstUseHint: View {
     }
 }
 
-/// "Hold ⌃ ⌥ Space to start", with one key for each part of the shortcut.
+/// "Hold [⌃⌥Space] or iPhone to read".
 struct ShortcutHint: View {
     let shortcut: HoldShortcut?
     let change: () -> Void
@@ -114,62 +114,32 @@ struct ShortcutHint: View {
         Group {
             if let shortcut {
                 ViewThatFits(in: .horizontal) {
-                    line(shortcut, tail: true)
-                    line(shortcut, tail: false)
-                    line(shortcut, tail: false, joined: true)
+                    line(shortcut, tail: true).fixedSize()
+                    // A narrow window wraps the rest below.
+                    VStack(alignment: .leading, spacing: 4) {
+                        line(shortcut, tail: false)
+                        Text("or iPhone to read")
+                    }
                 }
             } else {
                 Text("Hold the iPhone screen to read")
             }
         }
-        .font(.system(size: 15, weight: .medium))
         .animation(nil, value: shortcut)
     }
 
-    private func line(_ shortcut: HoldShortcut, tail: Bool, joined: Bool = false) -> some View {
-        HStack(spacing: 8) {
+    private func line(_ shortcut: HoldShortcut, tail: Bool) -> some View {
+        HStack(spacing: 6) {
             Text("Hold")
             Button(action: change) {
-                HStack(spacing: 4) {
-                    ForEach(Array((joined ? [shortcut.label] : Self.keys(shortcut)).enumerated()), id: \.offset) { _, key in
-                        StatusKey(key: key)
-                    }
-                }
-                .contentShape(Rectangle())
+                Text(shortcut.label).modifier(DesktopKeycap())
             }
-            .buttonStyle(SetupPressStyle())
+            .buttonStyle(.plain)
             .accessibilityLabel("Change shortcut")
             .accessibilityValue(shortcut.label)
             .help("Change keyboard shortcut")
-            if tail { Text("to start") }
+            if tail { Text("or iPhone to read") }
         }
-        .fixedSize()
-    }
-
-    static func keys(_ shortcut: HoldShortcut) -> [String] {
-        guard shortcut.loneModifier == nil else { return [shortcut.label] }
-        let modifiers = shortcut.label.prefix { "⌃⌥⇧⌘".contains($0) }
-        return modifiers.map(String.init) + [String(shortcut.label.dropFirst(modifiers.count))]
-    }
-}
-
-private struct StatusKey: View {
-    let key: String
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-        let dark = scheme == .dark
-        Text(verbatim: key)
-            .font(.system(size: 14, weight: .medium))
-            .foregroundStyle(.primary)
-            .lineLimit(1)
-            .padding(.horizontal, 8)
-            .frame(minWidth: 30, minHeight: 30)
-            .background(dark ? Color.white.opacity(0.1) : .white, in: shape)
-            .overlay { shape.strokeBorder(Color.primary.opacity(contrast == .increased ? 0.5 : 0.12), lineWidth: 1) }
-            .background { shape.fill(Color.primary.opacity(dark ? 0 : 0.1)).offset(y: 1.5) }
     }
 }
 
