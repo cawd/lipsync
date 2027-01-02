@@ -51,7 +51,12 @@ h1 span { display: block; color: var(--faint); }
 .scene { position: absolute; inset: 0; overflow: hidden; pointer-events: none; user-select: none; -webkit-user-select: none; }
 .cam { position: absolute; left: 0; top: 0; transform-origin: 0 0; visibility: hidden; }
 .cam.ready { visibility: visible; }
-.cam > * { position: absolute; left: 0; top: 0; }
+.cam > *, .rig > * { position: absolute; left: 0; top: 0; }
+/* A faint depth of field: the far and near edges soften. */
+.lens { inset: 0 !important; pointer-events: none; }
+.lens i { position: absolute; left: 0; right: 0; height: var(--d, 0px); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
+.lens i:first-child { top: var(--y0, 0px); -webkit-mask-image: linear-gradient(#000, transparent); mask-image: linear-gradient(#000, transparent); }
+.lens i:last-child { top: var(--y1, 0px); -webkit-mask-image: linear-gradient(transparent, #000); mask-image: linear-gradient(transparent, #000); }
 
 .pause { position: absolute; right: 16px; bottom: 16px; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: var(--ink); background: rgba(255,255,255,.55); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); opacity: 0; transition: opacity .2s, background .2s; }
 .stage:hover .pause, .pause:focus-visible, .pause.off { opacity: 1; }
@@ -152,6 +157,29 @@ h1 span { display: block; color: var(--faint); }
 .keys-r { right: calc(var(--w) * -.009); top: 26%; height: 11.5%; background: linear-gradient(270deg, #9da1a8, #e9ebee); }
 .keys-r::after { content: ""; position: absolute; top: calc(var(--w) * .62); right: calc(var(--w) * .004); width: 100%; height: 62%; border-radius: 2px; background: linear-gradient(270deg, #8d9198, #d5d8dc); }
 
+.compact .cap { padding: 0 8px; }
+.compact .cap b { font-size: 13px; line-height: 17px; }
+.compact .cap span { font-size: 11.5px; line-height: 15px; }
+.compact .won b { font-size: 14px; }
+
+/* The iPhone app's reading screen, in iPhone points, at a larger text size. */
+.device { box-shadow: inset 0 0 0 1px rgba(255,255,255,.55), inset 0 0 calc(var(--w) * .012) rgba(60,64,72,.6), 0 0 0 .75px rgba(70,74,84,.9), 0 2px 6px rgba(30,25,80,.1), 0 24px 60px -16px rgba(40,30,120,.4); }
+.ios { position: absolute; left: 0; top: 0; width: 393px; height: 854px; transform-origin: 0 0; color: #1c1c1e; }
+.ios > * { position: absolute; }
+#ios-art { inset: 0; width: 100%; height: 100%; }
+.ios-bar { left: 0; right: 0; top: 20px; height: 24px; }
+.ios-bar b { position: absolute; left: 52px; font-size: 17px; line-height: 24px; font-weight: 600; }
+.ios-bar svg { position: absolute; right: 32px; top: 5px; width: 72px; height: 14px; }
+.ios svg .f { fill: currentColor; stroke: none; }
+.ios-head { left: 0; right: 0; top: 80px; display: flex; justify-content: center; align-items: center; gap: 7px; font-size: 17px; line-height: 22px; font-weight: 500; }
+.ios-head svg { width: 20px; height: 14px; }
+.ios-head .chev { width: 10px; height: 10px; opacity: .5; }
+.ios-cap { left: 28px; right: 28px; top: 398px; text-align: center; font-size: 26px; line-height: 34px; font-weight: 500; letter-spacing: -.015em; }
+.ios-guide { left: 0; right: 0; bottom: 118px; display: flex; flex-direction: column; align-items: center; gap: 10px; font-size: 18px; line-height: 24px; font-weight: 500; color: rgba(0,0,0,.72); }
+.ios-guide.on { color: rgba(0,0,0,.88); }
+.ios-guide svg { width: 16px; height: 10px; stroke-width: 2.2; }
+.ios-home { left: 50%; bottom: 9px; width: 134px; height: 5px; margin-left: -67px; border-radius: 3px; background: rgba(0,0,0,.8); }
+
 /* A generic agent app */
 .agent { display: flex; flex-direction: column; box-shadow: 0 -.75px 0 rgba(0,0,0,var(--seam, 0)); }
 .bar { position: absolute; inset: 0 0 auto; height: 38px; display: flex; align-items: center; gap: 16px; padding: 0 14px; box-shadow: inset 0 -.75px 0 rgba(0,0,0,var(--seam, 0)); font-weight: 550; }
@@ -216,7 +244,7 @@ dialog p { margin-top: 8px; color: var(--mute); text-wrap: balance; }
   .pitch { padding: 28px 14px 28px; max-width: 640px; }
   h1 { font-size: clamp(30px, 6.4vw, 42px); }
   .cta { margin-top: 22px; gap: 10px; }
-  .stage { height: clamp(460px, 128vw, 640px); border-radius: 18px; }
+  .stage { height: clamp(560px, 160vw, 760px); border-radius: 18px; }
   .facts { order: 3; justify-content: center; padding: 22px 14px 0; }
   .info { grid-template-columns: minmax(0, 1fr); }
 }
