@@ -479,9 +479,9 @@ private struct ReadingPanel: View {
         .padding(.vertical, DesktopStyle.rowPadding)
         .background {
             if firstUse != nil {
-                ReadingPlate(shape: DesktopStyle.surface, active: active, seeking: showsSeeking)
+                ReadingPlate(shape: DesktopStyle.surface, active: active, alarmed: alarmed)
                     .animation(.easeInOut(duration: 0.25), value: active)
-                    .animation(.easeInOut(duration: 0.3), value: showsSeeking)
+                    .animation(.easeInOut(duration: 0.3), value: alarmed)
                     .matchedGeometryEffect(id: ConnectPage.Element.plate, in: motion)
                     .transition(.identity)
                 Color.clear
@@ -491,9 +491,9 @@ private struct ReadingPanel: View {
             } else if active {
                 ReadingPlate(shape: DesktopStyle.surface, active: true).transition(.identity)
             } else {
-                ReadingPlate(shape: DesktopStyle.surface, active: false, seeking: showsSeeking)
+                ReadingPlate(shape: DesktopStyle.surface, active: false, alarmed: alarmed)
                     // A color change only, so it eases with Reduce Motion too.
-                    .animation(.easeInOut(duration: 0.3), value: showsSeeking)
+                    .animation(.easeInOut(duration: 0.3), value: alarmed)
                     .matchedGeometryEffect(id: ConnectPage.Element.plate, in: motion)
                     .transition(plateTransition)
                 Color.clear
@@ -544,7 +544,7 @@ private struct ReadingPanel: View {
         return waited.wait == wait ? waited.stage : .brief
     }
 
-    private var showsSeeking: Bool { seeking && !(wait == .arriving && stage == .brief) }
+    private var alarmed: Bool { !active && content.message.tone == .attention }
 
     private static var swap: AnyTransition { StatusBoxRow<ShortcutHint>.swap }
     private var appName: String { PairingChannel.current.appName }
@@ -573,17 +573,16 @@ private struct ReadingPanel: View {
         if viewer.findsNearby, !viewer.phonePaused, session.readerFailed, session.updateRequired == nil,
            session.phase == .off || session.phase == .preparing {
             shown.content = nil
-            return StatusContent(message: .connection("", app: appName, readerFailed: true), muted: true,
-                                 badge: "exclamationmark",
+            return StatusContent(message: .readerFailed,
                                  actions: [.init(title: "Try Again", run: viewer.presentSetup)], menu: true)
         }
         let next: StatusContent
         switch (wait, stage) {
         case (.joining, .brief), (.arriving, .brief):
             // A quick connection goes straight on from what was showing.
-            return shown.content ?? StatusContent(message: .looking)
+            return shown.content ?? StatusContent(message: .connecting, quiet: true)
         case (.joining, _):
-            next = StatusContent(message: .connecting, busy: true)
+            next = StatusContent(message: .connecting)
         default:
             next = settled
         }
@@ -593,7 +592,7 @@ private struct ReadingPanel: View {
 
     private var settled: StatusContent {
         if case let .pairing(code) = session.phase {
-            return StatusContent(message: StatusMessage(title: "Code \(code.prefix(code.count / 2)) \(code.suffix(code.count / 2))",
+            return StatusContent(message: StatusMessage(tone: .notice, title: "Code \(code.prefix(code.count / 2)) \(code.suffix(code.count / 2))",
                                                         detail: "If it matches, tap Allow Lip Reading on your iPhone",
                                                         spoken: "Pairing code \(code.map(String.init).joined(separator: " "))"),
                                  actions: [cancel])
@@ -606,7 +605,7 @@ private struct ReadingPanel: View {
                 actions.append(.init(title: "App Store", quiet: true) { NSWorkspace.shared.open(link) })
             }
             actions.append(.init(title: "Try Again", run: viewer.presentSetup))
-            return StatusContent(message: .update(phone: refusal.device == .phone), badge: "arrow.down", actions: actions)
+            return StatusContent(message: .update(phone: refusal.device == .phone), actions: actions)
         }
         return session.phase == .off ? connection : status
     }
@@ -617,7 +616,7 @@ private struct ReadingPanel: View {
         #if LIPSYNC_CLIP_PREVIEW
         if viewer.phonePaused { return connect }
         if viewer.link == .error(NearbyReceiver.localNetworkDenied) {
-            return StatusContent(message: .network, muted: true, badge: "exclamationmark",
+            return StatusContent(message: .network,
                                  actions: [.init(title: "Open Settings", run: ClipCode.preview.openSettings)])
         }
         return connect
@@ -628,23 +627,23 @@ private struct ReadingPanel: View {
                 StatusContent(message: .connect,
                               actions: [.init(title: "Connect", label: "Connect your iPhone", run: viewer.presentSetup)])
             case .waiting where stage == .brief:
-                StatusContent(message: .looking)
+                StatusContent(message: .connecting, quiet: true)
             case .waiting:
                 // The saved iPhone reconnects by itself. Pairing again is for
                 // one that is gone or has forgotten this Mac.
-                StatusContent(message: .waiting(appName),
+                StatusContent(message: .disconnected,
                               actions: stage < .long ? [] : [.init(title: "Pair Again", quiet: true,
                                               help: "Pair this iPhone again or pair another one", run: viewer.presentSetup)])
             case .paused:
-                StatusContent(message: .paused, actions: [.init(title: "Reconnect", run: viewer.reconnectPhone)])
+                StatusContent(message: .disconnected, actions: [.init(title: "Reconnect", run: viewer.reconnectPhone)])
             case .reconnecting:
-                StatusContent(message: .connecting, busy: true)
+                StatusContent(message: .connecting)
             case .failed(NearbyReceiver.localNetworkDenied):
-                StatusContent(message: .network, muted: true, badge: "exclamationmark", actions: [.init(title: "Open Settings") {
+                StatusContent(message: .network, actions: [.init(title: "Open Settings") {
                     NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")!)
                 }])
             case .failed(let message):
-                StatusContent(message: .connection(message, app: appName, readerFailed: session.readerFailed), muted: true, badge: "exclamationmark",
+                StatusContent(message: .connection(message, app: appName),
                               actions: [.init(title: "Try Again", run: viewer.presentSetup)])
             }
             content.menu = true
@@ -658,7 +657,7 @@ private struct ReadingPanel: View {
             if let reason { content.message.detail = StatusMessage.plain(reason) }
             return content
         }
-        let open = StatusMessage(title: "Open \(appName) on your iPhone")
+        let open = StatusMessage.disconnected
         switch viewer.link {
         case .waitingForApp where !viewer.nearby && ConnectPage.hasClip,
              .disconnected where !viewer.nearby && ConnectPage.hasClip:
@@ -666,14 +665,13 @@ private struct ReadingPanel: View {
         case .disconnected, .waitingForApp:
             return StatusContent(message: open)
         case .waitingForConnect:
-            if session.reconnecting { return StatusContent(message: .connecting, busy: true) }
+            if session.reconnecting { return StatusContent(message: .connecting) }
             if viewer.findsNearby && viewer.nearby { return StatusContent(message: open) }
-            return StatusContent(message: StatusMessage(title: "Tap Connect to Mac on your iPhone"))
+            return StatusContent(message: StatusMessage(tone: .notice, title: "Tap Connect to Mac on your iPhone"))
         case .error(let message):
-            return StatusContent(message: StatusMessage(title: StatusMessage.plain(message)), muted: true,
-                                 badge: "exclamationmark")
+            return StatusContent(message: StatusMessage(tone: .attention, title: StatusMessage.plain(message)))
         case .connected:
-            return StatusContent(message: StatusMessage(title: session.message.map(StatusMessage.plain)
+            return StatusContent(message: StatusMessage(tone: .notice, title: session.message.map(StatusMessage.plain)
                                                             ?? "Images are shared only while reading"),
                                  actions: [.init(title: reason != nil ? "Try Again" : "Pair iPhone") { session.enable() }])
         }
@@ -689,9 +687,9 @@ private struct ReadingPanel: View {
 
     private var status: StatusContent {
         if session.phase == .ready, session.review != nil { return StatusContent(message: .review) }
-        if seeking { return StatusContent(message: .seeking, muted: true) }
-        if let message = session.message, !message.isEmpty, viewer.link == .connected {
-            return StatusContent(message: .reading(message))
+        if seeking { return StatusContent(message: .seeking) }
+        if let message = session.message, viewer.link == .connected, let notice = StatusMessage.reading(message) {
+            return StatusContent(message: notice)
         }
         if session.phase == .ready, let issue = session.insertionIssue,
            issue != CursorInsertion.permissionHint || !access.allowed {
@@ -701,12 +699,12 @@ private struct ReadingPanel: View {
         }
         switch session.phase {
         case .preparing, .connecting:
-            return StatusContent(message: session.phase == .preparing ? .connecting : .pairing, busy: true, actions: [cancel])
+            return StatusContent(message: .connecting, actions: [cancel])
         case .ready:
             return firstUse != nil ? StatusContent(message: .invitation)
-                                   : StatusContent(message: StatusMessage(title: ""), hint: true)
+                                   : StatusContent(message: .ready, hint: true)
         case .off, .pairing, .recording, .finishing, .decoding:
-            return StatusContent(message: StatusMessage(title: ""))
+            return StatusContent(message: StatusMessage(tone: .notice, title: ""))
         }
     }
 

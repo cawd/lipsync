@@ -4,13 +4,13 @@ import SwiftUI
 struct ReadingPlate<Contour: Shape>: View {
     let shape: Contour
     let active: Bool
-    /// Waiting for a face. Uses the active strength in red.
-    var seeking = false
+    /// Needs attention. Uses the active strength in red.
+    var alarmed = false
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
-        let lit = active || seeking
-        let tint: Color = active ? .accentColor : seeking ? .red : .primary
+        let lit = active || alarmed
+        let tint: Color = active ? .accentColor : alarmed ? .red : .primary
         let edge = contrast == .increased ? 0.45 : (lit ? 0.20 : 0.09)
         shape.fill(tint.opacity(lit ? 0.055 : 0.025))
             .overlay {

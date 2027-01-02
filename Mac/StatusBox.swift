@@ -67,9 +67,8 @@ struct StatusContent {
     var message: StatusMessage
     /// Shows the hold hint in place of `message`.
     var hint = false
-    var muted = false
-    var badge: String? = nil
-    var busy = false
+    /// Leaves out the spinner of a brief wait.
+    var quiet = false
     var actions = [Action]()
     /// Offers the pairing menu on right-click.
     var menu = false
@@ -84,9 +83,11 @@ struct StatusBoxRow<Hint: View>: View {
     @State private var narrow = false
 
     var body: some View {
+        let tone = content.message.tone
+        let busy = tone == .progress && !content.quiet
         HStack(spacing: 0) {
-            StatusBoxArt(narrow: narrow, muted: content.muted, badge: content.hint ? "checkmark" : content.badge,
-                         connected: content.hint, wave: wave)
+            StatusBoxArt(narrow: narrow, muted: tone == .attention || tone == .unavailable,
+                         badge: content.hint ? "checkmark" : nil, connected: content.hint, wave: wave)
             let stacks = narrow && !content.actions.isEmpty
             let layout = stacks ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
                                 : AnyLayout(HStackLayout(spacing: 12))
@@ -99,9 +100,9 @@ struct StatusBoxRow<Hint: View>: View {
                     .transition(fades ? Self.swap : .identity)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if content.busy || !content.actions.isEmpty {
+                if busy || !content.actions.isEmpty {
                     HStack(spacing: 8) {
-                        if content.busy { ProgressView().controlSize(.small).accessibilityHidden(true) }
+                        if busy { ProgressView().controlSize(.small).accessibilityHidden(true) }
                         ForEach(content.actions, id: \.title) { action in
                             CardButton(action.title, quiet: action.quiet, action: action.run)
                                 .accessibilityLabel(action.label ?? action.title)
