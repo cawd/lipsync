@@ -28,16 +28,15 @@ svg { flex: none; }
 
 /* Hero: copy in the first column, then one field of light cut into two panels. */
 .hero { --seam: 8px; --r: 20px; display: grid; grid-template-columns: clamp(340px, 27.5vw, 470px) minmax(0, 1fr); gap: var(--seam); height: clamp(640px, 100svh, 1200px); padding: var(--seam); max-width: 2200px; margin: 0 auto; }
-.intro { display: flex; flex-direction: column; justify-content: space-between; gap: 32px; padding: clamp(28px, 3.3vw, 56px) clamp(20px, 2.6vw, 52px) clamp(28px, 3.3vw, 56px) clamp(28px, 3.3vw, 56px); }
-.brand { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 600; letter-spacing: -.015em; }
-.brand img { border-radius: 8px; }
+.intro { display: flex; flex-direction: column; justify-content: flex-end; padding: 32px clamp(20px, 2.6vw, 52px) clamp(32px, 3.6vw, 64px) clamp(28px, 3.3vw, 56px); }
+.logo { display: block; margin-bottom: 26px; border-radius: 12px; box-shadow: 0 8px 20px -8px rgba(40,30,120,.45); }
 h1 { font-size: clamp(30px, 2.5vw, 42px); line-height: 1.1; font-weight: 500; letter-spacing: -.034em; white-space: nowrap; }
-.lede { margin-top: 14px; max-width: 13.5em; font-size: clamp(18px, 1.4vw, 22px); line-height: 1.4; font-weight: 450; letter-spacing: -.016em; color: var(--mute); text-wrap: balance; }
-.pitch .btn { margin-top: 32px; height: 46px; padding: 0 24px 0 21px; }
+.lede { margin-top: 10px; max-width: 13.5em; font-size: clamp(18px, 1.4vw, 22px); line-height: 1.4; font-weight: 450; letter-spacing: -.016em; color: var(--mute); text-wrap: balance; }
+.pitch .btn { margin-top: 28px; height: 46px; padding: 0 24px 0 21px; }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 9px; height: 44px; padding: 0 19px; border-radius: 999px; font-weight: 550; font-size: 15px; white-space: nowrap; cursor: pointer; background: var(--ink); color: #fff; transition: transform .15s ease-out, background .15s; }
 .btn:hover { background: #2e2b52; }
 .btn:active { transform: scale(.98); }
-.facts { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13.5px; font-weight: 500; color: var(--mute); }
+.facts { margin-top: 40px; display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13.5px; font-weight: 500; color: var(--mute); }
 .facts li { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .facts svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
 
@@ -171,8 +170,9 @@ dialog p { margin-top: 8px; color: var(--mute); text-wrap: balance; }
 /* Stacked */
 @media (max-width: 999px) {
   .hero { display: flex; flex-direction: column; height: auto; gap: 0; }
-  .intro { gap: 0; padding: 16px 12px 28px; }
-  .pitch { margin: 48px 0 32px; }
+  .intro { padding: 24px 12px 32px; }
+  .logo { width: 44px; height: 44px; border-radius: 11px; margin-bottom: 20px; }
+  .facts { margin-top: 28px; }
   h1 { font-size: clamp(30px, 7vw, 42px); }
   .pitch .btn { margin-top: 26px; }
   .stage { height: 900px; }
