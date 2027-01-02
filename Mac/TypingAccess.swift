@@ -11,6 +11,8 @@ final class TypingAccess {
     private(set) var dragging = false
     /// Waiting for System Settings to open.
     private(set) var awaitsSettings = false
+    /// The setup window may narrow while it sits beside System Settings.
+    var minimumSize: CGSize { offersDrag ? SettingsDock.compactSize : SettingsDock.minimumSize }
     private var target: String?
     let payload = SettingsDock.payload(for: Bundle.main.bundleURL)
     @ObservationIgnored let docker = SettingsDocker()

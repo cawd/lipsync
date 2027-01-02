@@ -5,23 +5,48 @@ import AppKit
 enum SettingsDock {
     static let gap: CGFloat = 12
     static let margin: CGFloat = 8
-    /// Matches the setup window's minimum width.
-    static let minimumWidth: CGFloat = 480
+    /// Matches the setup window's usual minimum size.
+    static let minimumSize = CGSize(width: 480, height: 410)
+    /// The setup window may shrink this far while docked.
+    static let compactSize = CGSize(width: 300, height: 360)
+    /// A conservative width for the System Settings sidebar, which may be covered.
+    static let sidebar: CGFloat = 200
 
     /// Beside System Settings, on the left when it fits. The window narrows
-    /// before it gives up and overlaps the roomier side.
+    /// before it overlaps, and then covers only the sidebar, never the list.
     static func frame(for size: CGSize, beside settings: CGRect, in screen: CGRect) -> CGRect {
         let area = screen.insetBy(dx: margin, dy: margin)
         let left = settings.minX - gap - area.minX, right = area.maxX - settings.maxX - gap
-        let narrowest = min(size.width, minimumWidth)
-        let onLeft = left >= size.width || (right < size.width && (left >= narrowest || (right < narrowest && left >= right)))
-        let room = onLeft ? left : right
-        let width = max(narrowest, min(size.width, room)).rounded(.down)
+        let usual = min(size.width, minimumSize.width), least = min(size.width, compactSize.width)
         let height = min(size.height, area.height)
-        let x = onLeft ? settings.minX - gap - width : settings.maxX + gap
-        return CGRect(x: min(max(x, area.minX), max(area.minX, area.maxX - width)).rounded(),
-                      y: min(max(settings.maxY - height, area.minY), max(area.minY, area.maxY - height)).rounded(),
-                      width: width, height: height)
+        let top = min(max(settings.maxY - height, area.minY), max(area.minY, area.maxY - height)).rounded()
+        func beside(left onLeft: Bool, _ width: CGFloat) -> CGRect {
+            let width = width.rounded(.down)
+            let x = onLeft ? settings.minX - gap - width : settings.maxX + gap
+            return CGRect(x: min(max(x, area.minX), max(area.minX, area.maxX - width)).rounded(), y: top,
+                          width: width, height: height)
+        }
+        for floor in [size.width, usual, least] {
+            if left >= floor { return beside(left: true, min(size.width, left)) }
+            if right >= floor { return beside(left: false, min(size.width, right)) }
+        }
+        // Overlap the sidebar, staying as narrow as that needs.
+        let clear = settings.minX + sidebar - area.minX
+        if clear >= least { return beside(left: true, min(usual, clear)) }
+        // System Settings hugs the left edge. Look below or above it.
+        let width = min(size.width, max(usual, min(settings.width, area.width)), area.width).rounded(.down)
+        let x = min(max(settings.minX, area.minX), max(area.minX, area.maxX - width)).rounded()
+        // Leave room for a title bar above the content.
+        let low = min(size.height, compactSize.height + 40)
+        let below = settings.minY - gap - area.minY, above = area.maxY - settings.maxY - gap
+        if below >= low {
+            let h = min(height, below).rounded(.down)
+            return CGRect(x: x, y: (settings.minY - gap - h).rounded(), width: width, height: h)
+        }
+        if above >= low {
+            return CGRect(x: x, y: (settings.maxY + gap).rounded(), width: width, height: min(height, above).rounded(.down))
+        }
+        return beside(left: true, least)
     }
 
     /// The main window of `owner` in a window list. Bounds and owners need no
@@ -72,12 +97,26 @@ enum SettingsDock {
 extension NSWindow: DockableWindow {
     var dockFrame: CGRect { frame }
     var canDock: Bool { isVisible && !isMiniaturized && !styleMask.contains(.fullScreen) && !inLiveResize }
-    func place(at frame: CGRect) { setFrame(frame, display: true) }
+    func place(at frame: CGRect) {
+        // SwiftUI lowers the minimum a moment after docking starts.
+        if frame.width < contentMinSize.width || frame.height < contentMinSize.height {
+            contentMinSize = NSSize(width: min(contentMinSize.width, frame.width),
+                                    height: min(contentMinSize.height, frame.height))
+        }
+        setFrame(frame, display: true)
+    }
 }
 
 /// Keeps a window beside System Settings and puts it back afterwards.
 @MainActor final class SettingsDocker {
+    /// How long System Settings gets to show its window.
+    static let patience: TimeInterval = 10
+
     var locate: () -> CGRect? = SettingsDock.settingsWindow
+    var isRunning: () -> Bool = {
+        NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systempreferences")
+            .contains { !$0.isTerminated }
+    }
     var screens: () -> [CGRect] = { NSScreen.screens.map(\.visibleFrame) }
     var animates: () -> Bool = { !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     var onChange: (Bool) -> Void = { _ in }
@@ -96,6 +135,9 @@ extension NSWindow: DockableWindow {
     private var following = false
     private var lastLook: TimeInterval = 0
     private var startedAt: TimeInterval?
+    private var seen = false
+    private var placedAt: TimeInterval = 0
+    var isTracking: Bool { following }
 
     func start(_ window: any DockableWindow) {
         if self.window !== window { finish(restore: false) }
@@ -105,6 +147,7 @@ extension NSWindow: DockableWindow {
         settings = nil
         missingSince = nil
         startedAt = nil
+        seen = false
         run()
     }
 
@@ -159,16 +202,21 @@ extension NSWindow: DockableWindow {
                                              height: mix(glide.from.height, glide.to.height)))
             if t >= 1 { self.glide = nil }
         } else if let placed, home != nil, !released, !Self.near(window.dockFrame, placed) {
-            // The user took the window elsewhere.
-            released = true
-            home = nil
+            if now - placedAt < 1, window.dockFrame.size != placed.size, NSEvent.pressedMouseButtons == 0 {
+                // SwiftUI settled on a slightly different size.
+                self.placed = window.dockFrame
+            } else {
+                // The user took the window elsewhere.
+                released = true
+                home = nil
+            }
         }
         guard following else {
             if glide == nil { finish(restore: false) }
             return
         }
-        // Look less often while nothing moves.
-        let interval = NSEvent.pressedMouseButtons != 0 ? 0 : 0.1
+        // Look less often while nothing moves, and rarely while Settings is put away.
+        let interval = seen && !docked ? 0.5 : NSEvent.pressedMouseButtons != 0 ? 0 : 0.1
         guard now - lastLook >= interval else { return }
         lastLook = now
         look(now)
@@ -178,9 +226,14 @@ extension NSWindow: DockableWindow {
         guard following, let window else { return }
         guard let found = locate() else {
             guard docked else {
+                if seen {
+                    if !isRunning() { stop() }
+                    return
+                }
                 let since = startedAt ?? now
                 startedAt = since
-                if now - since > 1.5 { onLate() }
+                if now - since > Self.patience { onLate(); stop() }
+                else if now - since > 1.5 { onLate() }
                 return
             }
             let since = missingSince ?? now
@@ -190,10 +243,13 @@ extension NSWindow: DockableWindow {
                 settings = nil
                 if let home, !released { move(to: home, animated: true, now: now) }
                 home = nil
+                // A minimized or hidden window may come back.
+                if !isRunning() { stop() }
             }
             return
         }
         missingSince = nil
+        seen = true
         guard found != settings else { return }
         let first = settings == nil
         settings = found
@@ -222,6 +278,7 @@ extension NSWindow: DockableWindow {
         window?.place(at: frame)
         // AppKit may adjust the frame it was given.
         placed = window?.dockFrame
+        placedAt = ProcessInfo.processInfo.systemUptime
     }
 
     private static func near(_ a: CGRect, _ b: CGRect) -> Bool {

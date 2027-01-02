@@ -38,6 +38,8 @@ struct NearbySetupView: View {
     private var store: String? { ConnectPage.installStore }
     private var download: ModelSetupContent { ModelSetupContent(setup: models) }
     private var offersDrag: Bool { step == .access && access.offersDrag }
+    @State private var narrow = false
+    private var stacksActions: Bool { offersDrag && narrow }
     private var manual: Bool { access.openedSettings && !access.awaitsSettings }
     private var scene: AnyHashable {
         offersDrag ? AnyHashable("drag") : step == .models ? AnyHashable(download.phase) : AnyHashable(step)
@@ -78,7 +80,7 @@ struct NearbySetupView: View {
                 Group {
                     if step == .models { download.block(reduceMotion) }
                     else {
-                        SetupBlock(spacing: compactActions ? 12 : 16, actionHeight: compactActions ? 24 : 36) { detail } actions: { actions }
+                        SetupBlock(spacing: compactActions ? 12 : 16, actionHeight: stacksActions ? 56 : compactActions ? 24 : 36) { detail } actions: { actions }
                             .padding(.top, step == .access && access.settingsError == nil && !offersDrag ? 12 : 0)
                     }
                 }
@@ -99,6 +101,7 @@ struct NearbySetupView: View {
                    value: scene)
         .task(id: step) { await follow(step) }
         .onChange(of: step) { announce() }
+        .onGeometryChange(for: Bool.self) { $0.size.width < 400 } action: { narrow = $0 }
         .onDisappear { access.endDrag() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if step == .failed(NearbyReceiver.localNetworkDenied) { start() }
@@ -457,7 +460,8 @@ struct NearbySetupView: View {
             EmptyView()
         case .access where offersDrag:
             // The manual route stays within reach.
-            HStack(spacing: 12) {
+            let row = stacksActions ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 12))
+            row {
                 SetupSecondaryButton("Open Settings", action: access.beginDrag)
                 SetupSecondaryButton("Show \(appName) in Finder", action: access.revealApp)
             }

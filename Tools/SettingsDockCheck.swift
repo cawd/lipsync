@@ -36,11 +36,27 @@ final class OffscreenWindow: NSWindow {
         let right = SettingsDock.frame(for: size, beside: CGRect(x: 20, y: 150, width: 720, height: 700), in: laptop)
         precondition(right.minX == 752 && laptop.contains(right), "\(right)")
 
+        // Typical MacBook widths, with System Settings anywhere on screen.
+        for (w, h) in [(1280.0, 720.0), (1352, 800), (1440, 820), (1470, 850), (1512, 880), (1710, 1000), (1728, 1010)] {
+            let screen = CGRect(x: 0, y: 60, width: w, height: h)
+            for x in stride(from: 0, through: w - 720, by: 10) {
+                let settings = CGRect(x: x, y: screen.maxY - 700, width: 720, height: 700)
+                let frame = SettingsDock.frame(for: size, beside: settings, in: screen)
+                let list = CGRect(x: x + 215, y: settings.minY, width: 505, height: 700)
+                precondition(screen.contains(frame) && !frame.intersects(list), "\(frame) covers \(settings) on \(w)")
+                if frame.intersects(settings) { precondition(frame.minX < settings.minX) }
+            }
+        }
+        // A tall display leaves room underneath.
+        let tall = CGRect(x: 0, y: 0, width: 1000, height: 1600)
+        let under = SettingsDock.frame(for: size, beside: CGRect(x: 0, y: 900, width: 720, height: 700), in: tall)
+        precondition(under.maxY == 888, "\(under)")
+
         for screen in [wide, laptop, CGRect(x: -1280, y: -200, width: 1280, height: 760)] {
             for x in stride(from: screen.minX - 300, through: screen.maxX, by: 97) {
                 for y in stride(from: screen.minY - 300, through: screen.maxY, by: 131) {
                     let frame = SettingsDock.frame(for: size, beside: CGRect(x: x, y: y, width: 720, height: 700), in: screen)
-                    precondition(screen.contains(frame) && frame.width >= 480, "\(frame) in \(screen)")
+                    precondition(screen.contains(frame) && frame.width >= 300 && frame.height >= 400, "\(frame) in \(screen)")
                 }
             }
         }
@@ -103,7 +119,9 @@ final class OffscreenWindow: NSWindow {
         var changes = [Bool]()
         let window = FakeWindow(home)
         let docker = SettingsDocker()
+        var running = true
         docker.locate = { settings }
+        docker.isRunning = { running }
         docker.screens = { [CGRect(x: 0, y: 0, width: 2560, height: 1400)] }
         docker.animates = { false }
         docker.onChange = { changes.append($0) }
@@ -122,17 +140,48 @@ final class OffscreenWindow: NSWindow {
         docker.look(3)
         precondition(window.dockFrame.maxX == 1388)
 
-        // A brief disappearance is ignored; closing returns home.
+        // A brief disappearance is ignored; hiding returns home and keeps watching.
         let kept = settings
         settings = nil
         docker.look(4)
         precondition(docker.docked)
         docker.look(5)
-        precondition(!docker.docked && window.dockFrame == home)
+        precondition(!docker.docked && window.dockFrame == home && docker.isTracking)
         settings = kept
         docker.look(6)
         docker.stop()
         precondition(window.dockFrame == home && changes == [true, false, true, false])
+
+        // Quitting System Settings ends tracking, also after it was hidden.
+        docker.start(window)
+        docker.look(6)
+        settings = nil
+        running = false
+        docker.look(6)
+        docker.look(7)
+        precondition(!docker.isTracking && window.dockFrame == home)
+        settings = kept
+        docker.look(8)
+        precondition(!docker.docked && window.dockFrame == home)
+        running = true
+        docker.start(window)
+        docker.look(9)
+        settings = nil
+        docker.look(9)
+        docker.look(10)
+        running = false
+        docker.look(30)
+        precondition(!docker.isTracking)
+        running = true
+
+        // A window that never appears is given up on.
+        docker.start(window)
+        docker.look(40)
+        docker.look(49)
+        precondition(docker.isTracking)
+        docker.look(51)
+        precondition(!docker.isTracking)
+        settings = kept
 
         // Moving the window by hand ends following and keeps that place.
         docker.start(window)
@@ -179,6 +228,7 @@ final class OffscreenWindow: NSWindow {
         let docker = SettingsDocker()
         docker.screens = { [screen] }
         docker.animates = { false }
+        docker.isRunning = { true }
         docker.locate = {
             let list = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(target.windowNumber))
             return SettingsDock.window(of: getpid(), in: list as? [[String: Any]] ?? [],
