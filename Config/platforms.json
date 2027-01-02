@@ -1,0 +1,48 @@
+{
+  "about": "Which app each path ships in. Later rules win. After editing, run: python3 scripts/lib/platforms.py sync",
+  "rules": [
+    ["desktop", "Mac/**"],
+    ["desktop", "Engine/**"],
+    ["desktop", "Config/Mac*"],
+    ["desktop", "Config/Entitlements/**"],
+    ["desktop", "Config/dmg/**"],
+    ["desktop", "LipSync.xcodeproj/**"],
+
+    ["ios", "Mobile/**"],
+    ["ios", "Phone/**"],
+    ["ios", "Config/Phone*"],
+    ["ios", "Config/Clip*"],
+    ["ios", "Config/check-clip.sh"],
+    ["ios", "Config/install-orosense.sh"],
+    ["ios", "LipSync.xcodeproj/xcshareddata/xcschemes/LipSync Phone*"],
+    ["ios", "LipSync.xcodeproj/xcshareddata/xcschemes/LipSync Clip*"],
+
+    ["shared", "Shared/**"],
+    ["shared", "Config/release.env"],
+
+    ["none", "Engine/test_*.py"],
+    ["none", "Engine/**/*.md"],
+    ["none", "Config/dmg/background.html"],
+    ["none", "Config/dmg/render.mjs"],
+    ["none", "Config/platforms.json"],
+    ["none", "Mobile/**/*.test.*"],
+    ["none", "Mobile/**/*.md"],
+    ["none", "Mobile/src/testing/**"],
+    ["none", "Mobile/ota/test/**"],
+    ["none", "Mobile/ota/native-test/**"],
+    ["none", "Package.swift"],
+    ["none", "Tests/**"],
+    ["none", "CoreTests/**"],
+    ["none", "UpdateTests/**"],
+    ["none", "Tools/**"],
+    ["none", "scripts/**"],
+    ["none", "site/**"],
+    ["none", "docs/**"],
+    ["none", ".github/**"],
+    ["none", ".gitignore"],
+    ["none", "README.md"],
+
+    ["desktop", "scripts/release"],
+    ["desktop", "scripts/lib/lipsync_build.py"]
+  ]
+}

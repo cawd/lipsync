@@ -37,7 +37,12 @@ final class Viewer {
         self.reading = reading ?? ReadingSession(historyURL: ReadingSession.localHistory, pairingStore: PairingKeychain())
         #endif
         if findsNearby {
-            self.reading.macIdentity = MacIdentity(name: SCDynamicStoreCopyComputerName(nil, nil) as String? ?? "Mac")
+            var name = SCDynamicStoreCopyComputerName(nil, nil) as String? ?? "Mac"
+            // The iPhone replaces a saved Mac of the same name, so a preview needs its own.
+            if Bundle.main.bundleIdentifier?.hasSuffix(".preview") == true {
+                name = "Preview: " + name
+            }
+            self.reading.macIdentity = MacIdentity(name: name)
         }
     }
 

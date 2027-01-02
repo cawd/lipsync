@@ -170,8 +170,8 @@ This build supports visual-only English transcription. It has no voice mode and 
 
 ## Builds and releases
 
-Run `scripts/lab` to build **LipSync Lab**, a development copy that installs beside the public app. Run `scripts/check` for the fast checks CI uses. Pushing a `vX.Y.Z` tag publishes a signed and notarized release, and `scripts/testflight` uploads the iPhone app to TestFlight. [Building and releasing](docs/releasing.md) covers setup and the details. [iPhone updates](docs/ota.md) covers over-the-air updates for the iPhone app.
+Run `scripts/lab` to build **LipSync Lab**, a development copy that installs beside the public app. Run `scripts/check` for the fast checks CI uses. Pull requests get a downloadable preview, merging a change to the Mac app publishes a signed and notarized release, and `scripts/testflight` uploads the iPhone app to TestFlight. [Building and releasing](docs/releasing.md) covers setup and the details. [iPhone updates](docs/ota.md) covers over-the-air updates for the iPhone app.
 
 ## Website
 
-The landing page in [site](site/) is static and needs no build. Preview it with `python3 -m http.server -d site 8000`. Edit `site/release.js` to set the download link, version, requirements and changelog. The iPhone plays `site/media/iphone.mp4`, and `site/loop.js` holds the timings that keep the Mac in step with it.
+The landing page in [site](site/) is static and needs no build. Preview it with `python3 -m http.server -d site 8000`. Edit `site/release.js` to set the download link and requirements. New versions and their notes come from the latest release ([details](docs/releasing.md#website)). The iPhone plays `site/media/iphone.mp4`, and `site/loop.js` holds the timings that keep the Mac in step with it.

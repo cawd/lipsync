@@ -1,0 +1,102 @@
+name: Mac preview
+
+# A downloadable build of each pull request that touches the desktop app.
+# This workflow uses no secrets and no environment, so fork pull requests
+# get the same ad hoc signed build. See docs/releasing.md.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    # paths: begin (generated from Config/platforms.json by scripts/lib/platforms.py sync)
+    paths:
+      - "Mac/**"
+      - "Engine/**"
+      - "Config/Mac*"
+      - "Config/Entitlements/**"
+      - "Config/dmg/**"
+      - "LipSync.xcodeproj/**"
+      - "!LipSync.xcodeproj/xcshareddata/xcschemes/LipSync Phone*"
+      - "!LipSync.xcodeproj/xcshareddata/xcschemes/LipSync Clip*"
+      - "Shared/**"
+      - "Config/release.env"
+      - "!Engine/test_*.py"
+      - "!Engine/**/*.md"
+      - "!Config/dmg/background.html"
+      - "!Config/dmg/render.mjs"
+      - "scripts/release"
+      - "scripts/lib/lipsync_build.py"
+    # paths: end
+
+permissions:
+  contents: read
+
+concurrency:
+  group: preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build preview
+    runs-on: ${{ vars.LIPSYNC_MAC_RUNNER || 'xcode-27' }}
+    timeout-minutes: 45
+    env:
+      LIPSYNC_BUNDLE_ID_PREFIX: ${{ vars.LIPSYNC_BUNDLE_ID_PREFIX }}
+      LIPSYNC_XCODE_VERSION: ${{ vars.LIPSYNC_XCODE_VERSION }}
+      LIPSYNC_APP_STORE_URL: ${{ vars.LIPSYNC_APP_STORE_URL }}
+    outputs:
+      url: ${{ steps.upload.outputs.artifact-url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup-mac
+      - name: Build
+        env:
+          NAME: LipSync-Preview-pr${{ github.event.pull_request.number }}
+        run: /usr/bin/python3 -B scripts/lib/lipsync_build.py preview --name "$NAME"
+      - id: upload
+        name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: .build/lipsync/preview/*.dmg
+          archive: false
+          include-hidden-files: true
+          retention-days: 14
+          if-no-files-found: error
+      - name: Link the download
+        env:
+          URL: ${{ steps.upload.outputs.artifact-url }}
+        run: |
+          {
+            echo "### [Download the Mac preview]($URL)"
+            echo
+            echo "It installs beside LipSync as **LipSync Preview** and is kept for 14 days."
+            echo "It is ad hoc signed, so allow it once in System Settings → Privacy & Security → Open Anyway."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Fork pull requests have a read-only token. Their link is in the run summary.
+  comment:
+    name: Link preview
+    needs: build
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          URL: ${{ needs.build.outputs.url }}
+        run: |
+          marker='<!-- lipsync-mac-preview -->'
+          body=$(printf '%s\n**[Download the Mac preview](%s)** for %s. Kept for 14 days.\n\n%s' "$marker" "$URL" "${SHA:0:7}" \
+            "It installs beside LipSync as **LipSync Preview**, keeps its own data and pairs with the regular iPhone app as a separate Mac. It is ad hoc signed, so allow it once in System Settings → Privacy & Security → Open Anyway.")
+          id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | tail -1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -f body="$body" --silent
+          else
+            gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body" --silent
+          fi

@@ -36,7 +36,7 @@ Options
   --extra JSON     Extra values for the app, in UpdateStatus.extra
   --allow-dirty    Publish uncommitted changes to lab
   --force          Override the checks for unchanged, older or rolled-back updates
-  --version X.Y.Z  Label the update (ota-vX.Y.Z tags set this)
+  --version X.Y.Z  Label the update
 
 Testing
   scripts/ota serve                 Start a local update server with throwaway keys
@@ -140,13 +140,18 @@ function keygen(args, opts) {
     if (JSON.stringify(next) !== JSON.stringify(recorded)) fs.writeFileSync(l.runtime, JSON.stringify(next, null, 2) + '\n');
   }
   const repo = sourceRepo();
-  const upload = (p) => `gh secret set ${S.SECRETS[p.ch]} -R ${repo} < '${p.key}'`;
+  const upload = (p) => `gh secret set ${S.SECRETS[p.ch]} -R ${repo} --env ${ci.ENVIRONMENT} < '${p.key}'`;
   let uploaded = false;
   if (opts.upload) {
+    // Keys belong only in the environment that is limited to main.
+    const rules = run('gh', ['api', `repos/${repo}/environments/${ci.ENVIRONMENT}/deployment-branch-policies`, '--jq', '.branch_policies[].name'], { allowFail: true });
+    if (!rules.ok || !rules.text.split('\n').includes('main')) {
+      S.fail(`The ${ci.ENVIRONMENT} environment in ${repo} is not set up. Run scripts/setup-ci, which creates it and uploads these keys.`);
+    }
     for (const p of plan) {
-      const result = run('gh', ['secret', 'set', S.SECRETS[p.ch], '-R', repo], { input: fs.readFileSync(p.key), allowFail: true });
+      const result = run('gh', ['secret', 'set', S.SECRETS[p.ch], '-R', repo, '--env', ci.ENVIRONMENT], { input: fs.readFileSync(p.key), allowFail: true });
       if (!result.ok) S.fail(`Could not store ${S.SECRETS[p.ch]} in ${repo}. Check \`gh auth status\` and rerun with --upload.`);
-      log(`Stored ${S.SECRETS[p.ch]} as a secret in ${repo}`);
+      log(`Stored ${S.SECRETS[p.ch]} in the ${ci.ENVIRONMENT} environment of ${repo}`);
     }
     uploaded = true;
   }
@@ -204,25 +209,38 @@ function workflowAvailable() {
 }
 
 /** True when this command should run on GitHub Actions. */
-function useRemote(ch, opts) {
+function useRemote(ch, opts, action = 'publish') {
   if (opts.local && opts.remote) S.fail('Choose --local or --remote');
   if (inActions() || S.isTest() || opts['dry-run'] || opts.local) return false;
   if (opts.remote || !hasLocalKey(ch)) return true;
-  const localOnly = opts['allow-dirty'] || opts.extra || opts.version;
+  const localOnly = opts['allow-dirty'] || opts.extra;
   if (localOnly) {
-    if (ch === 'release') S.fail('--extra and --version need --local');
+    if (ch === 'release') S.fail('--extra needs --local');
     return false;
   }
-  if (workflowAvailable()) return true;
+  if (workflowAvailable()) {
+    if (!ciReady()) {
+      log('GitHub Actions has no signing keys yet, so this is signed on this machine.');
+      return false;
+    }
+    if (ch === 'lab' && action === 'publish' && git('symbolic-ref', '--short', '-q', 'HEAD').text !== 'main') {
+      log('GitHub Actions signs only on main, so this is signed on this machine.');
+      return false;
+    }
+    return true;
+  }
   if (ch === 'release') S.fail(`Cannot find .github/workflows/ota.yml on the default branch of ${sourceRepo()}. Check gh, or add --local to sign on this machine.`);
   return false;
 }
 
-function requireGh(action, ch) {
-  if (!run('gh', ['auth', 'status'], { allowFail: true }).ok) {
-    S.fail('Sign in with `gh auth login` to run this on GitHub Actions.' +
-      (action === 'publish' && ch === 'release' ? ' You can also push a tag: git tag ota-v1.2.3 && git push origin ota-v1.2.3' : ''));
-  }
+/** True once scripts/setup-ci has stored the keys on GitHub. */
+function ciReady() {
+  const found = run('gh', ['api', `repos/${sourceRepo()}/actions/variables/LIPSYNC_CI_RELEASE`, '--jq', '.value'], { allowFail: true });
+  return found.ok && ['on', 'paused'].includes(found.text);
+}
+
+function requireGh() {
+  if (!run('gh', ['auth', 'status'], { allowFail: true }).ok) S.fail('Sign in with `gh auth login` to run this on GitHub Actions.');
 }
 
 // ---------------------------------------------------------------- provenance
@@ -284,9 +302,8 @@ function policy(runtime, opts) {
 
 function dispatch(action, ch, opts) {
   if (opts['allow-dirty'] || opts.extra) S.fail('--allow-dirty and --extra need --local');
-  if (opts.version) S.fail('--version needs --local. To label a release from CI, push an ota-vX.Y.Z tag.');
   const repo = sourceRepo();
-  requireGh(action, ch);
+  requireGh();
   if (!workflowAvailable()) {
     S.fail(`.github/workflows/ota.yml is not on the default branch of ${repo}, or gh cannot read it.` +
       (hasLocalKey(ch) ? ' Use --local to sign on this machine.' : ''));
@@ -304,10 +321,12 @@ function dispatch(action, ch, opts) {
       S.fail(`Release updates come from main. Switch to main, or to ${ci.maintenance(runtime)} for an older runtime.`);
     }
     if (ch === 'release' && ref !== 'main') requireReleased(head, runtime);
+    if (ch === 'lab' && ref !== 'main') S.fail('GitHub Actions signs updates only on main. Add --local to sign a branch on this machine.');
   }
   // Always name the runtime, so a command from an older branch acts on that runtime.
   const fields = { action, channel: ch, publish: 'true', runtime: String(runtime) };
   if (opts.message) fields.message = opts.message;
+  if (opts.version) fields.version = opts.version;
   if (opts.force) fields.force = 'true';
   if (opts.embedded) fields.target = 'embedded';
   if (opts.to || opts.id) fields.target = opts.to || opts.id;
@@ -563,7 +582,7 @@ async function promoteCommand(args, opts) {
     });
   }
   const remote = useRemote('release', opts);
-  if (remote) requireGh('promote', 'release');
+  if (remote) requireGh();
   const ctx = context();
   if (!remote) {
     ctx.signer('release');
@@ -591,7 +610,7 @@ async function rollbackCommand(args, opts) {
       report(`Would roll back ${target.rv}`, target.rollback(how).entry, target);
     });
   }
-  if (useRemote(ch, opts)) {
+  if (useRemote(ch, opts, 'rollback')) {
     if (ch === 'release') await confirm('Roll back the release update?', opts);
     return dispatch('rollback', ch, opts);
   }
@@ -679,8 +698,11 @@ const exportDir = () => path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'lipsy
 function ciPlanned() {
   const env = process.env;
   const event = env.GITHUB_EVENT_PATH ? JSON.parse(fs.readFileSync(env.GITHUB_EVENT_PATH, 'utf8')) : {};
-  return ci.plan({ name: env.GITHUB_EVENT_NAME, ref: env.GITHUB_REF || '', refName: env.GITHUB_REF_NAME || '', inputs: event.inputs }, {
+  return ci.plan({ name: env.GITHUB_EVENT_NAME, ref: env.GITHUB_REF || '', refName: env.GITHUB_REF_NAME || '', inputs: event.inputs,
+    actor: env.GITHUB_TRIGGERING_ACTOR || env.GITHUB_ACTOR || '' }, {
     runtime: S.readRuntime().runtime,
+    autoChannel: env.LIPSYNC_OTA_AUTO || 'release',
+    releasers: S.committedSetting('LIPSYNC_RELEASERS').split(/[\s,]+/).filter(Boolean),
     onMain: () => within('HEAD', MAIN),
     mainRuntime: () => runtimeAt(MAIN),
     onMaintenance: (n) => !!maintenanceRef(n) && within('HEAD', maintenanceRef(n)),

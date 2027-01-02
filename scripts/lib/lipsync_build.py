@@ -830,8 +830,9 @@ def appcast(name, version, build, url, length, signature, minos, date=None, note
 
 
 def release_notes(channel, version):
-    # Only notes written for the release.
-    path = ROOT / "docs/release-notes" / f"{version}.md"
+    # Only notes written for the release. CI passes generated ones in a file.
+    given = os.environ.get("LIPSYNC_RELEASE_NOTES_FILE")
+    path = Path(given) if given else ROOT / "docs/release-notes" / f"{version}.md"
     if channel == "release" and path.is_file():
         return path.read_text().strip()
     return ""
@@ -906,9 +907,48 @@ def package(config, app, signer, channel, version, build, credentials=None, priv
     (out.parent / "release.json").write_text(json.dumps({
         "channel": channel, "version": version, "build": build, "repo": config.repo,
         "tag": config.tag(channel, version), "notarized": bool(credentials),
-        "notes": notes, "files": [f.name for f in files]}, indent=2) + "\n")
+        "notes": notes, "commit": git_commit(), "files": [f.name for f in files]}, indent=2) + "\n")
     log(f"Packages are in {out}")
     return out
+
+
+PREVIEW = "LipSync Preview"
+
+
+def preview_info(info, config):
+    """A pull request build that installs beside LipSync and pairs with the same iPhone app.
+
+    It has its own bundle ID and no updater. Mac/ keys its separate data and
+    pairing name on the ".preview" suffix.
+    """
+    info = dict(info)
+    info.update(CFBundleIdentifier=config.bundle_id("release") + ".preview",
+                CFBundleName=PREVIEW, CFBundleDisplayName=PREVIEW)
+    info.pop("SUFeedURL", None)
+    info.pop("SUPublicEDKey", None)
+    return info
+
+
+def cmd_preview(args):
+    config = Config()
+    version = parse_version(args.version) if args.version else default_version(config)
+    build = args.build or default_build()
+    args.flag = []
+    built = assemble(config, args, "release", version, build, updates=False)
+    folder = BUILD / "preview"
+    remove(folder)
+    folder.mkdir(parents=True)
+    app = folder / f"{PREVIEW}.app"
+    built.rename(app)
+    plist = app / "Contents/Info.plist"
+    write_plist(plist, preview_info(read_plist(plist), config))
+    Signer("-", "ad hoc").sign_app(app)
+    verify_app(app, config, "release")
+    smoke_test(app)
+    name = re.sub(r"[^\w.-]+", "-", args.name or "LipSync-Preview")
+    dmg = folder / f"{name}.dmg"
+    make_dmg(app, dmg, PREVIEW)
+    log(f"Built {dmg} ({version}, build {build})")
 
 
 def cmd_lab(args):
@@ -961,6 +1001,10 @@ def cmd_release(args):
     if not re.fullmatch(r"[1-9]\d*", build):
         raise Failure("--build must be a positive integer")
     check_flags(channel, args.flag or [])
+    if args.notes_file:
+        if not Path(args.notes_file).is_file():
+            raise Failure(f"No release notes at {args.notes_file}")
+        os.environ["LIPSYNC_RELEASE_NOTES_FILE"] = args.notes_file
     if args.dry_run:
         app = assemble(config, args, channel, version, build, updates=False)
         signer = Signer("-", "ad hoc")
@@ -1042,7 +1086,14 @@ def main(argv=None):
     common(rel)
     rel.add_argument("--channel", choices=sorted(CHANNELS), default="release")
     rel.add_argument("--dry-run", action="store_true", help="package ad hoc without credentials")
+    rel.add_argument("--notes-file", help="release notes to use instead of docs/release-notes/X.Y.Z.md")
     rel.set_defaults(func=cmd_release)
+
+    pre = sub.add_parser("preview", description="Build an ad hoc signed preview of a pull request.")
+    pre.add_argument("--version")
+    pre.add_argument("--build")
+    pre.add_argument("--name", help="file name of the disk image, without .dmg")
+    pre.set_defaults(func=cmd_preview)
 
     sub.add_parser("doctor", prog="scripts/doctor", description="Show signing and update setup."
                    ).set_defaults(func=cmd_doctor)

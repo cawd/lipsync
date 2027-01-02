@@ -2,7 +2,9 @@
 """Publish packaged builds to GitHub Releases in this repository with the gh CLI.
 
     publish.py check <channel> [version]   Verify access and that the tag is free.
-    publish.py upload <folder>             Upload the output of scripts/release.
+    publish.py upload <folder> [--commit SHA]
+                                           Upload the output of scripts/release. With --commit
+                                           the tag is created at that commit first.
 """
 
 import argparse
@@ -16,9 +18,14 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from lipsync_build import CHANNELS, SPARKLE_NS, Config, Failure, log, parse_version, sha256  # noqa: E402
+import changelog  # noqa: E402
+from lipsync_build import CHANNELS, SPARKLE_NS, Config, Failure, log, parse_version, sha256, warn  # noqa: E402
 
 KEEP_LAB_BUILDS = 3
+
+
+class TagRefused(Failure):
+    """GitHub won't let GITHUB_TOKEN tag a commit whose workflow files differ from main's."""
 
 
 def gh(*args, check=True):
@@ -138,7 +145,77 @@ def stale_lab_assets(names, keep=KEEP_LAB_BUILDS):
     return [name for _, name in sorted(builds, reverse=True)[keep:]]
 
 
-def upload(folder):
+def stable_tags(existing):
+    tags = []
+    for release in existing:
+        if release["draft"] or release["prerelease"]:
+            continue
+        try:
+            parse_version(release["tag_name"])
+        except Failure:
+            continue
+        tags.append(release["tag_name"])
+    return sorted(tags, key=version_key, reverse=True)
+
+
+def tagged_commit(repo, tag):
+    """The commit a tag points at, or "" when the tag doesn't exist."""
+    result = gh("api", f"repos/{repo}/git/ref/tags/{tag}", check=False)
+    if result.returncode:
+        if "404" in result.stderr or "Not Found" in result.stderr:
+            return ""
+        raise Failure(f"Could not read tag {tag}: {result.stderr.strip()}")
+    return gh("api", f"repos/{repo}/commits/refs/tags/{tag}", "--jq", ".sha").stdout.strip()
+
+
+def ensure_tag(repo, tag, commit):
+    """Create the tag at commit. Returns True when this call created it."""
+    existing = tagged_commit(repo, tag)
+    if existing:
+        if existing != commit:
+            raise Failure(f"Tag {tag} already points at {existing[:10]}, not {commit[:10]}")
+        return False
+    result = gh("api", "-X", "POST", f"repos/{repo}/git/refs", "-f", f"ref=refs/tags/{tag}",
+                "-f", f"sha={commit}", check=False)
+    if result.returncode:
+        if "not accessible by integration" in result.stderr:
+            raise TagRefused(f"GitHub refused to tag {commit[:10]} as {tag}. Workflow files on main "
+                             "probably changed since this run started.")
+        raise Failure(f"Could not create tag {tag}: {result.stderr.strip()}")
+    return True
+
+
+def previous_site_data(repo):
+    for tag in stable_tags(releases(repo))[:5]:
+        with tempfile.TemporaryDirectory() as temp:
+            result = gh("release", "download", tag, "-R", repo, "-p", changelog.SITE_FILE, "-D", temp,
+                        check=False)
+            path = Path(temp) / changelog.SITE_FILE
+            if result.returncode or not path.exists():
+                continue
+            try:
+                return json.loads(path.read_text())
+            except ValueError:
+                continue
+    return None
+
+
+def site_file(meta, files, folder):
+    """latest.json for the website. A problem here never blocks a release."""
+    dmg = next((f for f in files if f.name == "LipSync.dmg"), None)
+    if dmg is None:
+        return []
+    try:
+        path = Path(folder) / changelog.SITE_FILE
+        path.write_text(changelog.site_data(meta, dmg.stat().st_size, sha256(dmg),
+                                            previous_site_data(meta["repo"])), encoding="utf-8")
+        return [path]
+    except (Failure, OSError, ValueError, KeyError, TypeError) as exc:
+        warn(f"Publishing without {changelog.SITE_FILE}: {exc}")
+        return []
+
+
+def upload(folder, commit=""):
     meta, files = load(folder)
     repo, channel, tag = meta["repo"], meta["channel"], meta["tag"]
     current, previous = check(repo, channel, tag)
@@ -148,10 +225,16 @@ def upload(folder):
     if channel == "release":
         if current:  # Leftover draft from an interrupted run.
             gh("api", "-X", "DELETE", f"repos/{repo}/releases/{current['id']}")
+        pinned = ["--verify-tag"] if commit else []
+        if commit:
+            ensure_tag(repo, tag, commit)
         log(f"Uploading {tag} to {repo}")
-        # gh uploads assets to a draft and publishes only once all of them arrived.
-        gh("release", "create", tag, "-R", repo, "--latest", "--title", f"{name} {meta['version']}",
-           "--notes", meta["notes"] or f"{name} {meta['version']}", *files)
+        with tempfile.TemporaryDirectory() as temp:
+            extra = site_file(meta, files, temp)
+            # gh uploads assets to a draft and publishes only once all of them arrived.
+            gh("release", "create", tag, "-R", repo, *pinned, "--latest", "--title",
+               f"{name} {meta['version']}", "--notes", meta["notes"] or f"{name} {meta['version']}",
+               *files, *extra)
     else:
         notes = f"Development build {meta['version']} ({meta['build']})."
         if not current:
@@ -176,6 +259,7 @@ def main(argv=None):
     c.add_argument("version", nargs="?", default="")
     u = sub.add_parser("upload")
     u.add_argument("folder")
+    u.add_argument("--commit", default="", help="full SHA the release tag must point at")
     args = parser.parse_args(argv)
     try:
         if args.command == "check":
@@ -184,7 +268,7 @@ def main(argv=None):
             check(config.repo, args.channel, config.tag(args.channel, version))
             log(f"{config.repo} is ready")
         else:
-            upload(args.folder)
+            upload(args.folder, args.commit)
     except Failure as exc:
         print(("::error::" if os.environ.get("GITHUB_ACTIONS") else "error: ") + str(exc), file=sys.stderr)
         return 1
