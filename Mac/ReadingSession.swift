@@ -53,7 +53,8 @@ final class ReadingSession {
     }
 
     static let localHistory = URL.applicationSupportDirectory.appending(
-        path: Bundle.main.object(forInfoDictionaryKey: "LipSyncChannel") as? String == "lab"
+        path: Bundle.main.bundleIdentifier?.hasSuffix(".preview") == true ? "LipSync Preview/History.json"
+            : Bundle.main.object(forInfoDictionaryKey: "LipSyncChannel") as? String == "lab"
             ? "LipSync Lab/History.json" : "LipSync/History.json")
     private static let historyLimit = 50
     private let historyURL: URL?
@@ -151,6 +152,8 @@ final class ReadingSession {
     private var pendingResume: ReadingChannel?
     // Committed pairing with a nearby iPhone. See NearbyPairing.
     private(set) var seeksPhone = false
+    /// The current connection in a search may be the saved iPhone.
+    @ObservationIgnored private var resumesWhileSeeking = false
     private(set) var pairingNotice: String?
     @ObservationIgnored private var skipReason: String?
     @ObservationIgnored private var exchange: NearbyPairing?
@@ -380,9 +383,22 @@ final class ReadingSession {
 
     private func endSeeking() {
         exchange = nil
+        resumesWhileSeeking = false
         if seeksPhone { seeksPhone = false }
         if pairingNotice != nil { pairingNotice = nil }
         skipReason = nil
+    }
+
+    /// Reached or lost an iPhone waiting for its saved Mac during a search.
+    func awaitSavedPhone(_ reached: Bool) {
+        guard seeksPhone, exchange == nil else { return }
+        if !reached {
+            guard resumesWhileSeeking else { return }
+            disconnected()
+            resumesWhileSeeking = false
+            return
+        }
+        resumesWhileSeeking = phase == .off
     }
 
     /// Connected to an iPhone that is waiting to pair.
@@ -400,6 +416,7 @@ final class ReadingSession {
     /// The user left setup on this Mac.
     func cancelSeeking() {
         guard seeksPhone else { return }
+        pendingResume = nil
         if let exchange { _ = receiver?.sendControl(exchange.end(.cancelled)) }
         endSeeking()
         timer?.cancel()
@@ -470,6 +487,13 @@ final class ReadingSession {
     /// Returns true when the packet belonged to this search.
     private func receiveSeeking(_ payload: Data) -> Bool {
         guard seeksPhone else { return false }
+        if resumesWhileSeeking {
+            // This connection carries only the saved pairing's exchange.
+            if phase == .preparing { return false }
+            if phase == .off, ReadingWire.isResumeOffer(payload) || ReadingWire.isResumeApproval(payload) { return false }
+            dropPhone()
+            return true
+        }
         if let exchange, NearbyPairing.isEnd(payload) {
             if let reason = exchange.endReason(payload) { phoneEnded(reason) }
             else if phase != .preparing { dropPhone(skip: true) }
@@ -880,6 +904,8 @@ final class ReadingSession {
         if seeksPhone && phase != .preparing {
             // A drop before both approved. Keep looking.
             timer?.cancel()
+            pendingResume = nil
+            resumesWhileSeeking = false
             exchange = nil
             channel = nil
             approvedOnMac = false

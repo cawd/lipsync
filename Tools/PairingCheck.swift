@@ -169,6 +169,11 @@ final class RawMac: Sendable {
         precondition(NearbyReceiver.accepts(ready, seeking: true))
         guard case .service(let readyName, _, _, _) = ready else { fatalError() }
         precondition(!NearbyReceiver.accepts(ready, seeking: true, skipped: [readyName]))
+        guard case .service(let pairedName, _, _, _) = paired else { fatalError() }
+        precondition(NearbyReceiver.resumable(paired, tried: [:]) && !NearbyReceiver.resumable(ready, tried: [:]))
+        precondition(!NearbyReceiver.resumable(paired, tried: [pairedName: 2]))
+        func advertisesSaved() { NearbyReceiver.testService.withLock { $0 = UUID().uuidString } }
+        func advertisesPairing() { NearbyReceiver.testService.withLock { $0 = nil } }
 
         // Both sides start on their own.
         viewer.launch()
@@ -307,6 +312,60 @@ final class RawMac: Sendable {
         precondition(!camera.discovering)
         try await wait { camera.paired && session.phase == .ready }
         print("The saved pairing reconnected by itself")
+
+        // Pair Again while the saved iPhone is away, then the iPhone returns.
+        let saved = macStore.load()
+        camera.stop()
+        try await wait { session.phase == .off }
+        viewer.presentSetup()
+        precondition(viewer.wantsSearch)
+        advertisesSaved()
+        viewer.connect()
+        camera.listen()
+        precondition(!camera.discovering)
+        try await wait { camera.paired && session.phase == .ready }
+        precondition(!viewer.showingSetup && !viewer.searching && !session.seeksPhone && macStore.load() == saved)
+        advertisesPairing()
+        print("Pair Again reconnected the saved iPhone")
+
+        // Choosing another iPhone while connected leaves the saved one alone.
+        viewer.presentSetup()
+        advertisesSaved()
+        viewer.connect()
+        try await wait { camera.link == .listening }
+        try await Task.sleep(for: .milliseconds(500))
+        precondition(session.phase == .off && session.seeksPhone && !session.reconnecting)
+        advertisesPairing()
+        viewer.cancelSetup(dismiss: true)
+        try await wait { camera.paired && session.phase == .ready }
+
+        // An iPhone paired elsewhere is turned away and the search goes on.
+        camera.stop()
+        try await wait { session.phase == .off }
+        let strangerStore = TestPairingStore()
+        strangerStore.save(Data(repeating: 3, count: 32))
+        let stranger = Camera(pairingStore: strangerStore, limiter: phoneLimit)
+        stranger.listen()
+        try await wait { stranger.link == .listening }
+        advertisesSaved()
+        viewer.presentSetup()
+        viewer.connect()
+        try await Task.sleep(for: .milliseconds(800))
+        precondition(session.phase == .off && session.seeksPhone && !session.reconnecting && session.message == nil)
+        precondition(viewer.searching && !stranger.paired)
+        stranger.stop()
+        try await Task.sleep(for: .milliseconds(300))
+        advertisesPairing()
+        viewer.cancelSetup(dismiss: true)
+        viewer.presentSetup()
+        viewer.connect()
+        camera.discoverMac()
+        try await wait { camera.prompt != nil }
+        viewer.cancelSetup(dismiss: true)
+        try await wait { camera.link == .failed(StreamState.cancelledOnMac) }
+        camera.start()
+        try await wait { camera.paired && session.phase == .ready }
+        print("Only the saved iPhone could resume during a search")
 
         // The iPhone forgot this Mac, which is left waiting for it.
         let earlier = macStore.load()

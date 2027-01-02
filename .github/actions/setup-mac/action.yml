@@ -1,13 +1,22 @@
 name: Set up Mac build
 description: Select Xcode and install uv.
+inputs:
+  cache:
+    description: Reuse the uv cache. Jobs that hold signing secrets turn it off.
+    default: "true"
+  strict:
+    description: Fail when the requested Xcode is missing.
+    default: "false"
 runs:
   using: composite
   steps:
     - name: Select Xcode
       shell: bash
+      env:
+        LIPSYNC_XCODE_STRICT: ${{ inputs.strict }}
       run: scripts/ci/select-xcode.sh
     - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       with:
         version: "0.14.0"
-        enable-cache: true
+        enable-cache: ${{ inputs.cache }}
         cache-dependency-glob: Engine/uv.lock

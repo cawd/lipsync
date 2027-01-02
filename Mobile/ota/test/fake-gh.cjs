@@ -60,6 +60,8 @@ if (args[0] === 'api') {
   const method = flag('-X') || 'GET';
   let m;
   if (url.includes('/contents/')) { if (state.noWorkflow) die('gh: Not Found (HTTP 404)'); out('ota.yml\n'); process.exit(0); }
+  if (url.endsWith('/actions/variables/LIPSYNC_CI_RELEASE')) { if (state.noCi) die('gh: Not Found (HTTP 404)'); out('on\n'); process.exit(0); }
+  if (url.endsWith('/environments/release/deployment-branch-policies')) { if (state.noCi) die('gh: Not Found (HTTP 404)'); out('main\n'); process.exit(0); }
   if ((m = /releases\/tags\/(.+)$/.exec(url))) {
     if (state.apiError) die('gh: Server Error (HTTP 500)');
     const r = byTag(m[1]) || die('gh: Not Found (HTTP 404)');

@@ -4,8 +4,24 @@ name: iPhone updates
 on:
   push:
     branches: [main]
-    paths: ["Mobile/**"]
-    tags: ["ota-v*"]
+    # paths: begin (generated from Config/platforms.json by scripts/lib/platforms.py sync)
+    paths:
+      - "Mobile/**"
+      - "Phone/**"
+      - "Config/Phone*"
+      - "Config/Clip*"
+      - "Config/check-clip.sh"
+      - "Config/install-orosense.sh"
+      - "LipSync.xcodeproj/xcshareddata/xcschemes/LipSync Phone*"
+      - "LipSync.xcodeproj/xcshareddata/xcschemes/LipSync Clip*"
+      - "Shared/**"
+      - "Config/release.env"
+      - "!Mobile/**/*.test.*"
+      - "!Mobile/**/*.md"
+      - "!Mobile/src/testing/**"
+      - "!Mobile/ota/test/**"
+      - "!Mobile/ota/native-test/**"
+    # paths: end
   workflow_dispatch:
     inputs:
       action:
@@ -24,6 +40,10 @@ on:
         default: false
       message:
         description: Optional public note stored with the update
+        type: string
+        default: ""
+      version:
+        description: Optional version label X.Y.Z for publish
         type: string
         default: ""
       runtime:
@@ -46,6 +66,8 @@ env:
   LIPSYNC_BUNDLE_ID_PREFIX: ${{ vars.LIPSYNC_BUNDLE_ID_PREFIX }}
   LIPSYNC_APP_STORE_URL: ${{ vars.LIPSYNC_APP_STORE_URL }}
   LIPSYNC_LAB_APP_STORE_URL: ${{ vars.LIPSYNC_LAB_APP_STORE_URL }}
+  # Channel that pushes to main publish to: release or lab. Off when unset.
+  LIPSYNC_OTA_AUTO: ${{ vars.LIPSYNC_OTA_AUTO }}
 
 # Secrets and npm dependencies never share a runner.
 jobs:
@@ -53,15 +75,16 @@ jobs:
     name: Check setup
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      github.ref_type == 'tag' ||
-      vars.LIPSYNC_PUBLISH_OTA_LAB == 'true'
+      (vars.LIPSYNC_CI_RELEASE == 'on' && github.repository == 'cawd/lipsync' &&
+        (vars.LIPSYNC_OTA_AUTO == 'release' || vars.LIPSYNC_OTA_AUTO == 'lab'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       action: ${{ steps.plan.outputs.action }}
       channel: ${{ steps.plan.outputs.channel }}
       publish: ${{ steps.plan.outputs.publish }}
-      go: ${{ steps.plan.outputs.publish != 'true' || steps.preflight.outputs.ready == 'true' }}
+      auto: ${{ steps.plan.outputs.auto }}
+      go: ${{ steps.plan.outputs.action != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -74,15 +97,33 @@ jobs:
       - name: Plan
         id: plan
         run: scripts/ota ci-plan
+
+  # The keys live in an environment that only main may use.
+  gate:
+    name: Check signing key
+    needs: plan
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: release
+    outputs:
+      ready: ${{ steps.preflight.outputs.ready }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
       - name: Check secrets
         id: preflight
-        if: steps.plan.outputs.publish == 'true'
         env:
-          ACTION: ${{ steps.plan.outputs.action }}
-          CHANNEL: ${{ steps.plan.outputs.channel }}
-          AUTO: ${{ steps.plan.outputs.auto }}
-          OTA_PRIVATE_KEY: ${{ steps.plan.outputs.channel == 'release' && secrets.OTA_PRIVATE_KEY || '' }}
-          OTA_LAB_PRIVATE_KEY: ${{ steps.plan.outputs.channel == 'lab' && secrets.OTA_LAB_PRIVATE_KEY || '' }}
+          ACTION: ${{ needs.plan.outputs.action }}
+          CHANNEL: ${{ needs.plan.outputs.channel }}
+          AUTO: ${{ needs.plan.outputs.auto }}
+          OTA_PRIVATE_KEY: ${{ needs.plan.outputs.channel == 'release' && secrets.OTA_PRIVATE_KEY || '' }}
+          OTA_LAB_PRIVATE_KEY: ${{ needs.plan.outputs.channel == 'lab' && secrets.OTA_LAB_PRIVATE_KEY || '' }}
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$AUTO" = true ]; then scripts/ota preflight "$CHANNEL" --action "$ACTION" --soft --auto
@@ -90,8 +131,10 @@ jobs:
 
   build:
     name: Build and test
-    needs: plan
-    if: needs.plan.outputs.go == 'true' && needs.plan.outputs.action == 'publish'
+    needs: [plan, gate]
+    if: >-
+      !cancelled() && needs.plan.outputs.go == 'true' && needs.plan.outputs.action == 'publish' &&
+      (needs.plan.outputs.publish != 'true' || needs.gate.outputs.ready == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -119,20 +162,14 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
-  sign:
-    name: Sign and upload
+  rehearse:
+    name: Dry run
     needs: [plan, build]
     if: >-
-      !cancelled() && needs.plan.outputs.go == 'true' &&
+      !cancelled() && needs.plan.outputs.go == 'true' && needs.plan.outputs.publish != 'true' &&
       (needs.build.result == 'success' || needs.build.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    permissions:
-      contents: write
-    # One change per channel at a time. Dry runs queue separately.
-    concurrency:
-      group: ${{ needs.plan.outputs.publish == 'true' && format('ota-{0}', needs.plan.outputs.channel) || 'ota-dry-run' }}
-      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -148,10 +185,38 @@ jobs:
           name: ota-export
           path: ${{ runner.temp }}/lipsync-ota-export
       - name: Dry run
-        if: needs.plan.outputs.publish != 'true'
         run: scripts/ota ci-run
+
+  sign:
+    name: Sign and upload
+    needs: [plan, gate, build]
+    if: >-
+      !cancelled() && needs.gate.outputs.ready == 'true' &&
+      (needs.build.result == 'success' || needs.build.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: write
+    # One change per channel at a time.
+    concurrency:
+      group: ota-${{ needs.plan.outputs.channel }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - if: needs.plan.outputs.action == 'publish'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ota-export
+          path: ${{ runner.temp }}/lipsync-ota-export
       - name: Run scripts/ota
-        if: needs.plan.outputs.publish == 'true'
         env:
           OTA_PRIVATE_KEY: ${{ needs.plan.outputs.channel == 'release' && secrets.OTA_PRIVATE_KEY || '' }}
           OTA_LAB_PRIVATE_KEY: ${{ needs.plan.outputs.channel == 'lab' && secrets.OTA_LAB_PRIVATE_KEY || '' }}

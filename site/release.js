@@ -1,8 +1,8 @@
 // Everything the site shows about releases. This file is public.
 window.RELEASE = {
   name: 'LipSync',
-  version: '1.0.8', // Matches the release tag
-  build: '1798858807', // Matches the app's build number
+  version: '1.0.9', // Matches the release tag
+  build: '1798859562', // Matches the app's build number
 
   // Set `url` to a public download to turn the button into a direct link.
   // While it is null, the button explains that the download is coming soon.
@@ -11,6 +11,11 @@ window.RELEASE = {
     size: '119 MB', // Size of LipSync.dmg
     notify: null, // optional link for updates, e.g. 'mailto:…' or a waitlist URL
   },
+
+  // Serves latest.json from the newest GitHub release. Newer versions found
+  // there replace the version, build and size above and top the changelog.
+  // What is written here shows until then, and whenever it can't be loaded.
+  feed: '/lipsync/latest.json',
 
   requirements: {
     summary: ['macOS 15+', 'iPhone with Face ID'], // Shown under the download button
@@ -25,6 +30,13 @@ window.RELEASE = {
 
   // Newest first. Each note is [lead, detail].
   changelog: [
+    {
+      version: '1.0.9',
+      date: '2027-01-01',
+      notes: [
+        ['Simpler hint.', 'A cleaner hint shows how to start reading from your Mac or iPhone.'],
+      ],
+    },
     {
       version: '1.0.8',
       date: '2027-01-01',

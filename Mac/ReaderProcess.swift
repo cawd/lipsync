@@ -65,7 +65,11 @@ enum BundledEngine {
             ?? URL.applicationSupportDirectory.appending(path: "LipSync/Models")
     }()
     static var corrections: URL? {
-        channel == "lab"
+        // Pull request previews pair on the release channel but keep their own data.
+        if Bundle.main.bundleIdentifier?.hasSuffix(".preview") == true {
+            return URL.applicationSupportDirectory.appending(path: "LipSync Preview/Corrections.json")
+        }
+        return channel == "lab"
             ? URL.applicationSupportDirectory.appending(path: "LipSync Lab/Corrections.json") : nil
     }
 
