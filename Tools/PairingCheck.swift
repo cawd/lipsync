@@ -378,9 +378,10 @@ final class RawMac: Sendable {
         try await wait { !several.paired }
         try await Task.sleep(for: .milliseconds(300))
         returning.launch()
+        returning.reading.macIdentity = MacIdentity(name: "  Old\nMac ")
         precondition(several.connect(to: first))
         try await wait { several.paired && returning.reading.phase == .ready }
-        precondition(several.savedMacs.first?.id == first)
+        precondition(several.savedMacs.first?.id == first && several.savedMacs.first?.name == "Old Mac")
         several.forgetMac(desk)
         precondition(several.paired && several.savedMacs.map(\.id) == [first])
         try list.save(Data(repeating: 9, count: 32), name: "Spare")

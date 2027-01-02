@@ -777,6 +777,8 @@ struct ProtocolOffer: Codable, Equatable, Sendable {
     var appVersion: String
     /// Sent by the Mac, so an iPhone build can link to a later listing.
     var updateURL: String?
+    /// Sent by the Mac so the iPhone can label its saved pairing.
+    var macName: String?
 
     static let current = ProtocolOffer()
     static let legacy = ProtocolOffer(version: legacyVersion, minimumVersion: legacyVersion,
@@ -815,6 +817,7 @@ struct ProtocolOffer: Codable, Equatable, Sendable {
         captureFormats = (try? values.decode([Int].self, forKey: .captureFormats)) ?? []
         appVersion = String(((try? values.decode(String.self, forKey: .appVersion)) ?? "").prefix(64))
         updateURL = try? values.decode(String.self, forKey: .updateURL)
+        macName = try? values.decode(String.self, forKey: .macName)
     }
 }
 
@@ -823,6 +826,7 @@ struct ProtocolAgreement: Equatable, Sendable {
     let features: Set<String>
     let capture: CaptureFormat
     let peerAppVersion: String
+    var macName: String? = nil
 
     func supports(_ feature: ProtocolFeature) -> Bool { features.contains(feature.rawValue) }
 }
@@ -872,7 +876,8 @@ enum ProtocolOutcome: Equatable, Sendable {
         return .agreed(ProtocolAgreement(version: version,
                                          features: Set(mac.features).intersection(phone.features),
                                          capture: capture,
-                                         peerAppVersion: role == .mac ? phone.appVersion : mac.appVersion))
+                                         peerAppVersion: role == .mac ? phone.appVersion : mac.appVersion,
+                                         macName: role == .phone ? mac.macName : nil))
     }
 }
 

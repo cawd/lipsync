@@ -1,6 +1,6 @@
 {
   "runtime": 1,
-  "fingerprint": "5604abe906a037d42d9bc26045aeb2df5444ac929356bada826b36d795e26853",
+  "fingerprint": "65d0abcc79226b165ab1c225c0c0ff34fabaabfa12ca4df3ba02e05eebd5f48e",
   "keys": {
     "release": "07e1a2cbb83e6b33",
     "lab": "19dcebb1aa6319a9"
@@ -54,7 +54,7 @@
     "Phone/Core/ChannelInbox.swift": "1ad64e95e7",
     "Phone/Core/ChannelMotion.swift": "9a2be205fe",
     "Phone/FaceCapture.swift": "92fe720093",
-    "Phone/PhoneStream.swift": "dc4cbec164",
+    "Phone/PhoneStream.swift": "65ada87a07",
     "Phone/ReadingTouch.swift": "74f59c417d",
     "Phone/SignalSwarm.swift": "a83f279cb6",
     "Shared/DepthFit.swift": "532f6b5483",
@@ -71,8 +71,8 @@
     "Shared/NearbyPairing.swift": "1539148bf4",
     "Shared/OpticalFit.swift": "83208caa23",
     "Shared/OralFit.swift": "4bde0bf2ca",
-    "Shared/PairingStore.swift": "81379e9ffe",
-    "Shared/ReadingWire.swift": "672d843b7d",
+    "Shared/PairingStore.swift": "e2c80b6dd5",
+    "Shared/ReadingWire.swift": "2687e427c9",
     "Shared/SensorProjection.swift": "d34fe54d96",
     "Shared/SurfaceFit.swift": "b08fcabb9d",
     "Shared/TipFit.swift": "f06e29c880",

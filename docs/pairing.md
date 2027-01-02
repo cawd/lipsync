@@ -42,7 +42,7 @@ An iPhone waiting to pair advertises a name starting with `pair-`. A Mac in setu
 
 ## Several saved Macs
 
-The iPhone keeps every Mac it has paired with and connects to one at a time. `SavedMacs` in `Shared/PairingStore.swift` stores the list in the Keychain and hands `PhoneStream` only the selected credential, so other Macs are turned away as before and the protocol is unchanged. The most recent Mac reconnects on launch. A Mac keeps one pairing and has no lasting ID, so pairing again under the same name replaces the earlier entry. A pairing from an earlier build is kept as "Mac".
+The iPhone keeps every Mac it has paired with and connects to one at a time. `SavedMacs` in `Shared/PairingStore.swift` stores the list in the Keychain and hands `PhoneStream` only the selected credential, so other Macs are turned away as before and the protocol is unchanged. The most recent Mac reconnects on launch. A Mac keeps one pairing and has no lasting ID, so pairing again under the same name replaces the earlier entry. A pairing from an earlier build is kept as "Mac" until a Mac that sends its name in the [protocol offer](protocol.md#negotiation) connects. Each connection refreshes the name.
 
 ## Lab and release channels
 

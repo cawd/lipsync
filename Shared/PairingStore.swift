@@ -10,10 +10,13 @@ protocol PairingStore: Sendable {
     func forget() throws
     /// Saves a new pairing under the name its Mac gave.
     func save(_ credential: Data, name: String?) throws
+    /// Records the name a paired Mac reports.
+    func rename(_ credential: Data, to name: String) throws
 }
 
 extension PairingStore {
     func save(_ credential: Data, name: String?) throws { try save(credential) }
+    func rename(_ credential: Data, to name: String) throws {}
 }
 
 struct PairingKeychain: PairingStore {
@@ -195,6 +198,12 @@ final class SavedMacs: PairingStore {
             let id = macs.first { $0.name == name }?.id ?? UUID().uuidString
             macs.removeAll { $0.id == id }
             macs.append(Mac(id: id, name: name, credential: credential))
+        }
+    }
+
+    func rename(_ credential: Data, to name: String) throws {
+        try change { macs in
+            if let index = macs.firstIndex(where: { $0.credential == credential }) { macs[index].name = name }
         }
     }
 
