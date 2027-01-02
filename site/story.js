@@ -245,7 +245,9 @@
     el.pill.firstChild.style.transform = `translate(-50%,-50%) rotate(${narrow ? 0 : -90}deg)`;
 
     const pad = narrow ? 18 : clamp(vw * 0.07, 32, 80);
-    const fit = (x, y, w, h, most) => ({ x: x + w / 2, y: y + h / 2, s: min(most, (vw - 2 * pad) / w, (vh - 2 * pad - (still ? 40 : 0)) / h) });
+    // Leave room for the controls that stay visible.
+    L.foot = still || (narrow && matchMedia('(hover: none)').matches) ? 36 : 0;
+    const fit = (x, y, w, h, most) => ({ x: x + w / 2, y: y + h / 2, s: min(most, (vw - 2 * pad) / w, (vh - 2 * pad - L.foot) / h) });
     const most = narrow ? 1.6 : 2.3;
     L.wide = fit(0, 0, winW, winH, most);
     // While reading, lean in on the status box and the card in use.
@@ -263,7 +265,7 @@
     el.cam.classList.add('ready');
   }
   const blend = (a, b, x) => ({ x: mix(a.x, b.x, x), y: mix(a.y, b.y, x), s: a.s * (b.s / a.s) ** x });
-  const look = (v) => tf(el.cam, `translate(${(L.vw / 2 - v.x * v.s).toFixed(2)}px,${(L.vh / 2 - (still ? 20 : 0) - v.y * v.s).toFixed(2)}px) scale(${v.s.toFixed(4)})`);
+  const look = (v) => tf(el.cam, `translate(${(L.vw / 2 - v.x * v.s).toFixed(2)}px,${(L.vh / 2 - L.foot / 2 - v.y * v.s).toFixed(2)}px) scale(${v.s.toFixed(4)})`);
 
   function point(from, to, t, a, click, until) {
     const m = glide(seg(t, a, click - a - 0.12));

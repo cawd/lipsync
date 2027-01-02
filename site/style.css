@@ -226,7 +226,7 @@ dialog p { margin-top: 8px; color: var(--mute); text-wrap: balance; }
   .pitch { padding: 28px 14px 28px; max-width: 640px; }
   h1 { font-size: clamp(30px, 6.4vw, 42px); }
   .cta { margin-top: 22px; gap: 10px; }
-  .stage { height: clamp(440px, 118vw, 640px); border-radius: 18px; }
+  .stage { height: clamp(460px, 128vw, 640px); border-radius: 18px; }
   .facts { order: 3; justify-content: center; padding: 22px 14px 0; }
   .info { grid-template-columns: minmax(0, 1fr); }
 }
