@@ -206,6 +206,7 @@ dialog p { margin-top: 8px; color: var(--mute); text-wrap: balance; }
     color-scheme: dark;
   }
   .logo { box-shadow: 0 0 0 1px rgba(255,255,255,.1), 0 8px 24px -8px rgba(110,80,255,.5); }
+  footer img { box-shadow: 0 0 0 1px rgba(255,255,255,.12); }
   .btn { color: #12111c; }
   .btn:hover { background: #d9d6f5; }
   .btn.quiet { background: rgba(255,255,255,.1); color: var(--ink); }
