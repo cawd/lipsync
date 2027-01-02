@@ -44,7 +44,6 @@ export interface Palette {
   buttonGlassTint: string | undefined;
   surface: string;
   pressed: string;
-  separator: string;
   destructive: string;
   /** The reading light. The last field stop matches `background`. */
   field: GradientStop[];
@@ -80,7 +79,6 @@ export const palettes: Record<Scheme, Palette> = {
     surface: '#1C1C1E',
     pressed: 'rgba(255, 255, 255, 0.1)',
     destructive: '#FF453A',
-    separator: 'rgba(255, 255, 255, 0.14)',
     buttonGlassTint: undefined,
     field: [
       [0, 0.21, 0.15, 0.46, 1],
@@ -113,7 +111,6 @@ export const palettes: Record<Scheme, Palette> = {
     surface: '#F2F2F7',
     pressed: 'rgba(0, 0, 0, 0.07)',
     destructive: '#FF3B30',
-    separator: 'rgba(0, 0, 0, 0.1)',
     buttonGlassTint: undefined,
     field: [
       [0, 0.8, 0.74, 1, 1],
@@ -156,6 +153,7 @@ export const theme = {
   symbols: {
     mac: { name: 'sf:laptopcomputer', weight: 'medium', width: 1.55, height: 1.0 },
     add: { name: 'sf:plus', weight: 'medium', width: 1.55, height: 1.0 },
+    forget: { name: 'sf:trash.fill', weight: 'semibold', width: 1.15, height: 1.2 },
     menu: { name: 'sf:chevron.down', weight: 'semibold', width: 1.05, height: 0.7, size: 12 },
     privacy: { name: 'sf:lock.fill', weight: 'regular', width: 0.9, height: 1.15 },
     slideUp: { name: 'sf:chevron.up', weight: 'semibold', width: 1.1, height: 0.7 },
@@ -208,9 +206,17 @@ export const theme = {
   },
 
   macs: {
-    rowHeight: 54, radius: 20, padding: 18, gap: 12, visible: 4,
-    /** Width of the revealed action, drag before a swipe starts, and share of the row for a full swipe. */
-    action: 88, slop: 10, full: 0.6, settle: 280,
+    rowHeight: 50, spacing: 8, padding: 20, inset: 14, gap: 12,
+    /** Most rows shown whole before the list scrolls, and how many always do. */
+    visible: 4, minVisible: 3,
+    /** Share of the next row left showing, and the height of the fade over it. */
+    peek: 0.6, fade: 26,
+    /** Space kept below the wave's center, as a share of its height. The wave itself is much thinner than its box. */
+    waveClearance: 0.3,
+    /** Width of the Forget capsule at the default text size, and its distance from the row. */
+    action: 104, actionGap: 8, actionIconGap: 6,
+    /** Drag before a swipe starts, share of the row for a full swipe, and settling time. */
+    slop: 10, full: 0.6, settle: 280,
   },
 
   privacy: { padding: 20, iconGap: 8.5 },

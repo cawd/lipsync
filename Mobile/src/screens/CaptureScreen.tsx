@@ -92,10 +92,10 @@ function FixedLayout({ layout, height, swarm }: { layout: Layout; height: number
         ))}
         {layout.controls && (wide ? (
           <ScrollView style={styles.fill} alwaysBounceVertical={false} contentInsetAdjustmentBehavior="never" contentContainerStyle={styles.wideControls}>
-            <Controls />
+            <Controls room={layout.room} />
           </ScrollView>
         ) : (
-          <Controls style={{ paddingBottom: layout.bottom }} />
+          <Controls room={layout.room} style={{ paddingBottom: layout.bottom }} />
         ))}
       </View>
       {!layout.connected && <PrivacyNote style={{ paddingBottom: layout.privacyBottom }} />}

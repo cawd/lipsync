@@ -143,6 +143,7 @@ function make(patch: Partial<MockState>, extra: Omit<Fixture, 'state'> = {}): Fi
 
 const saved = { remembersMac: true };
 const several = { remembersMac: true, macs: [{ id: 'mac-1', name: 'MacBook Pro' }, { id: 'mac-2', name: 'Mac Studio' }, { id: 'mac-3', name: 'iMac' }] };
+const many = { remembersMac: true, macs: ['MacBook Pro', 'Mac Studio', 'iMac', 'Mac mini', 'MacBook Air', 'Office Mac', 'Kitchen iMac', 'Mac Pro', 'Home iMac', 'Travel MacBook', 'Lab Mac mini', 'Editing Mac'].map((name, i) => ({ id: `mac-${i + 1}`, name })) };
 const looking = { discovering: true, link: 'listening' as LinkState };
 const comparing = (p: Partial<Prompt> = {}) => ({ discovering: true, link: 'compare' as LinkState, prompt: prompt(p) });
 const ready: Partial<MockState> = { ...saved, capture: running(true), link: 'reading', session, reading: { ...noReading, phase: 'ready' } };
@@ -178,6 +179,7 @@ export const fixtures: Record<string, Fixture> = {
   waiting: make({ ...saved, link: 'listening' }),
   paused: make({ ...saved, paused: true }),
   'several-paused': make({ ...several, paused: true }),
+  'many-paused': make({ ...many, paused: true }),
   'several-waiting': make({ ...several, link: 'listening' }),
   'several-ready': make({ ...ready, ...several }),
   'earlier-paused': make({ ...saved, macs: null, paused: true }),

@@ -154,6 +154,25 @@ describe('controls', () => {
     expect(screen.getByText('iMac')).toBeTruthy();
   });
 
+  it('scrolls a long list in place and keeps Add Mac in reach', async () => {
+    const { commands } = await show('many-paused');
+    const list = within(byId('macs-scroll'));
+    expect(list.getAllByRole('button')).toHaveLength(12);
+    expect(list.queryByRole('button', { name: 'Add Mac' })).toBeNull();
+    expect(styleOf('macs-scroll').height).toBeLessThan(220);
+    await press('Connect to Editing Mac');
+    expect(commands()).toEqual(['connectMac mac-12']);
+  });
+
+  it('shows a short list whole, and a long one whole when the screen itself scrolls', async () => {
+    const { view } = await show('several-paused');
+    expect(maybeId('macs-scroll')).toBeNull();
+    await view.unmount();
+    await show('many-paused', { env: large });
+    expect(byId('layout-scroll')).toBeTruthy();
+    expect(maybeId('macs-scroll')).toBeNull();
+  });
+
   it('forgets a saved Mac through its accessibility action', async () => {
     const { commands } = await show('several-paused');
     const row = screen.getByRole('button', { name: 'Connect to iMac' });
