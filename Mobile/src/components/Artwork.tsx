@@ -61,4 +61,9 @@ export function Artwork({ expanded, live, centerY, style, children }: Props) {
   );
 }
 
-const styles = StyleSheet.create({ swarm: { position: 'absolute' } });
+const styles = StyleSheet.create({
+  // Native motion moves the swarm the opposite way to the face. Mirroring the
+  // drawn view flips that on screen only and leaves the motion data alone.
+  // Script sees motion only during a reading, so it can't negate it through `drive`.
+  swarm: { position: 'absolute', transform: [{ scaleX: -1 }] },
+});
