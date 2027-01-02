@@ -18,7 +18,8 @@ function body(name: string): string {
   if (!showsControls(s)) return '';
   return controls(s, 'LipSync').map((c) => {
     if (c.kind === 'text') { expect(c.text).not.toBe(''); return 'text'; }
-    if (c.kind === 'paired' || c.kind === 'macs') return c.kind;
+    if (c.kind === 'macs') return `macs | ${c.add.label}`;
+    if (c.kind === 'paired') return c.kind;
     return c.kind === 'spinner' ? 'spinner' : c.action.label;
   }).join(' | ');
 }
@@ -172,6 +173,6 @@ it('offers the same choices on builds that keep one Mac', () => {
   const s = snap('earlier-paused');
   expect(controls(s, 'LipSync')[0]).toEqual({ kind: 'macs', rows: [{
     id: '', name: 'Mac', connect: { label: 'Mac', command: 'resume' },
-    options: [{ label: 'Forget Mac', command: 'forgetMac', destructive: true }],
-  }] });
+    forget: { label: 'Forget Mac', command: 'forgetMac', destructive: true },
+  }], add: { label: 'Pair Another Mac', command: 'discover' } });
 });
