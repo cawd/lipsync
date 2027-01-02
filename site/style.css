@@ -38,7 +38,8 @@ h1 { font-size: clamp(30px, 2.5vw, 42px); line-height: 1.1; font-weight: 500; le
 .btn:hover { background: #2e2b52; }
 .btn:active { transform: scale(.98); }
 .facts { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13.5px; font-weight: 500; color: var(--mute); }
-.facts li { white-space: nowrap; }
+.facts li { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.facts svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
 
 .stage { position: relative; isolation: isolate; min-width: 0; min-height: 0; }
 #light { position: absolute; inset: 0; width: 100%; height: 100%; display: block; z-index: -1; visibility: hidden; }
