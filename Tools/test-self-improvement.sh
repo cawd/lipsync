@@ -21,3 +21,4 @@ build prompt Mac/CorrectionPromptModel.swift Mac/IndicatorPlacement.swift Tools/
 build indicator Mac/IndicatorPlacement.swift Mac/IndicatorPresence.swift Tools/IndicatorPlacementCheck.swift
 build typed Mac/TypedText.swift Tools/TypedTextCheck.swift
 build cursor Mac/TypedText.swift Mac/SelfImprovement.swift Mac/CursorInsertion.swift Tools/CursorInsertionCheck.swift
+build dock Mac/SettingsDock.swift Tools/SettingsDockCheck.swift
