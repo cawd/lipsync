@@ -3,6 +3,10 @@ import SwiftUI
 
 struct HistoryView: View {
     let session: ReadingSession
+    /// The cards that teach a first reading. Nil shows the plain empty state.
+    let firstUse: FirstUseStage?
+    let shortcut: HoldShortcut?
+    let room: CGFloat
     @State private var position = ScrollPosition()
     @State private var visibleTop: CGFloat = 0
     @State private var preservePosition: UUID?
@@ -14,18 +18,24 @@ struct HistoryView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.draftMemory) private var memory
 
-    init(session: ReadingSession) {
+    init(session: ReadingSession, firstUse: FirstUseStage? = nil, shortcut: HoldShortcut? = nil, room: CGFloat = 0) {
         self.session = session
-        _previousNewest = State(initialValue: session.history.first?.id)
+        self.firstUse = firstUse
+        self.shortcut = shortcut
+        self.room = room
+        _previousNewest = State(initialValue: firstUse == .success ? nil : session.history.first?.id)
     }
+
+    /// The first phrase waits here until its success has been shown.
+    private var entries: [ReadingSession.HistoryEntry] { firstUse == .success ? [] : session.history }
 
     // Only a new completion moves the former newest entry into second place.
     private var followsCompletion: Bool {
-        !session.history.isEmpty && session.history.first?.id != previousNewest &&
-            session.history.dropFirst().first?.id == previousNewest
+        !entries.isEmpty && entries.first?.id != previousNewest &&
+            entries.dropFirst().first?.id == previousNewest
     }
 
-    private var collapses: Bool { session.history.first.map { StatusBoxLayout.collapses($0.text) } ?? false }
+    private var collapses: Bool { entries.first.map { StatusBoxLayout.collapses($0.text) } ?? false }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -35,15 +45,27 @@ struct HistoryView: View {
                     .padding(.vertical, 8)
             }
             // Keep the destination mounted even for the first handoff.
-            timeline.overlay {
-                if session.history.isEmpty {
-                    DesktopEmptyState(icon: "text.quote", title: "No phrases yet",
-                                      detail: "Your last 50 phrases stay on this Mac.")
-                        .transition(reduceMotion ? .identity : .opacity.animation(.easeOut(duration: 0.14)))
+            timeline
+                .background {
+                    // Behind the timeline, so the first phrase lands over the cards.
+                    if let firstUse {
+                        FirstUseView(stage: firstUse, shortcut: shortcut, room: room)
+                            .padding(.horizontal, -DesktopStyle.inset)
+                            .transition(reduceMotion ? .opacity.animation(SetupMotion.fade)
+                                        : .asymmetric(insertion: .identity,
+                                                      removal: .opacity.animation(.easeOut(duration: 0.22))))
+                    }
                 }
-            }
+                .overlay {
+                    if entries.isEmpty && firstUse == nil {
+                        DesktopEmptyState(icon: "text.quote", title: "No phrases yet",
+                                          detail: "Your last 50 phrases stay on this Mac.")
+                            .transition(reduceMotion ? .identity : .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.1)),
+                                                       removal: .opacity.animation(.easeOut(duration: 0.14))))
+                    }
+                }
         }
-        .onChange(of: session.history) { _, history in
+        .onChange(of: entries) { _, history in
             if history.isEmpty { nearTop = true }
             preservePosition = followsCompletion && !nearTop ? history.first?.id : nil
             landing = followsCompletion && nearTop && !reduceMotion ? history.first?.id : nil
@@ -57,14 +79,14 @@ struct HistoryView: View {
     }
 
     private var timeline: some View {
-        let newest = followsCompletion && nearTop && !reduceMotion ? session.history.first?.id : landing
+        let newest = followsCompletion && nearTop && !reduceMotion ? entries.first?.id : landing
         let collapses = self.collapses
         let arriving = collapses ? nil : newest
         return ScrollView {
             // An eager stack keeps the incoming row visible on the very
             // first frame as it drops from the reading bar.
             VStack(spacing: DesktopStyle.rowSpacing) {
-                ForEach(session.history) { entry in
+                ForEach(entries) { entry in
                     HistoryRow(entry: entry, landing: arriving == entry.id, settling: collapses && newest == entry.id,
                                collapsed: { position.scrollTo(id: entry.id, anchor: .top) }) {
                         session.removeHistory(entry)

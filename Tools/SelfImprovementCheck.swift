@@ -583,6 +583,73 @@ private func windows(_ count: Int) -> Int {
         session.disconnected()
         precondition(notices.count == 4)
 
+        // Only a clean first phrase is celebrated, and only briefly.
+        try await pair()
+        _ = try drain()
+        session.clearHistory()
+        session.captureInsertion = { nil }
+        session.celebrationTime = .seconds(60)
+        _ = try await finish(try begin(), frames: 3)
+        precondition(session.celebration == nil && session.history.isEmpty)
+        dropped = try begin()
+        session.discardReading()
+        try send(.end(dropped))
+        _ = try drain()
+        precondition(session.celebration == nil && session.history.isEmpty)
+        session.selfImprovement = true
+        session.captureRevisable = nil
+        ReaderProcess.script = [ScoredReading(text: "")]
+        _ = try await finish(try begin())
+        precondition(session.celebration == nil && session.history.isEmpty)
+        ReaderProcess.failures = 1
+        _ = try await finish(try begin())
+        precondition(session.celebration == nil && session.history.isEmpty)
+        session.selfImprovement = false
+        _ = try await finish(try begin())
+        precondition(session.celebration != nil && session.celebration == session.history.first)
+        dropped = try begin()
+        precondition(session.celebration == nil)
+        _ = try await finish(dropped)
+        precondition(session.celebration == nil && session.history.count == 2)
+        session.clearHistory()
+        _ = try await finish(try begin())
+        session.removeHistory(session.history[0])
+        precondition(session.celebration == nil)
+        // Trying that phrase inside LipSync is no problem. Other issues, and
+        // the same one on later phrases, still show.
+        notices = []
+        session.captureInsertion = { { _ in Delivery.inFront } }
+        _ = try await finish(try begin())
+        precondition(session.celebration != nil && session.insertionIssue == nil && notices.isEmpty)
+        session.endCelebration()
+        precondition(session.insertionIssue == nil)
+        _ = try await finish(try begin())
+        precondition(session.insertionIssue == Delivery.inFront && notices.count == 1)
+        session.clearHistory()
+        session.captureInsertion = { { _ in "Click a text field." } }
+        _ = try await finish(try begin())
+        precondition(session.celebration != nil && session.insertionIssue == "Click a text field.")
+        precondition(notices.count == 2 && notices[1] == ("Click a text field.", true))
+        session.clearHistory()
+        session.selfImprovement = true
+        session.captureRevisable = { { _ in Delivery(issue: Delivery.inFront) } }
+        ReaderProcess.script = [ScoredReading(text: "sure thing", confidence: 0.9, low: false, reading: "a")]
+        _ = try await finish(try begin())
+        precondition(session.celebration != nil && session.insertionIssue == nil && notices.count == 2)
+        session.selfImprovement = false
+        session.captureRevisable = nil
+        session.captureInsertion = { nil }
+        session.clearHistory()
+        session.celebrationTime = .milliseconds(20)
+        _ = try await finish(try begin())
+        await waitUntil { session.celebration == nil }
+        precondition(session.history.count == 1)
+        session.clearHistory()
+        session.celebrationTime = .seconds(60)
+        _ = try await finish(try begin())
+        session.disconnected()
+        precondition(session.celebration == nil && session.history.count == 1)
+
         var evidence = ReviewEvidence()
         evidence.add(ScoredReading(text: "a", confidence: 0.1, low: true, reading: "a"))
         precondition(evidence.reviewable("a") && !evidence.reviewable(String(repeating: "a", count: 4097)))

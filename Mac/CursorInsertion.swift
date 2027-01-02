@@ -67,7 +67,7 @@ struct CursorInsertion {
     private static func pin() -> Result<Task<CursorInsertion?, Never>, Refusal> {
         guard let front = NSWorkspace.shared.frontmostApplication else { return .failure(Refusal(unavailable)) }
         let pid = front.processIdentifier
-        guard pid != getpid() else { return .failure(Refusal("Click where you want to type.")) }
+        guard pid != getpid() else { return .failure(Refusal(Delivery.inFront)) }
         guard authorized(for: front.bundleIdentifier) else { return .failure(Refusal(permissionHint)) }
         guard !IsSecureEventInputEnabled() else { return .failure(Refusal(unavailable)) }
         let application = AXUIElementCreateApplication(pid)

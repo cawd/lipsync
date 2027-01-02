@@ -61,7 +61,33 @@ final class ReadingSession {
     private(set) var historyError: String?
     private(set) var historyUnreadable = false
 
+    /// For a moment after a clean reading fills an empty History, the window
+    /// marks the success before showing the phrase. `history` already has it.
+    private var celebrated: UUID?
+    var celebration: HistoryEntry? {
+        guard let celebrated, history.count == 1, history[0].id == celebrated else { return nil }
+        return history[0]
+    }
+    @ObservationIgnored var celebrationTime = Duration.milliseconds(1500)
+    @ObservationIgnored private var celebrationTimer: Task<Void, Never>?
+
+    func endCelebration() {
+        celebrationTimer?.cancel()
+        celebrationTimer = nil
+        if celebrated != nil { celebrated = nil }
+    }
+
+    private func celebrate(_ id: UUID) {
+        endCelebration()
+        celebrated = id
+        celebrationTimer = Task { [weak self, celebrationTime] in
+            do { try await Task.sleep(for: celebrationTime) } catch { return }
+            self?.endCelebration()
+        }
+    }
+
     func removeHistory(_ entry: HistoryEntry) {
+        if celebrated == entry.id { endCelebration() }
         if review?.id == entry.id { dropReview() }
         if history.first?.id == entry.id { clearLatestFinal() }
         history.removeAll { $0.id == entry.id }
@@ -69,6 +95,7 @@ final class ReadingSession {
     }
 
     func clearHistory() {
+        endCelebration()
         dropReview()
         clearLatestFinal()
         pendingEntry = nil
@@ -755,6 +782,7 @@ final class ReadingSession {
     func disable(_ reason: String? = nil, keepIdleReader: Bool = false) {
         let cutShort = holdID != nil && !discarded && !settled && !quitting && !quietDisconnect
         let earlier = interruption
+        endCelebration()
         dropReview()
         deferredIssue = nil
         pendingResume = nil
@@ -1120,6 +1148,7 @@ final class ReadingSession {
         var id = ReadingWire.continuousHoldID()
         while (!offers || agreed != nil) && ReadingWire.offersContinuous(id) { id = UInt64.random(in: 1...UInt64.max) }
         guard send(.begin(id, studyMode: false)) else { return }
+        endCelebration()
         learning = selfImprovement
         holdID = id
         bridgesGaps = agreed == true
@@ -1505,9 +1534,14 @@ final class ReadingSession {
                         }
                         guard delivered else { return }
                         let kept = pendingEntry != nil
+                        let first = kept && history.isEmpty && !historyUnreadable && !stoppedEarly
+                            && savedNotice == nil && deferredIssue == nil
+                        // Trying a first phrase inside LipSync is expected.
+                        if first, insertionIssue == Delivery.inFront { insertionIssue = nil }
                         revealPendingEntry()
                         work = nil
                         finishReading(sentFinal: true)
+                        if first, phase == .ready { celebrate(entry) }
                         if let pending, kept, selfImprovement, phase == .ready { open(pending, delivery) }
                         return
                     case .segment:

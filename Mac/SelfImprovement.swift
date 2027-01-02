@@ -197,6 +197,8 @@ struct Delivery {
     /// Told whether a later hold is waiting for this revision.
     var holdWaiting: (@MainActor (Bool) -> Void)?
 
+    /// LipSync itself was in front, so there was nowhere to type.
+    static let inFront = "Click where you want to type."
     static let keptInHistory = "Couldn’t update the text field. Your correction is in History."
     static let notRemoved = "Couldn’t remove the phrase from the text field. Delete it there."
     static let unconfirmed = "Couldn’t confirm the change. Check the text field."

@@ -55,11 +55,27 @@ private struct ViewerScreen: View {
     // Removing a row, switching sections and loading saved history should not
     // move the reading strip. A completion pushes the old newest row back.
     private var transfer: Animation? {
+        let shown = shownHistory
         guard !reduceMotion, section == .history,
-              let newest = session.history.first, newest.id != previousNewest,
-              session.history.dropFirst().first?.id == previousNewest else { return nil }
+              let newest = shown.first, newest.id != previousNewest,
+              shown.dropFirst().first?.id == previousNewest else { return nil }
         return PhraseLift.motion
     }
+
+    private var firstUse: FirstUseStage? {
+        guard section == .history, !showsSetup, !viewer.phonePaused, !session.historyUnreadable else { return nil }
+        let phase: FirstUseStage.Phase = switch session.phase {
+        case .ready: .ready
+        case .recording: .holding
+        case .finishing, .decoding: .finishing
+        case .off, .preparing, .connecting, .pairing: .away
+        }
+        return .current(phase: phase, empty: session.history.isEmpty, celebrating: session.celebration != nil,
+                        source: session.phoneStarted ? .phone : session.shortcutStarted ? .mac : .other)
+    }
+
+    private var heldPhrase: ReadingSession.HistoryEntry? { firstUse == .success ? session.celebration : nil }
+    private var shownHistory: [ReadingSession.HistoryEntry] { heldPhrase == nil ? session.history : [] }
 
     var body: some View {
         ZStack {
@@ -168,7 +184,11 @@ private struct ViewerScreen: View {
             if desktop.access.allowed && !inSetup { viewer.reconnectPreview() }
             #endif
         }
-        .onChange(of: session.history.first?.id, initial: true) { previousNewest = session.history.first?.id }
+        .onChange(of: shownHistory.first?.id, initial: true) { previousNewest = shownHistory.first?.id }
+        // Leaving History skips the rest of the celebration.
+        .onChange(of: session.celebration != nil && heldPhrase == nil, initial: true) { _, unseen in
+            if unseen { session.endCelebration() }
+        }
         .onChange(of: session.phase) { _, phase in
             if case .pairing = phase, section == .settings { section = .history }
             if phase == .recording, viewer.showingSetup, !viewer.searching {
@@ -308,16 +328,23 @@ private struct ViewerScreen: View {
                                 updater: desktop.updater, request: desktop.settingsRequest)
             } else {
                 GeometryReader { bounds in
+                    let room = max(0, bounds.size.height - DesktopStyle.plateHeight
+                                   - DesktopStyle.plateSpacing - DesktopStyle.inset)
+                    let limit = StatusBoxLayout.limit(available: bounds.size.height)
                     VStack(spacing: DesktopStyle.plateSpacing) {
                         ReadingPanel(viewer: viewer, access: desktop.access, preferences: desktop.preferences,
                                      motion: connectionMotion,
-                                     draftLimit: StatusBoxLayout.limit(available: bounds.size.height),
-                                     memory: draftMemory, showSettings: { section = .settings })
+                                     draftLimit: firstUse == nil ? limit : FirstUseMetrics.draftLimit(limit, room: room),
+                                     memory: draftMemory, firstUse: firstUse, held: heldPhrase?.text,
+                                     showSettings: { section = .settings })
                             .padding(.horizontal, DesktopStyle.inset)
 
                         Group {
                             if section == .history {
-                                HistoryView(session: session)
+                                HistoryView(session: session, firstUse: firstUse,
+                                            shortcut: desktop.preferences.shortcutEnabled && desktop.preferences.shortcutError == nil
+                                                ? desktop.preferences.shortcut : nil,
+                                            room: room)
                             } else if section == .learning {
                                 LearningView(preferences: desktop.preferences, session: session)
                             } else {
@@ -332,14 +359,14 @@ private struct ViewerScreen: View {
                             Rectangle()
                                 .padding(.horizontal, -DesktopStyle.inset)
                                 .padding(.bottom, -DesktopStyle.inset)
-                                .padding(.top, [.recording, .finishing, .decoding].contains(session.phase)
+                                .padding(.top, [.recording, .finishing, .decoding].contains(session.phase) || heldPhrase != nil
                                          ? -DesktopStyle.plateSpacing : -bounds.size.height)
                                 .transaction { $0.animation = nil }
                         }
                         .padding(.horizontal, 2 * DesktopStyle.inset)
                         .padding(.bottom, DesktopStyle.inset)
                     }
-                    .animation(transfer, value: session.history.first?.id)
+                    .animation(transfer, value: shownHistory.first?.id)
                 }
             }
         }
@@ -432,6 +459,9 @@ private struct ReadingPanel: View {
     let motion: Namespace.ID
     let draftLimit: CGFloat
     let memory: DraftMemory
+    var firstUse: FirstUseStage? = nil
+    /// A finished first phrase that stays in the box a moment longer.
+    var held: String? = nil
     let showSettings: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hoveringConnect = false
@@ -439,7 +469,7 @@ private struct ReadingPanel: View {
     @State private var confirmingForget = false
     private var session: ReadingSession { viewer.reading }
     private var active: Bool {
-        [.recording, .finishing, .decoding].contains(session.phase)
+        held != nil || [.recording, .finishing, .decoding].contains(session.phase)
     }
     /// Mirrors the conditions under which the panel says "Face your iPhone".
     private var seeking: Bool {
@@ -468,6 +498,17 @@ private struct ReadingPanel: View {
         HStack(spacing: 14) {
             if case let .pairing(code) = session.phase {
                 PairingPrompt(session: session, code: code)
+            } else if firstUse != nil {
+                ZStack(alignment: .leading) {
+                    if active {
+                        draft.transition(FirstUseHint.swap)
+                    } else {
+                        StatusBoxRow(art: statusArt) { status }
+                            .transition(FirstUseHint.swap)
+                    }
+                }
+                // The first phrase leaves at once, carried into History.
+                .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.25)), removal: .identity))
             } else if active {
                 draft.transition(.identity)
             } else if viewer.phonePaused, viewer.idleConnection != nil {
@@ -498,7 +539,17 @@ private struct ReadingPanel: View {
         .padding(.horizontal, DesktopStyle.inset)
         .padding(.vertical, DesktopStyle.rowPadding)
         .background {
-            if active {
+            if firstUse != nil {
+                ReadingPlate(shape: DesktopStyle.surface, active: active, seeking: seeking)
+                    .animation(.easeInOut(duration: 0.25), value: active)
+                    .animation(.easeInOut(duration: 0.3), value: seeking)
+                    .matchedGeometryEffect(id: ConnectPage.Element.plate, in: motion)
+                    .transition(.identity)
+                Color.clear
+                    .matchedGeometryEffect(id: ConnectPage.Element.symbol, in: motion)
+                    .frame(width: DesktopStyle.plateHeight, height: DesktopStyle.plateHeight)
+                    .allowsHitTesting(false)
+            } else if active {
                 ReadingPlate(shape: DesktopStyle.surface, active: true).transition(.identity)
             } else {
                 ReadingPlate(shape: DesktopStyle.surface, active: false, seeking: seeking)
@@ -631,11 +682,24 @@ private struct ReadingPanel: View {
 
     private func statusArt(_ narrow: Bool) -> StatusBoxArt {
         let connected = session.phase == .ready && !seeking
+        if firstUse != nil { return StatusBoxArt(narrow: narrow, muted: seeking, wave: true) }
         return StatusBoxArt(narrow: narrow, muted: seeking, badge: connected ? "checkmark" : nil, connected: connected)
     }
 
+    /// The first-use wording of `status`. Nil leaves the usual one.
+    private var firstPrompt: FirstUsePrompt? {
+        guard firstUse != nil, session.phase == .ready, session.review == nil else { return nil }
+        if seeking { return .seeking }
+        if let message = session.message, !message.isEmpty, viewer.link == .connected {
+            return FirstUsePrompt(message: message)
+        }
+        return invites ? .invitation : nil
+    }
+
     @ViewBuilder private var status: some View {
-        if session.phase == .ready, session.review != nil {
+        if let firstPrompt {
+            FirstUseHint(prompt: firstPrompt)
+        } else if session.phase == .ready, session.review != nil {
             Label("Check the last phrase beside the pill.", systemImage: "questionmark.bubble")
         } else if seeking {
             Label("Face your iPhone", systemImage: "viewfinder")
@@ -668,20 +732,44 @@ private struct ReadingPanel: View {
         }
     }
 
+    /// Whether `status` reaches its plain ready prompt.
+    private var invites: Bool {
+        guard session.phase == .ready, session.review == nil, !seeking,
+              session.message == nil || viewer.link != .connected else { return false }
+        guard let issue = session.insertionIssue else { return true }
+        return issue == CursorInsertion.permissionHint && access.allowed
+    }
+
     private var ready: some View {
         ShortcutHint(shortcut: preferences.shortcutEnabled && preferences.shortcutError == nil ? preferences.shortcut : nil,
                      change: showSettings)
     }
 
     private var draft: some View {
-        DraftText(transcript: session.transcript, limit: draftLimit, memory: memory)
+        let text = held ?? session.transcript
+        let swap: AnyTransition = firstUse == nil ? .identity : .opacity.animation(.easeInOut(duration: 0.2))
+        return DraftText(transcript: text, limit: draftLimit, memory: memory)
+        .overlay(alignment: .leading) {
+            if firstUse != nil && text.isEmpty && session.message == nil {
+                Text(session.phase == .recording ? "Speak silently…" : "One moment…")
+                    .font(DesktopStyle.phrase)
+                    .foregroundStyle(.secondary)
+                    .contentTransition(.opacity)
+                    .animation(.easeInOut(duration: 0.2), value: session.phase == .recording)
+                    .allowsHitTesting(false)
+                    .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(.easeOut(duration: 0.1))))
+            }
+        }
         .padding(.trailing, DesktopStyle.actionWidth + DesktopStyle.actionMargin)
         .overlay(alignment: .trailing) {
-            if session.phase == .recording {
-                ReadingWaveform(viewer: viewer)
-            } else {
-                ProgressView("Transcribing").labelsHidden().controlSize(.small)
-                    .frame(width: DesktopStyle.iconSize)
+            ZStack {
+                if session.phase == .recording {
+                    ReadingWaveform(viewer: viewer).transition(swap)
+                } else if held == nil {
+                    ProgressView("Transcribing").labelsHidden().controlSize(.small)
+                        .frame(width: DesktopStyle.iconSize)
+                        .transition(swap)
+                }
             }
         }
     }
