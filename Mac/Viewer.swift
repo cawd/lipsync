@@ -47,7 +47,10 @@ final class Viewer {
     private(set) var nearby = false
     private(set) var compactMotion: LipMotion.Response?
     private(set) var searching = false
-    var showingSetup = false
+    var showingSetup = false {
+        didSet { if !showingSetup { replacing = false } }
+    }
+    @ObservationIgnored private var replacing = false
     var setupNearby = true
     private var offerClip = false
     private static let pausePreference = "LipSync.phonePaused"
@@ -71,6 +74,7 @@ final class Viewer {
         case reading(Data, ContinuousClock.Instant)
         case overrun
         case exhausted
+        case resume(Bool)
     }
 
     /// Coalesce only adjacent mesh updates on the same track. A reading record,
@@ -189,11 +193,15 @@ final class Viewer {
         #if LIPSYNC_CLIP_PREVIEW
         if offerClip { presentSetup(); return }
         #endif
+        // A saved iPhone that was only away may still be waiting for this Mac.
+        // Leaving a connected or paused one asks for a different iPhone.
+        let resumes = reading.remembersPhone && reading.phase == .off && !phonePaused && !replacing
+        replacing = !resumes && reading.remembersPhone
         stop()
         searching = true
         if findsNearby && setupNearby {
             reading.seekPhone()
-            start(nearby: true, seeks: true)
+            start(nearby: true, seeks: true, resumes: resumes)
             return
         }
         reading.startPairingSearch()
@@ -296,7 +304,8 @@ final class Viewer {
     }
 
     /// Pairing belongs to the app, independent of any visible window or panel.
-    private func start(nearby: Bool = false, direct: (host: String, port: UInt16)? = nil, seeks: Bool = false) {
+    private func start(nearby: Bool = false, direct: (host: String, port: UInt16)? = nil, seeks: Bool = false,
+                       resumes: Bool = false) {
         guard receiver == nil else { return }
         self.nearby = nearby
         let inbox = Inbox()
@@ -305,6 +314,7 @@ final class Viewer {
         let receiver: any CaptureReceiver
         if nearby {
             receiver = NearbyReceiver(direct: direct, autoResume: direct != nil && !searching, seeks: seeks,
+                                      resumes: resumes, onResume: { inbox.push(.resume($0)) },
                                       onExhausted: { inbox.push(.exhausted) },
                                       onState: onState, onReading: onReading)
         } else {
@@ -402,6 +412,8 @@ final class Viewer {
             receiver?.resetConnection()
             link = .error("The stream fell behind. Reconnecting")
             clearFace()
+        case .resume(let reached):
+            reading.awaitSavedPhone(reached)
         case .exhausted:
             reading.noOtherPhone()
         case .reading(let payload, let arrival):
