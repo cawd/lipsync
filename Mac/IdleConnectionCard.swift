@@ -11,7 +11,7 @@ struct IdleConnectionCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var narrow = false
 
-    private static let height: CGFloat = 84
+    private static let height = DesktopStyle.plateHeight
     private var palette: SetupPalette { SetupPalette(scheme, contrast) }
     private var appName: String { PairingChannel.current.appName }
 
@@ -57,37 +57,8 @@ struct IdleConnectionCard: View {
     }
 
     private var art: some View {
-        let width: CGFloat = narrow ? 72 : 104
-        let phone: CGFloat = narrow ? 48 : 60
-        let top: CGFloat = 14
-        return GeometryReader { bounds in
-            let stage = bounds.size.height
-            ZStack {
-                PhoneArt(pose: PhonePose(width: phone, x: width / 2, top: top), stage: stage,
-                         tone: failure == nil ? .vivid : .muted) { w, visible in
-                    Group {
-                        if failure == nil {
-                            SetupIcon(size: w * 0.5)
-                        } else {
-                            SetupSwarm(ink: .primary.opacity(0.14)).frame(width: w * 0.68, height: w * 0.48)
-                        }
-                    }
-                    .frame(maxHeight: .infinity)
-                    .padding(.top, 6)
-                }
-                if let failure {
-                    SetupBadge(symbol: NearbySetupView.failure(failure).symbol)
-                        .scaleEffect(0.7)
-                        .position(x: width / 2 + phone / 2 - 2, y: stage - 20)
-                }
-            }
-            .frame(width: width, height: stage)
-        }
-        .frame(width: width)
-        .background(palette.stage)
-        .clipped()
-        .overlay(alignment: .trailing) { Rectangle().fill(palette.hairline).frame(width: 1) }
-        .accessibilityHidden(true)
+        StatusBoxArt(narrow: narrow, muted: failure != nil,
+                     badge: failure.map { NearbySetupView.failure($0).symbol })
     }
 
     // MARK: Text

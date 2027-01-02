@@ -34,6 +34,7 @@ private struct ViewerScreen: View {
     /// A nearby pairing is under way, so finishing it earns a moment of success.
     @State private var awaitsPairing = false
     @State private var revealsWorkspace = false
+    @State private var draftMemory = DraftMemory()
 
     private var viewer: Viewer { desktop.viewer }
     private var session: ReadingSession { viewer.reading }
@@ -306,25 +307,40 @@ private struct ViewerScreen: View {
                 PreferencesView(preferences: desktop.preferences, access: desktop.access, viewer: viewer,
                                 updater: desktop.updater, request: desktop.settingsRequest)
             } else {
-                VStack(spacing: DesktopStyle.plateSpacing) {
-                    ReadingPanel(viewer: viewer, access: desktop.access, preferences: desktop.preferences,
-                                 motion: connectionMotion, showSettings: { section = .settings })
-                        .padding(.horizontal, DesktopStyle.inset)
+                GeometryReader { bounds in
+                    VStack(spacing: DesktopStyle.plateSpacing) {
+                        ReadingPanel(viewer: viewer, access: desktop.access, preferences: desktop.preferences,
+                                     motion: connectionMotion,
+                                     draftLimit: StatusBoxLayout.limit(available: bounds.size.height),
+                                     memory: draftMemory, showSettings: { section = .settings })
+                            .padding(.horizontal, DesktopStyle.inset)
 
-                    Group {
-                        if section == .history {
-                            HistoryView(session: session)
-                        } else if section == .learning {
-                            LearningView(preferences: desktop.preferences, session: session)
-                        } else {
-                            ShortcutsView(preferences: desktop.preferences, newShortcut: $newShortcut)
+                        Group {
+                            if section == .history {
+                                HistoryView(session: session)
+                            } else if section == .learning {
+                                LearningView(preferences: desktop.preferences, session: session)
+                            } else {
+                                ShortcutsView(preferences: desktop.preferences, newShortcut: $newShortcut)
+                            }
                         }
+                        .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
+                        .environment(\.draftMemory, draftMemory)
+                        // Content that can't shrink stays below a growing draft.
+                        // Otherwise the mask leaves room above for an arriving phrase.
+                        .mask {
+                            Rectangle()
+                                .padding(.horizontal, -DesktopStyle.inset)
+                                .padding(.bottom, -DesktopStyle.inset)
+                                .padding(.top, [.recording, .finishing, .decoding].contains(session.phase)
+                                         ? -DesktopStyle.plateSpacing : -bounds.size.height)
+                                .transaction { $0.animation = nil }
+                        }
+                        .padding(.horizontal, 2 * DesktopStyle.inset)
+                        .padding(.bottom, DesktopStyle.inset)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(.horizontal, 2 * DesktopStyle.inset)
-                    .padding(.bottom, DesktopStyle.inset)
+                    .animation(transfer, value: session.history.first?.id)
                 }
-                .animation(transfer, value: session.history.first?.id)
             }
         }
     }
@@ -414,9 +430,10 @@ private struct ReadingPanel: View {
     let access: TypingAccess
     let preferences: LipPreferences
     let motion: Namespace.ID
+    let draftLimit: CGFloat
+    let memory: DraftMemory
     let showSettings: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var draftHeight: CGFloat = 0
     @State private var hoveringConnect = false
     @State private var arrowReach: CGFloat = 0
     @State private var confirmingForget = false
@@ -434,6 +451,16 @@ private struct ReadingPanel: View {
     private var promptTransition: AnyTransition {
         guard !reduceMotion, session.phase == .ready, !session.transcript.isEmpty else { return .identity }
         return .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.11).delay(0.27)),
+                           removal: .identity)
+    }
+
+    /// A collapsing draft has no traveling outline, so the plate shrinks back itself.
+    private var plateTransition: AnyTransition {
+        guard !reduceMotion, session.phase == .ready, StatusBoxLayout.collapses(session.transcript) else {
+            return promptTransition
+        }
+        return .asymmetric(insertion: .modifier(active: PlateShrink(extra: memory.height - DesktopStyle.plateHeight),
+                                                identity: PlateShrink(extra: 0)),
                            removal: .identity)
     }
 
@@ -462,7 +489,7 @@ private struct ReadingPanel: View {
             } else {
                 // Only the handoff from a completed draft should delay the
                 // prompt. Keep its container mounted when tracking changes.
-                HStack(spacing: 14) { status }
+                StatusBoxRow(art: statusArt) { status }
                     .transition(promptTransition)
             }
         }
@@ -478,7 +505,7 @@ private struct ReadingPanel: View {
                     // A color change only, so it eases with Reduce Motion too.
                     .animation(.easeInOut(duration: 0.3), value: seeking)
                     .matchedGeometryEffect(id: ConnectPage.Element.plate, in: motion)
-                    .transition(promptTransition)
+                    .transition(plateTransition)
                 Color.clear
                     .matchedGeometryEffect(id: ConnectPage.Element.symbol, in: motion)
                     .frame(width: DesktopStyle.plateHeight, height: DesktopStyle.plateHeight)
@@ -602,6 +629,11 @@ private struct ReadingPanel: View {
         }
     }
 
+    private func statusArt(_ narrow: Bool) -> StatusBoxArt {
+        let connected = session.phase == .ready && !seeking
+        return StatusBoxArt(narrow: narrow, muted: seeking, badge: connected ? "checkmark" : nil, connected: connected)
+    }
+
     @ViewBuilder private var status: some View {
         if session.phase == .ready, session.review != nil {
             Label("Check the last phrase beside the pill.", systemImage: "questionmark.bubble")
@@ -637,47 +669,12 @@ private struct ReadingPanel: View {
     }
 
     private var ready: some View {
-        HStack(spacing: 6) {
-            if preferences.shortcutEnabled, preferences.shortcutError == nil {
-                Text("Hold")
-                Button(action: showSettings) {
-                    Text(preferences.shortcut.label).modifier(DesktopKeycap())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Change shortcut")
-                .accessibilityValue(preferences.shortcut.label)
-                .help("Change keyboard shortcut")
-            } else {
-                Text("Hold the iPhone screen to read.")
-            }
-        }
-        .frame(minHeight: 24)
-        .animation(nil, value: preferences.shortcutEnabled)
+        ShortcutHint(shortcut: preferences.shortcutEnabled && preferences.shortcutError == nil ? preferences.shortcut : nil,
+                     change: showSettings)
     }
 
     private var draft: some View {
-        // Only a few lines fit. History keeps the complete text.
-        let text = LongText.tail(session.transcript, minimum: 1000, maximum: 1500)
-        // Crossfading a long draft costs more than a frame.
-        let fade = !reduceMotion && text.utf8.count <= 400
-        return ScrollView {
-            Text(verbatim: text)
-                .font(DesktopStyle.phrase)
-                .lineSpacing(2)
-                .textSelection(.enabled)
-                .contentTransition(fade ? .opacity : .identity)
-                .animation(fade ? .easeOut(duration: 0.12) : nil, value: text)
-                .accessibilityLabel("Live preview")
-                .accessibilityValue(text)
-                .accessibilityHidden(text.isEmpty)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { draftHeight = $0 }
-        }
-        .defaultScrollAnchor(.bottom)
-        .defaultScrollAnchor(.center, for: .alignment)
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(height: min(DesktopStyle.draftTextHeight, max(22, draftHeight)))
-        .animation(reduceMotion ? nil : .smooth(duration: 0.16), value: draftHeight)
+        DraftText(transcript: session.transcript, limit: draftLimit, memory: memory)
         .padding(.trailing, DesktopStyle.actionWidth + DesktopStyle.actionMargin)
         .overlay(alignment: .trailing) {
             if session.phase == .recording {
@@ -687,7 +684,6 @@ private struct ReadingPanel: View {
                     .frame(width: DesktopStyle.iconSize)
             }
         }
-        .onDisappear { draftHeight = 0 }
     }
 }
 
