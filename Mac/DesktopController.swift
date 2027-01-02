@@ -107,7 +107,10 @@ final class DesktopController: NSObject, NSApplicationDelegate {
             self, selector: #selector(checkAfterWake), name: NSWorkspace.didWakeNotification, object: nil)
     }
 
-    func applicationDidBecomeActive(_ notification: Notification) { updater.checkSoon() }
+    func applicationDidBecomeActive(_ notification: Notification) {
+        updater.checkSoon()
+        if monitor.awaitsAccess { installShortcut() }
+    }
 
     @objc private func checkAfterWake() { updater.checkSoon(afterWake: true) }
 
@@ -192,7 +195,10 @@ final class DesktopController: NSObject, NSApplicationDelegate {
         let prefs = preferences
         reviews?.suspendShortcuts(preferences.recordingShortcut)
         let shortcut = withObservationTracking {
-            prefs.shortcutEnabled && !prefs.recordingShortcut ? prefs.shortcut : nil
+            guard prefs.shortcutEnabled, !prefs.recordingShortcut else { return HoldShortcut?.none }
+            // Only a lone modifier depends on typing access.
+            if prefs.shortcut.loneModifier != nil { _ = access.allowed }
+            return prefs.shortcut
         } onChange: { [weak self] in
             Task { @MainActor in self?.installShortcut() }
         }
@@ -206,7 +212,10 @@ final class DesktopController: NSObject, NSApplicationDelegate {
                 if session.canStart { session.pressShortcut() }
                 else if session.phase == .ready, !self.updater.holdsReadings, self.access.allowed,
                         self.indicator?.showMissingFace() == true { return }
-                else if session.phase == .off || session.phase == .ready { self.showViewer() }
+                // Holding a modifier is too common to pull the window forward.
+                else if shortcut.loneModifier == nil, session.phase == .off || session.phase == .ready {
+                    self.showViewer()
+                }
             }, released: {
                 if session.shortcutStarted { session.release() }
             }, cancelled: {

@@ -68,7 +68,7 @@ After replacing a development build, check **Settings → Type at cursor** in th
 
 Use the button beside the window controls (⌃⌘S) to hide or show the sidebar. Choose **History** (⌘1), **Shortcuts** (⌘2), **Learning** (⌘3) or **Settings** (⌘,). The keyboard shortcuts also work with the sidebar hidden.
 
-Use **Settings** to change the keyboard shortcut or check typing access. Expand **Face preview** to see the live mesh. It collapses when you leave Settings.
+Use **Settings** to change the keyboard shortcut or check typing access. The shortcut can be a combination or a single modifier held on its own: the left or right ⌃, ⌥, ⇧ or ⌘ key. To record one, press and release it. A single modifier starts reading after a quarter second. Pressing another key, clicking or scrolling while it is down cancels, so ordinary shortcuts keep working. Unlike a combination, a single modifier relies on typing access to notice that other input happened, without recording which keys were pressed, and it doesn’t open the window when LipSync isn’t connected. Expand **Face preview** to see the live mesh. It collapses when you leave Settings.
 
 In **Shortcuts**, click **+** or press ⌘N to add a row. Click the phrase on the left to edit it, or the two-line preview on the right to expand and edit the full replacement. Tab moves between fields. Press Return or click the checkmark to save, or press Escape to cancel. Each replacement matches a complete final phrase, ignoring case, whitespace and punctuation. Drafts are never expanded or inserted. Rules, keyboard settings and the pill position are stored locally.
 
