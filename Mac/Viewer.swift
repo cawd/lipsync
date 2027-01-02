@@ -466,3 +466,32 @@ final class Viewer {
         }
     }
 }
+
+/// What the workspace shows while no iPhone is connected.
+enum IdleConnection: Equatable {
+    case unpaired, waiting, paused, reconnecting
+    case failed(String)
+
+    @MainActor static func state(link: USBState, nearby: Bool, remembers: Bool, paused: Bool,
+                      reconnecting: Bool, message: String?) -> IdleConnection? {
+        if paused { return .paused }
+        let reason = message == ReadingSession.connectionEnded ? nil : message
+        if (!remembers && link == .disconnected) || (nearby && !reconnecting && link == .connected) {
+            return reason.map(IdleConnection.failed) ?? .unpaired
+        }
+        guard nearby, remembers else { return nil }
+        if reconnecting { return .reconnecting }
+        if case .error(let issue) = link { return .failed(issue) }
+        return .waiting
+    }
+}
+
+extension Viewer {
+    var idleConnection: IdleConnection? {
+        guard findsNearby else { return nil }
+        if phonePaused { return .paused }
+        guard reading.phase == .off, reading.updateRequired == nil else { return nil }
+        return .state(link: link, nearby: nearby, remembers: reading.remembersPhone, paused: false,
+                      reconnecting: reading.reconnecting, message: reading.message)
+    }
+}

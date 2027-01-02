@@ -199,6 +199,7 @@ final class RawMac: Sendable {
         camera.listen()
         precondition(!camera.discovering)
         print("Cancel reached the other device in both directions")
+        precondition(viewer.idleConnection == .unpaired)
 
         prompt = try await meet()
         camera.declineMac(prompt.request)
@@ -244,6 +245,7 @@ final class RawMac: Sendable {
         viewer.connect()
         try await wait { session.message == "Couldn’t verify that iPhone. Try again." }
         precondition(session.phase == .off && macStore.load() == nil)
+        precondition(viewer.idleConnection == .failed("Couldn’t verify that iPhone. Try again."))
         hostile.cancel()
         try await Task.sleep(for: .milliseconds(300))
         print("The older exchange was refused in both directions")
@@ -292,6 +294,7 @@ final class RawMac: Sendable {
         precondition(macStore.load() != nil && macStore.load() == phoneStore.load())
         precondition(session.agreement != nil && !viewer.showingSetup && !camera.discovering)
         precondition(!session.hasUnfinishedReading)
+        precondition(viewer.idleConnection == nil)
         print("One tap on the iPhone paired and negotiated")
 
         viewer.presentSetup()
@@ -308,6 +311,7 @@ final class RawMac: Sendable {
         let earlier = macStore.load()
         camera.forgetMac()
         try await wait { session.phase == .off }
+        precondition(viewer.idleConnection == .waiting)
         viewer.presentSetup()
         precondition(viewer.wantsSearch)
         prompt = try await meet()
@@ -315,6 +319,18 @@ final class RawMac: Sendable {
         try await wait { camera.paired && session.phase == .ready }
         precondition(macStore.load() != earlier && macStore.load() == phoneStore.load())
         print("Paired again after the iPhone forgot this Mac")
+
+        viewer.disconnectPhone()
+        precondition(viewer.idleConnection == .paused)
+        viewer.reconnectPhone()
+        try await wait { camera.paired && session.phase == .ready }
+        precondition(viewer.idleConnection == nil)
+        precondition(IdleConnection.state(link: .waitingForConnect, nearby: true, remembers: true, paused: false,
+                                          reconnecting: true, message: nil) == .reconnecting)
+        precondition(IdleConnection.state(link: .error(NearbyReceiver.localNetworkDenied), nearby: true, remembers: true,
+                                          paused: false, reconnecting: false, message: nil)
+                     == .failed(NearbyReceiver.localNetworkDenied))
+        print("The workspace followed each disconnected state")
 
         // A pairing made by an earlier build.
         camera.stop()

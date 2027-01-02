@@ -234,7 +234,7 @@ struct SetupPrimaryButton: View {
     }
 }
 
-private struct SetupPressStyle: ButtonStyle {
+struct SetupPressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .opacity(configuration.isPressed ? 0.78 : 1)
