@@ -37,10 +37,10 @@ import AppKit
         let content = make(Backend())
         let menu = content.menu
         content.menuNeedsUpdate(menu)
-        let titles = menu.items.map { $0.isSeparatorItem ? "-" : $0.title }
+        let titles = menu.items.filter { !$0.isHidden }.map { $0.isSeparatorItem ? "-" : $0.title }
         precondition(titles == ["LipSync", "-", "LipSync 1.0.4", "-", "Check for Updates…", "Settings…", "-", "Quit LipSync"],
                      "\(titles)")
-        precondition(menu.items.allSatisfy { $0.submenu == nil && ($0.isSeparatorItem || $0.isEnabled) })
+        precondition(menu.items.allSatisfy { $0.submenu == nil && ($0.isHidden || $0.isSeparatorItem || $0.isEnabled) })
         precondition(menu.item(withTitle: "Settings…")?.keyEquivalent == ",")
         precondition(menu.item(withTitle: "Quit LipSync")?.keyEquivalent == "q")
 
@@ -82,6 +82,36 @@ import AppKit
         board.clearContents()
         menu.performActionForItem(at: 2)
         precondition(board.string(forType: .string) == "LipSync 1.0.4 (42)")
+
+        // Return, Enter and Space reach the custom rows and nothing else.
+        let keys = menu.items.filter(\.isHidden)
+        precondition(keys.map(\.keyEquivalent) == ["\r", "\u{3}", " "])
+        func press() {
+            // As AppKit does: clear the highlight, close, then act.
+            content.menu(menu, willHighlight: nil)
+            content.menuDidClose(menu)
+            for key in keys where key.isEnabled { menu.performActionForItem(at: menu.index(of: key)) }
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        }
+        calls = []
+        board.clearContents()
+        content.menuNeedsUpdate(menu)
+        precondition(keys.allSatisfy { !$0.isEnabled && $0.allowsKeyEquivalentWhenHidden })
+        content.menu(menu, willHighlight: menu.items[0])
+        precondition(keys.allSatisfy(\.isEnabled))
+        press()
+        precondition(calls == ["open"], "\(calls)")
+        content.menu(menu, willHighlight: menu.items[2])
+        press()
+        precondition(board.string(forType: .string) == "LipSync 1.0.4 (42)")
+        content.menu(menu, willHighlight: menu.items[0])
+        content.menu(menu, willHighlight: menu.items[5])
+        precondition(keys.allSatisfy { !$0.isEnabled })
+        content.menu(menu, willHighlight: menu.items[0])
+        content.menu(menu, willHighlight: nil)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.5))
+        precondition(keys.allSatisfy { !$0.isEnabled })
+        precondition(content.version.button.refusesFirstResponder)
         print("Menu bar menu checks passed")
     }
 }

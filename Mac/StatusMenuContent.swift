@@ -34,6 +34,10 @@ final class StatusMenuContent: NSObject, NSMenuDelegate {
     private let state: () -> StatusMenuState
     private let updater: AppUpdater
     private let actions: Actions
+    private var keys = [NSMenuItem]()
+    /// The custom row that Return, Enter or Space chooses.
+    private weak var chosen: NSView?
+    private var release: Timer?
 
     init(name: String, icon: NSImage, updater: AppUpdater, pasteboard: NSPasteboard = .general,
          state: @escaping () -> StatusMenuState, actions: Actions) {
@@ -64,6 +68,16 @@ final class StatusMenuContent: NSObject, NSMenuDelegate {
         add("Settings…", #selector(showSettings), key: ",")
         menu.addItem(.separator())
         add("Quit \(name)", #selector(quitApp), key: "q")
+        // AppKit doesn't choose items with a custom view from the keyboard,
+        // so hidden items take Return, Enter and Space while one is highlighted.
+        for key in ["\r", "\u{3}", " "] {
+            let entry = add("", #selector(chooseWithKey), key: key)
+            entry.keyEquivalentModifierMask = []
+            entry.isHidden = true
+            entry.allowsKeyEquivalentWhenHidden = true
+            entry.isEnabled = false
+            keys.append(entry)
+        }
         refresh()
     }
 
@@ -83,14 +97,38 @@ final class StatusMenuContent: NSObject, NSMenuDelegate {
         refresh()
         version.reset()
         self.menu(menu, willHighlight: nil)
+        offerKeys(to: nil)
     }
 
     func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
         header.highlighted = item?.view === header
         version.highlighted = item?.view === version
+        if let item {
+            offerKeys(to: item.view)
+        } else if chosen != nil, release == nil {
+            // AppKit clears the highlight just before it acts on a key.
+            let timer = Timer(timeInterval: 0.25, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { self?.offerKeys(to: nil) }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            release = timer
+        }
     }
 
     func menuDidClose(_ menu: NSMenu) { self.menu(menu, willHighlight: nil) }
+
+    private func offerKeys(to view: NSView?) {
+        release?.invalidate()
+        release = nil
+        chosen = view
+        for key in keys { key.isEnabled = view != nil }
+    }
+
+    @objc private func chooseWithKey() {
+        let view = chosen
+        offerKeys(to: nil)
+        if view === header { choose() } else if view === version { copyVersion() }
+    }
 
     /// A custom view receives its own clicks, so it closes the menu itself.
     private func choose() {
@@ -240,6 +278,9 @@ final class StatusMenuVersion: NSView {
         }
 
         button.isBordered = false
+        // With keyboard navigation on, AppKit would focus the button and
+        // preselect this row as the menu opens.
+        button.refusesFirstResponder = true
         button.imagePosition = .imageOnly
         button.contentTintColor = .secondaryLabelColor
         button.target = self
