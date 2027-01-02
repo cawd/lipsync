@@ -1,5 +1,5 @@
 // A light canvas version of the particle wave in Phone/SignalSwarm.swift
-// and Mac/PillSwarmRenderer.swift. One shared motion drives every view.
+// and Mac/PillSwarmRenderer.swift.
 
 (function () {
   const { sin, cos, exp, sqrt, abs, min, max, floor, round } = Math;
@@ -16,13 +16,8 @@
   }
   const buckets = COLORS.map(() => []);
 
-  const REST = { a: 0.22, open: 0.12 };
-  const motion = { t: 3.2, ...REST, live: 0, clock: 0 };
-  const views = [];
-  let raf = 0, last = 0, speaking = false, still = false;
-
   function wave(g, w, h, o) {
-    const { t, a, open, live } = o.m || motion;
+    const { t, a, open, live } = o.m;
     const phase = 1.68 * t + 0.3 * sin(0.9 * t);
     const sx = w / 2 / o.ex, sy = h / 2 / o.ey;
     for (const b of buckets) b.length = 0;
@@ -70,42 +65,13 @@
     g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
   }
 
-  // Pass a fixed motion `m` for a still picture.
-  function add(canvas, kind, m) {
-    const pill = kind === 'pill', w = pill ? 94 : 240, h = pill ? 28 : 110;
-    canvas.width = w * 2; canvas.height = h * 2;
+  // Returns a function that draws the wave for a given motion.
+  window.makeWave = function (canvas, pill = true) {
+    const w = pill ? 94 : 240, h = pill ? 28 : 96, k = pill ? 3 : 2;
+    canvas.width = w * k; canvas.height = h * k;
     const g = canvas.getContext('2d');
-    g.setTransform(2, 0, 0, 2, 0, 0);
-    const o = pill ? { ex: 1.6, ey: 1.45, rows: 7, sp: 0.045, dot: 1, alpha: 0.7, pill, m } : { ex: 1.6, ey: 1.1, rows: 15, sp: 0.036, dot: 1.25, alpha: 0.8, m };
-    const view = { on: true, draw() { g.clearRect(0, 0, w, h); wave(g, w, h, o); } };
-    if (!m) views.push(view);
-    view.draw();
-    return view;
-  }
-
-  function frame(now) {
-    raf = 0;
-    const dt = min(0.05, max(0, (now - last) / 1000));
-    if (dt < 0.03) { raf = requestAnimationFrame(frame); return; }
-    last = now;
-    const c = (motion.clock += dt);
-    // Gentle, syllable-like movement.
-    const syl = 0.5 + 0.5 * sin(c * 7.1) * sin(c * 2.3 + 1), k = 1 - exp(-dt * 6);
-    motion.a += ((speaking ? 0.34 + 0.14 * syl : REST.a) - motion.a) * k;
-    motion.open += ((speaking ? 0.14 + 0.14 * syl : REST.open) - motion.open) * k;
-    motion.live += ((speaking ? 1 : 0) - motion.live) * k;
-    motion.t += dt * (0.25 + 0.9 * motion.a) * min(1, 0.15 + motion.live * 2);
-    for (const v of views) if (v.on) v.draw();
-    // Come to rest shortly after a reading ends.
-    if (speaking || motion.live > 0.01) raf = requestAnimationFrame(frame);
-  }
-
-  window.Swarm = {
-    add,
-    still(v) { still = v; },
-    speak(on) {
-      speaking = on;
-      if (!still && !raf && (on || motion.live > 0.01)) { last = performance.now(); raf = requestAnimationFrame(frame); }
-    },
+    g.setTransform(k, 0, 0, k, 0, 0);
+    const o = pill ? { ex: 1.6, ey: 1.45, rows: 7, sp: 0.045, dot: 1, alpha: 0.75, pill, m: null } : { ex: 1.6, ey: 1.1, rows: 15, sp: 0.036, dot: 1.25, alpha: 0.8, m: null };
+    return (m) => { o.m = m; g.clearRect(0, 0, w, h); wave(g, w, h, o); };
   };
 })();
