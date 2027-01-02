@@ -14,6 +14,7 @@ struct PreferencesView: View {
     @State private var confirmingClear = false
     @State private var monitor: Any?
     @State private var heldKeys = ""
+    @State private var lone = LoneModifier()
     @State private var invalidShortcut = false
     @State private var savedShortcut = false
     @FocusState private var shortcutFocused: Bool
@@ -150,7 +151,8 @@ struct PreferencesView: View {
         if !preferences.shortcutEnabled {
             Text("Hold the iPhone screen or use the menu bar icon to read.")
         } else if preferences.recordingShortcut {
-            Text(invalidShortcut ? "Try another key with ⌃, ⌥ or ⌘. Esc cancels." : "Press ⌃, ⌥ or ⌘ with a key. Esc cancels.")
+            Text(invalidShortcut ? "Try one modifier alone, or another key with ⌃, ⌥ or ⌘. Esc cancels."
+                 : "Press and release one modifier, or hold ⌃, ⌥ or ⌘ with a key. Esc cancels.")
         } else if let error = preferences.shortcutError {
             Label(error, systemImage: "exclamationmark.triangle")
         } else if savedShortcut {
@@ -282,16 +284,25 @@ struct PreferencesView: View {
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { event in
             guard preferences.shortcutEnabled else { stopRecording(); return event }
             if event.type == .flagsChanged {
-                heldKeys = HoldShortcut.modifierLabel(event.modifierFlags)
+                guard ModifierKey(code: event.keyCode) != nil else {
+                    lone.spoil()
+                    return event
+                }
+                // Save a lone modifier on release, so it can still begin a combination.
+                let (step, key) = lone.update(ModifierKey.held(in: event), busy: event.modifierFlags.contains(.function))
+                if step == .ended, let key {
+                    save(HoldShortcut(alone: key))
+                } else {
+                    heldKeys = lone.isClean ? key?.label ?? "" : HoldShortcut.modifierLabel(event.modifierFlags)
+                }
                 return event
             }
+            lone.spoil()
             if event.isARepeat { return nil }
             if event.keyCode == 53 {
                 stopRecording()
             } else if let shortcut = HoldShortcut(event: event) {
-                preferences.shortcut = shortcut
-                stopRecording()
-                savedShortcut = true
+                save(shortcut)
             } else if event.keyCode == 48 {
                 stopRecording()
                 return event
@@ -303,9 +314,16 @@ struct PreferencesView: View {
         if monitor == nil { stopRecording() }
     }
 
+    private func save(_ shortcut: HoldShortcut) {
+        preferences.shortcut = shortcut
+        stopRecording()
+        savedShortcut = true
+    }
+
     private func stopRecording() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        lone = LoneModifier()
         heldKeys = ""
         invalidShortcut = false
         preferences.recordingShortcut = false
