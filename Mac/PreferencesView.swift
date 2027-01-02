@@ -17,7 +17,6 @@ struct PreferencesView: View {
     @State private var heldKeys = ""
     @State private var lone = LoneModifier()
     @State private var invalidShortcut = false
-    @State private var savedShortcut = false
     @FocusState private var shortcutFocused: Bool
 
     private var canClearHistory: Bool {
@@ -28,9 +27,9 @@ struct PreferencesView: View {
         ScrollViewReader { scroll in
             ScrollView {
                 controls
-                    .padding(.horizontal, 2 * DesktopStyle.inset)
+                    .padding(.horizontal, DesktopStyle.inset)
                     .padding(.top, DesktopStyle.rowPadding)
-                    .padding(.bottom, 2 * DesktopStyle.inset)
+                    .padding(.bottom, DesktopStyle.inset)
             }
             .scrollBounceBehavior(.basedOnSize)
             .task(id: request?.updates == true) {
@@ -44,30 +43,16 @@ struct PreferencesView: View {
     }
 
     private var controls: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: SettingsMetrics.groupSpacing) {
+            SettingsGroup(title: "Reading") {
                 keyboard
-                DesktopStyle.separator
+                SettingsDivider()
                 typing
-                DesktopStyle.separator
-                HStack {
-                    Text("History").font(DesktopStyle.fieldLabel)
-                    Spacer()
-                    Button("Clear History", role: .destructive) {
-                        stopRecording()
-                        confirmingClear = true
-                    }
-                    .buttonStyle(.plain)
-                    .modifier(DesktopActionAppearance(highlightColor: DesktopStyle.destructive,
-                                                      idleColor: DesktopStyle.destructive.opacity(0.82)))
-                    .disabled(!canClearHistory)
-                }
-                .frame(minHeight: DesktopStyle.iconSize)
-                DesktopStyle.separator
+                SettingsDivider()
                 preview
-                DesktopStyle.separator
-                UpdateSettings(updater: updater).id("updates")
             }
+            SettingsGroup(title: "History") { history }
+            UpdateSettings(updater: updater).id("updates")
         }
         .toggleStyle(PreferenceSwitch())
         .fixedSize(horizontal: false, vertical: true)
@@ -96,46 +81,35 @@ struct PreferencesView: View {
 
     private var keyboard: some View {
         @Bindable var preferences = preferences
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: DesktopStyle.actionSpacing) {
-                ViewThatFits(in: .horizontal) {
-                    Text("Keyboard shortcut")
-                    Text("Shortcut")
-                }
-                .font(DesktopStyle.fieldLabel)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-                .onTapGesture { preferences.shortcutEnabled.toggle() }
-                .accessibilityHidden(true)
-                if preferences.shortcutEnabled {
-                    if preferences.shortcut != .defaultValue && !preferences.recordingShortcut {
-                        Button("Restore Default", systemImage: "arrow.counterclockwise") {
-                            preferences.shortcut = .defaultValue
-                            savedShortcut = true
-                        }
-                        .labelStyle(DesktopActionIcon())
-                        .buttonStyle(.borderless)
-                        .help("Restore \(HoldShortcut.defaultValue.label)")
-                        .accessibilityLabel("Restore default shortcut, \(HoldShortcut.defaultValue.label)")
+        let hint = keyboardHint
+        return SettingsRow {
+            SettingsSwitchLabel(title: "Hold to read", isOn: $preferences.shortcutEnabled)
+            if let hint { SettingsNote(text: hint.text, warning: hint.warning) }
+        } controls: {
+            if preferences.shortcutEnabled {
+                if preferences.shortcut != .defaultValue && !preferences.recordingShortcut {
+                    Button("Restore Default", systemImage: "arrow.counterclockwise") {
+                        save(.defaultValue)
                     }
-                    shortcutButton.fixedSize()
+                    .labelStyle(DesktopActionIcon())
+                    .buttonStyle(.borderless)
+                    .padding(.horizontal, -6)
+                    .help("Restore \(HoldShortcut.defaultValue.label)")
+                    .accessibilityLabel("Restore default shortcut, \(HoldShortcut.defaultValue.label)")
                 }
-                Toggle("Keyboard shortcut", isOn: $preferences.shortcutEnabled)
-                    .labelsHidden()
-                    .onChange(of: preferences.shortcutEnabled) {
-                        stopRecording()
-                        savedShortcut = false
-                    }
+                shortcutButton.fixedSize()
             }
-            keyboardHint
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .task(id: savedShortcut) {
-                    guard savedShortcut else { return }
-                    do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
-                    savedShortcut = false
-                }
+            Toggle("Hold to read", isOn: $preferences.shortcutEnabled)
+                .labelsHidden()
+                .help(shortcutPurpose)
+                .accessibilityHint(hint?.text ?? shortcutPurpose)
+                .onChange(of: preferences.shortcutEnabled) { stopRecording() }
         }
+    }
+
+    private var shortcutPurpose: String {
+        preferences.shortcutEnabled ? "Hold the shortcut to read in any app. Release to finish."
+            : "Off. Hold the iPhone screen to read."
     }
 
     private var shortcutButton: some View {
@@ -148,76 +122,81 @@ struct PreferencesView: View {
             Text(label)
                 .modifier(DesktopKeycap())
                 .modifier(DesktopActionAppearance(highlighted: recording || shortcutFocused,
-                                                  highlightColor: recording ? .accentColor : nil))
+                                                  highlightColor: recording ? .accentColor : nil,
+                                                  idleColor: Color(nsColor: .labelColor)))
+                .overlay {
+                    if recording {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 1)
+                    }
+                }
         }
         .focused($shortcutFocused)
         .buttonStyle(.plain)
         .accessibilityLabel(recording ? "Cancel recording shortcut" : "Change keyboard shortcut")
         .accessibilityValue(label)
+        .accessibilityHint(keyboardHint?.text ?? "")
         .help(recording ? "Cancel recording" : "Change keyboard shortcut")
     }
 
-    @ViewBuilder private var keyboardHint: some View {
-        if !preferences.shortcutEnabled {
-            Text("Hold the iPhone screen to read.")
-        } else if preferences.recordingShortcut {
-            Text(invalidShortcut ? "Try one modifier alone, or another key with ⌃, ⌥ or ⌘. Esc cancels."
-                 : "Press and release one modifier, or hold ⌃, ⌥ or ⌘ with a key. Esc cancels.")
-        } else if let error = preferences.shortcutError {
-            Label(error, systemImage: "exclamationmark.triangle")
-        } else if savedShortcut {
-            Label("Shortcut saved", systemImage: "checkmark")
-        } else {
-            Text("Hold to read in any app. Release to finish.")
+    /// Only recording and problems need explaining.
+    private var keyboardHint: (text: String, warning: Bool)? {
+        guard preferences.shortcutEnabled else { return nil }
+        if preferences.recordingShortcut {
+            return invalidShortcut ? ("Try one modifier alone, or another key with ⌃, ⌥ or ⌘. Esc cancels.", true)
+                : ("Press and release one modifier, or hold ⌃, ⌥ or ⌘ with a key. Esc cancels.", false)
         }
+        return preferences.shortcutError.map { ($0, true) }
     }
 
-    private var typing: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: DesktopStyle.actionSpacing) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: DesktopStyle.actionSpacing) { typingStatus }
-                    VStack(alignment: .leading, spacing: 6) { typingStatus }
-                }
-                Spacer(minLength: 0)
-                Group {
-                    if access.allowed {
-                        Button("System Settings", action: openTypingSettings)
-                    } else {
-                        Menu("System Settings") {
-                            Button("Show LipSync in Finder") {
-                                stopRecording()
-                                access.revealApp()
-                            }
-                        } primaryAction: {
-                            openTypingSettings()
-                        }
-                        .menuStyle(.borderlessButton)
-                        .fixedSize()
-                    }
-                }
-                .buttonStyle(.plain)
-                .fixedSize()
-                .modifier(DesktopActionAppearance())
-                .help("Open " + TypingAccess.pane)
-            }
-            .frame(minHeight: DesktopStyle.iconSize)
-            if let error = access.settingsError {
-                Label(error, systemImage: "exclamationmark.triangle")
-                    .font(.callout).foregroundStyle(.secondary)
-            } else if !access.allowed {
-                Text("Allow LipSync in \(TypingAccess.pane).")
-                    .font(.callout).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    @ViewBuilder private var typingStatus: some View {
-        Text("Type at cursor").font(DesktopStyle.fieldLabel)
+    @ViewBuilder private var typing: some View {
         if access.allowed {
-            Label("Allowed", systemImage: "checkmark")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+            Button(action: openTypingSettings) {
+                SettingsRow {
+                    Text("Type at cursor")
+                    if let error = access.settingsError { SettingsNote(text: error, warning: true) }
+                } controls: {
+                    Text("Allowed").foregroundStyle(.secondary)
+                    SettingsChevron()
+                }
+            }
+            .buttonStyle(SettingsRowButton())
+            .help("Open \(TypingAccess.pane) in System Settings")
+            .accessibilityLabel("Type at cursor")
+            .accessibilityValue(access.settingsError.map { "Allowed. \($0)" } ?? "Allowed")
+            .accessibilityHint("Opens \(TypingAccess.pane) in System Settings.")
+        } else {
+            SettingsRow {
+                Text("Type at cursor")
+                SettingsNote(text: access.settingsError ?? "Needs access in \(TypingAccess.pane).",
+                             warning: access.settingsError != nil)
+            } controls: {
+                HStack(spacing: 2) {
+                    Button("Allow…", action: openTypingSettings)
+                        .buttonStyle(SettingsButton())
+                        .help("Open \(TypingAccess.pane) in System Settings")
+                        .accessibilityLabel("Allow typing at cursor")
+                        .accessibilityHint("Opens \(TypingAccess.pane) in System Settings.")
+                    Menu {
+                        Button("Open System Settings", action: openTypingSettings)
+                        Button("Show in Finder", action: revealApp)
+                    } label: {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
+                    }
+                    .menuStyle(.button)
+                    .menuIndicator(.hidden)
+                    .buttonStyle(SettingsButton(padding: 7))
+                    .help("More options")
+                    .accessibilityLabel("More typing access options")
+                }
+                .fixedSize()
+            }
+            .contentShape(Rectangle())
+            .contextMenu {
+                Button("Open System Settings", action: openTypingSettings)
+                Button("Show in Finder", action: revealApp)
+            }
         }
     }
 
@@ -226,28 +205,46 @@ struct PreferencesView: View {
         access.openSettings()
     }
 
+    private func revealApp() {
+        stopRecording()
+        access.revealApp()
+    }
+
+    private var history: some View {
+        SettingsRow {
+            Text("Saved phrases")
+        } controls: {
+            Button("Clear…", role: .destructive) {
+                stopRecording()
+                confirmingClear = true
+            }
+            .buttonStyle(SettingsButton(kind: .destructive))
+            .fixedSize()
+            .disabled(!canClearHistory)
+            .accessibilityLabel("Clear history")
+        }
+    }
+
     private var preview: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 0) {
             Button {
                 showingFace.toggle()
             } label: {
-                HStack {
-                    Text("Face preview").font(DesktopStyle.fieldLabel)
-                    Spacer()
-                    Label("Face preview", systemImage: "chevron.right")
-                        .labelStyle(DesktopActionIcon())
-                        .rotationEffect(.degrees(showingFace ? 90 : 0))
-                        .accessibilityHidden(true)
+                SettingsRow {
+                    Text("Face preview")
+                } controls: {
+                    SettingsChevron(expanded: showingFace)
                 }
-                .frame(minHeight: 24)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(SettingsRowButton())
             .accessibilityLabel("Face preview")
             .accessibilityValue(showingFace ? "Expanded" : "Collapsed")
             .accessibilityHint("Shows a live face mesh here until you close Settings.")
             // A closed disclosure shouldn't observe the camera stream.
-            if showingFace { previewContent }
+            if showingFace {
+                previewContent
+                    .padding([.horizontal, .bottom], DesktopStyle.inset)
+            }
         }
         .onChange(of: showingFace) {
             stopRecording()
@@ -255,6 +252,7 @@ struct PreferencesView: View {
         }
         .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: showingFace)
     }
+
 
     private var previewContent: some View {
         Group {
@@ -273,7 +271,7 @@ struct PreferencesView: View {
         .frame(height: 134)
         // Metal clears to transparent, so a theme change also repaints a still frame.
         .background(scheme == .dark ? Color(white: 0.10) : .white)
-        .clipShape(DesktopStyle.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
     private var connectionHint: String {
@@ -289,7 +287,6 @@ struct PreferencesView: View {
     private func recordShortcut() {
         guard monitor == nil else { return }
         shortcutFocused = true
-        savedShortcut = false
         preferences.recordingShortcut = true
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { event in
             guard preferences.shortcutEnabled else { stopRecording(); return event }
@@ -327,7 +324,9 @@ struct PreferencesView: View {
     private func save(_ shortcut: HoldShortcut) {
         preferences.shortcut = shortcut
         stopRecording()
-        savedShortcut = true
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
+            .announcement: "Shortcut saved, \(shortcut.label)", .priority: NSAccessibilityPriorityLevel.medium.rawValue
+        ])
     }
 
     private func stopRecording() {
