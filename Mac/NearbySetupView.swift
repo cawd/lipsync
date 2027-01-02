@@ -37,7 +37,13 @@ struct NearbySetupView: View {
     private var palette: SetupPalette { SetupPalette(scheme, contrast) }
     private var store: String? { ConnectPage.installStore }
     private var download: ModelSetupContent { ModelSetupContent(setup: models) }
-    private var scene: AnyHashable { step == .models ? AnyHashable(download.phase) : AnyHashable(step) }
+    private var offersDrag: Bool { step == .access && access.offersDrag }
+    @State private var narrow = false
+    private var stacksActions: Bool { offersDrag && narrow }
+    private var manual: Bool { access.openedSettings && !access.awaitsSettings }
+    private var scene: AnyHashable {
+        offersDrag ? AnyHashable("drag") : step == .models ? AnyHashable(download.phase) : AnyHashable(step)
+    }
 
     var body: some View {
         SetupLayout(merged: step == .connected) { m in
@@ -74,8 +80,8 @@ struct NearbySetupView: View {
                 Group {
                     if step == .models { download.block(reduceMotion) }
                     else {
-                        SetupBlock(spacing: compactActions ? 12 : 16, actionHeight: compactActions ? 24 : 36) { detail } actions: { actions }
-                            .padding(.top, step == .access && access.settingsError == nil ? 12 : 0)
+                        SetupBlock(spacing: compactActions ? 12 : 16, actionHeight: stacksActions ? 56 : compactActions ? 24 : 36) { detail } actions: { actions }
+                            .padding(.top, step == .access && access.settingsError == nil && !offersDrag ? 12 : 0)
                     }
                 }
                 .id(scene)
@@ -95,6 +101,8 @@ struct NearbySetupView: View {
                    value: scene)
         .task(id: step) { await follow(step) }
         .onChange(of: step) { announce() }
+        .onGeometryChange(for: Bool.self) { $0.size.width < 400 } action: { narrow = $0 }
+        .onDisappear { access.endDrag() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if step == .failed(NearbyReceiver.localNetworkDenied) { start() }
         }
@@ -105,6 +113,7 @@ struct NearbySetupView: View {
     private var compactActions: Bool {
         switch step {
         case .searching, .code, .preparing, .connected: true
+        case .access: offersDrag
         default: false
         }
     }
@@ -177,6 +186,11 @@ struct NearbySetupView: View {
                                mac: mac, macCenter: CGPoint(x: left + mac * 0.58, y: y))
         }
         var a = pair(mac: 220 * s, phone: 84 * s, gap: 24 * s, y: m.middle)
+        if offersDrag {
+            a.showsMac = false
+            a.showsPhone = false
+            return a
+        }
         if step == .access { return a }
         if step == .models {
             guard offersPhone else {
@@ -254,6 +268,11 @@ struct NearbySetupView: View {
                 ZStack(alignment: .top) { screen(m, width: w, visible: visible) }
             }
             .opacity(a.showsPhone ? 1 : 0)
+
+            ZStack {
+                if offersDrag { AppDragIcon(access: access, size: icon).transition(appear(0.15, scale: 0.85)) }
+            }
+            .position(x: mid, y: m.middle)
 
             ZStack {
                 if step == .connected { SetupBadge(symbol: "checkmark", tint: .green).transition(appear(0.6, scale: 0.6)) }
@@ -402,6 +421,7 @@ struct NearbySetupView: View {
             EmptyView()
         case .access:
             if let error = access.settingsError { SetupDetail(verbatim: error) }
+            else if offersDrag { SetupDetail(Text("Drag the icon into the list in System Settings")) }
         case .searching:
             if store != nil {
                 SetupDetail(Text("Scan to get the \(strong(appName)) app"))
@@ -438,11 +458,18 @@ struct NearbySetupView: View {
         switch step {
         case .models, .connected:
             EmptyView()
+        case .access where offersDrag:
+            // The manual route stays within reach.
+            let row = stacksActions ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 12))
+            row {
+                SetupSecondaryButton("Open Settings", action: access.beginDrag)
+                SetupSecondaryButton("Show \(appName) in Finder", action: access.revealApp)
+            }
         case .access:
             HStack(spacing: 12) {
-                SetupPrimaryButton(access.openedSettings ? "Open Settings" : "Allow Typing", action: access.openSettings)
+                SetupPrimaryButton(manual ? "Open Settings" : "Allow Typing", action: access.beginDrag)
                     .help("Allow LipSync to type at the cursor in other apps")
-                if access.openedSettings {
+                if manual {
                     SetupSecondaryButton("Show \(appName) in Finder", action: access.revealApp)
                         .transition(reduceMotion ? SetupMotion.text(true)
                             : .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.25).delay(0.2)),
@@ -450,7 +477,7 @@ struct NearbySetupView: View {
                 }
             }
             // Reduce Motion moves the button at once. The Finder button keeps its own fade.
-            .animation(reduceMotion ? .linear(duration: 0.001) : .smooth(duration: 0.3), value: access.openedSettings)
+            .animation(reduceMotion ? .linear(duration: 0.001) : .smooth(duration: 0.3), value: manual)
         case .searching:
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small).scaleEffect(0.85)

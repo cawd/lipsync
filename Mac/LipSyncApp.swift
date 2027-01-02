@@ -135,7 +135,7 @@ private struct ViewerScreen: View {
         }
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .ignoresSafeArea(.container, edges: .top)
-        .frame(minWidth: 480, minHeight: 410)
+        .frame(minWidth: desktop.access.minimumSize.width, minHeight: desktop.access.minimumSize.height)
         .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
         .background { ViewerWindowLevel(desktop: desktop).frame(width: 0, height: 0) }
         .onAppear {

@@ -35,7 +35,7 @@ final class DesktopController: NSObject, NSApplicationDelegate {
     private var indicator: FloatingIndicator?
     private var menu: StatusMenu?
     private var setupVisible = false
-    weak var window: NSWindow?
+    weak var window: NSWindow? { didSet { access.window = window } }
 
     /// The setup page is actually on screen: its window isn't minimized,
     /// hidden or on another Space, and this Mac isn't locked.
@@ -165,6 +165,7 @@ final class DesktopController: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationWillTerminate(_ notification: Notification) {
+        access.docker.reset()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         DistributedNotificationCenter.default().removeObserver(self)
         #if LIPSYNC_CLIP_PREVIEW
