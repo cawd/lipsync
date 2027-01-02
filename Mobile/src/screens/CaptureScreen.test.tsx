@@ -376,6 +376,13 @@ describe('accessibility', () => {
     expect((globalThis as any).lipsyncLight ?? null).toBeNull();
   });
 
+  it('mirrors the swarm on screen and leaves native motion in charge', async () => {
+    const SwarmView = jest.fn((_: SwarmViewProps) => null);
+    await show('ready', { bindings: { SwarmView } });
+    expect(styleOf('artwork').transform).toEqual([{ scaleX: -1 }]);
+    expect(SwarmView.mock.calls[0][0].drive).toBeUndefined();
+  });
+
   it('passes Reduce Motion to the swarm', async () => {
     const SwarmView = jest.fn((_: SwarmViewProps) => null);
     await show('ready', { env: { reduceMotion: true }, bindings: { SwarmView } });
