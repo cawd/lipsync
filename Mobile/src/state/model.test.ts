@@ -41,6 +41,7 @@ const expected: Record<string, [string, string, string]> = {
   'discovering-preparing': ['Connecting', '', 'spinner | Cancel'],
   'waiting': ['Connecting', 'Add Mac, Forget Mac', 'text | spinner | Cancel'],
   'several-paused': ['Not connected', '', 'macs | Add Mac'],
+  'many-paused': ['Not connected', '', 'macs | Add Mac'],
   'several-waiting': ['Connecting', 'MacBook Pro, Mac Studio, iMac, Add Mac, Forget Mac', 'text | spinner | Cancel'],
   'several-ready': ['MacBook Pro', 'MacBook Pro, Mac Studio, iMac, Disconnect, Add Mac, Forget Mac', 'Hold anywhere to read'],
   'earlier-paused': ['Not connected', '', 'macs | Pair Another Mac'],
@@ -149,6 +150,9 @@ describe('layout', () => {
     expect(l.captionTop).toBeCloseTo(264.52 + 76.38);
     expect(l.bottom).toBeCloseTo(81.69);
     expect(chooseLayout(snap('idle'), 402, 778, false).bottom).toBeCloseTo(70.02);
+    expect(chooseLayout(snap('many-paused'), 402, 778, false).room).toBeCloseTo(346, 0);
+    expect(chooseLayout(snap('many-paused'), 750, 382, false).room).toBeCloseTo(298, 0);
+    expect(chooseLayout(snap('many-paused'), 402, 778, true).room).toBeUndefined();
   });
 
   it('uses columns in landscape', () => {

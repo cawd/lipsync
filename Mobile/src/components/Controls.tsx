@@ -27,7 +27,7 @@ function Paired({ name, code }: { name: string; code: string }) {
   );
 }
 
-export function Controls({ style }: { style?: StyleProp<ViewStyle> }) {
+export function Controls({ style, room }: { style?: StyleProp<ViewStyle>; room?: number }) {
   const snapshot = useSnapshot();
   const { bindings, run } = useSession();
   const { largeType } = useEnvironment();
@@ -37,7 +37,7 @@ export function Controls({ style }: { style?: StyleProp<ViewStyle> }) {
       case 'spinner': return <Spinner key={i} />;
       case 'primary': return <PrimaryButton key={i} label={item.action.label} onPress={() => run(item.action.command)} />;
       case 'plain': return <PlainButton key={i} label={item.action.label} onPress={() => run(item.action.command)} />;
-      case 'macs': return <SavedMacs key={i} rows={item.rows} add={item.add} />;
+      case 'macs': return <SavedMacs key={i} rows={item.rows} add={item.add} room={room} />;
       case 'paired': return <Paired key={i} name={item.name} code={item.code} />;
     }
   };
