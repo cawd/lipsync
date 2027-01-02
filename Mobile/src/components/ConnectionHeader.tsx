@@ -34,8 +34,7 @@ export function ConnectionHeader({ style }: { style?: StyleProp<ViewStyle> }) {
   }, [key, reduceMotion]);
   const fade = useAnimatedStyle(() => ({ opacity: opacity.value }));
 
-  const connect = model.kind === 'connect';
-  const gap = connect ? s.connectIconGap : s.iconGap;
+  const gap = s.iconGap;
 
   // Text measured inside a native menu can report a spurious second line and
   // end up above the icons. Measure it outside the menu and fix its width.
@@ -91,26 +90,10 @@ export function ConnectionHeader({ style }: { style?: StyleProp<ViewStyle> }) {
         {model.kind === 'none' ? null : model.kind === 'label' ? (
           <View accessible accessibilityRole="text" accessibilityLabel={model.accessibilityLabel} testID="status">{label}</View>
         ) : (
-          <View
-            // A fresh view per kind, so no accessibility traits carry over.
-            key={model.kind}
-            testID="status"
-            {...(connect ? {
-              accessible: true,
-              accessibilityRole: 'button' as const,
-              accessibilityLabel: model.accessibilityLabel,
-              onAccessibilityTap: () => run('resume'),
-              accessibilityActions: model.actions.map((a) => ({ name: a.command, label: a.label })),
-              onAccessibilityAction: ({ nativeEvent }: { nativeEvent: { actionName: string } }) => {
-                const action = model.actions.find((a) => a.command === nativeEvent.actionName);
-                if (action) run(action.command);
-              },
-            } : null)}
-          >
+          <View testID="status">
             <NativeMenu
               actions={model.actions}
               onSelect={run}
-              onPress={connect ? () => run('resume') : undefined}
               label={model.accessibilityLabel}
               hint={model.accessibilityHint}
             >

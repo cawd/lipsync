@@ -14,7 +14,7 @@ export interface Session {
   captions: Store<Caption>;
   reading: ReadingController;
   feel: TouchFeel;
-  run(command: Command): void;
+  run(command: Command, mac?: string): void;
 }
 
 export interface Source { bindings: LipSyncBindings; fixture?: Fixture | null }
@@ -46,8 +46,14 @@ export function createSession({ bindings: b, fixture }: Source): Session {
     captions: captionStore(core),
     reading,
     feel,
-    run(command) {
-      core[command]().catch(() => false);
+    run(command, mac) {
+      const { link, pairing } = core.getSnapshot();
+      let done: Promise<boolean> | undefined;
+      if (command === 'connectMac' || command === 'forgetSavedMac') done = core[command]?.(mac ?? '');
+      // Earlier builds only look for a Mac once disconnected.
+      else if (command === 'discover' && link.connected && !pairing.macs) done = core.disconnect().then(() => core.discover());
+      else done = core[command]();
+      done?.catch(() => false);
     },
   };
 }

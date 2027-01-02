@@ -42,6 +42,8 @@ export interface Palette {
   buttonFill: string;
   buttonGlass: boolean;
   buttonGlassTint: string | undefined;
+  surface: string;
+  separator: string;
   /** The reading light. The last field stop matches `background`. */
   field: GradientStop[];
   glint: GradientStop[];
@@ -73,6 +75,8 @@ export const palettes: Record<Scheme, Palette> = {
     buttonText: white,
     buttonFill: 'rgba(255, 255, 255, 0.18)',
     buttonGlass: true,
+    surface: 'rgba(255, 255, 255, 0.1)',
+    separator: 'rgba(255, 255, 255, 0.14)',
     buttonGlassTint: undefined,
     field: [
       [0, 0.21, 0.15, 0.46, 1],
@@ -102,6 +106,8 @@ export const palettes: Record<Scheme, Palette> = {
     buttonText: white,
     buttonFill: ink,
     buttonGlass: false,
+    surface: 'rgba(0, 0, 0, 0.05)',
+    separator: 'rgba(0, 0, 0, 0.1)',
     buttonGlassTint: undefined,
     field: [
       [0, 0.8, 0.74, 1, 1],
@@ -128,6 +134,7 @@ export const theme = {
     status: { style: 'subheadline', weight: 'medium' },
     body: { style: 'subheadline', weight: 'regular' },
     button: { style: 'body', weight: 'semibold' },
+    macName: { style: 'body', weight: 'medium' },
     privacy: { style: 'caption', weight: 'regular' },
     guide: { style: 'subheadline', weight: 'medium' },
     guideIcon: { style: 'body', weight: 'semibold' },
@@ -142,6 +149,7 @@ export const theme = {
 
   symbols: {
     mac: { name: 'sf:laptopcomputer', weight: 'medium', width: 1.55, height: 1.0 },
+    more: { name: 'sf:ellipsis', weight: 'semibold', width: 1.2, height: 0.5, size: 16 },
     menu: { name: 'sf:chevron.down', weight: 'semibold', width: 1.05, height: 0.7, size: 12 },
     privacy: { name: 'sf:lock.fill', weight: 'regular', width: 0.9, height: 1.15 },
     slideUp: { name: 'sf:chevron.up', weight: 'semibold', width: 1.1, height: 0.7 },
@@ -170,7 +178,6 @@ export const theme = {
     outerPadding: 16,
     innerPadding: 24,
     iconGap: 6,
-    connectIconGap: 8,
     chevronInset: 4,
   },
 
@@ -193,6 +200,8 @@ export const theme = {
     pressedOpacity: 0.7,
     plainPressedOpacity: 0.4,
   },
+
+  macs: { rowHeight: 52, radius: 18, padding: 16, gap: 12, visible: 4 },
 
   privacy: { padding: 20, iconGap: 8.5 },
 

@@ -279,6 +279,7 @@ final class CoreController {
         s.link.connected = camera.paired
         s.link.reconnecting = camera.reconnecting
 
+        s.pairing.macs = camera.savedMacs.map { .init(id: $0.id, name: $0.name) }
         s.pairing.remembersMac = camera.remembersMac
         s.pairing.paused = camera.paused
         s.pairing.discovering = camera.discovering
@@ -289,7 +290,7 @@ final class CoreController {
         if let prompt = camera.prompt {
             s.pairing.prompt = .init(id: prompt.request.uuidString, macName: prompt.macName, code: prompt.code,
                                      approvedHere: camera.approvedPrompt, approvedOnMac: prompt.approved,
-                                     replacesSavedMac: camera.remembersMac)
+                                     replacesSavedMac: camera.replaces(prompt.macName))
         }
         if let issue = camera.storageIssue {
             s.pairing.storageIssue = .init(code: issue.contains("remove") ? "forgetFailed" : "saveFailed", message: issue)
@@ -333,6 +334,8 @@ final class CoreController {
 
     func discover() -> Bool {
         run {
+            // Adding a Mac leaves the current one. Cancelling returns to it.
+            if camera.paired && camera.input != .holding && camera.input != .locked { camera.stop() }
             guard !camera.tracking, camera.state != .requesting else { return false }
             userConnected = true
             camera.discoverMac()
@@ -358,6 +361,14 @@ final class CoreController {
             userConnected = true
             camera.resumeSavedMac()
             return true
+        }
+    }
+
+    func connect(_ id: String) -> Bool {
+        run {
+            guard interacted else { return false }
+            userConnected = true
+            return camera.connect(to: id)
         }
     }
 
@@ -388,10 +399,15 @@ final class CoreController {
         }
     }
 
-    func forget() async -> Bool {
-        guard camera.remembersMac, let host = Self.presenter(), !(host is UIAlertController) else { return false }
+    func forget() async -> Bool { await forget(camera.savedMacs.first?.id) }
+
+    func forget(_ id: String?) async -> Bool {
+        let mac = camera.savedMacs.first { $0.id == id }
+        guard camera.remembersMac, id == nil || mac != nil,
+              let host = Self.presenter(), !(host is UIAlertController) else { return false }
+        let title = mac.map { "Forget \($0.name)?" } ?? "Forget this Mac?"
         let confirmed = await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
-            let alert = UIAlertController(title: "Forget this Mac?", message: nil,
+            let alert = UIAlertController(title: title, message: nil,
                                           preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in done.resume(returning: false) })
             alert.addAction(UIAlertAction(title: "Forget Mac", style: .destructive) { _ in done.resume(returning: true) })
@@ -399,9 +415,14 @@ final class CoreController {
         }
         guard confirmed else { return false }
         return run {
-            userConnected = false
-            camera.forgetMac()
-            return !camera.remembersMac
+            guard let id else {
+                userConnected = false
+                camera.forgetMac()
+                return !camera.remembersMac
+            }
+            if camera.savedMacs.first?.id == id { userConnected = false }
+            camera.forgetMac(id)
+            return !camera.savedMacs.contains { $0.id == id }
         }
     }
 

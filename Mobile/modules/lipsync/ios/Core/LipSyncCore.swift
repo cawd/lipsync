@@ -17,10 +17,10 @@ enum LipSyncCore {
     static let camera: Camera = {
         if let name = previewName, name.hasPrefix("native-"),
            let fixture = Camera.fixture(String(name.dropFirst(7))) { return fixture }
-        return Camera.preview ?? Camera()
+        return Camera.preview ?? Camera(pairingStore: SavedMacs())
     }()
     #else
-    static let camera = Camera()
+    static let camera = Camera(pairingStore: SavedMacs())
     #endif
 
     /// A reading or a pairing prompt is in progress.

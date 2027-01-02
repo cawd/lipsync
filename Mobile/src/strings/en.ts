@@ -4,8 +4,6 @@ export const en = {
     connected: 'Connected',
     unavailable: 'Not connected',
     macFound: 'Mac found',
-    waitingForMac: 'Waiting for Mac',
-    preparing: 'Getting ready',
     lookingForMac: 'Looking for Mac',
     updateRequired: 'Update needed',
     connecting: 'Connecting',
@@ -17,8 +15,8 @@ export const en = {
   actions: {
     connect: 'Connect',
     disconnect: 'Disconnect',
-    stopWaiting: 'Cancel',
     pairAnother: 'Pair Another Mac',
+    addMac: 'Add Mac',
     forgetMac: 'Forget Mac',
     findMyMac: 'Find Mac',
     cancel: 'Cancel',
@@ -31,6 +29,7 @@ export const en = {
 
   messages: {
     privacy: 'No audio or video stored',
+    savedMac: 'Mac',
     search: (appName: string) => `Open ${appName} on your Mac`,
     searchAnother: 'Finding another Mac',
     cameraDenied: 'Camera is off',
@@ -78,8 +77,9 @@ export const en = {
 
   accessibility: {
     connected: 'Connected to Mac',
-    connect: 'Connect to Mac',
-    disconnectHint: 'Shows Disconnect',
+    connectedTo: (name: string) => `Connected to ${name}`,
+    connectTo: (name: string) => `Connect to ${name}`,
+    optionsFor: (name: string) => `${name} options`,
     manageHint: 'Shows Mac options',
     startReading: 'Start hands-free reading',
     stopReading: 'Stop reading',

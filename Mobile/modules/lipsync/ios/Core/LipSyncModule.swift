@@ -67,6 +67,8 @@ public final class LipSyncModule: Module {
         AsyncFunction("resume") { (p: Promise) in command(p) { $0.resume() } }
         AsyncFunction("disconnect") { (p: Promise) in command(p) { $0.disconnect() } }
         AsyncFunction("declineMac") { (id: String, p: Promise) in command(p) { $0.decline(id) } }
+        AsyncFunction("connectMac") { (id: String, p: Promise) in command(p) { $0.connect(id) } }
+        AsyncFunction("forgetSavedMac") { (id: String, p: Promise) in later(p) { await $0.forget(id) } }
         AsyncFunction("forgetMac") { (p: Promise) in later(p) { await $0.forget() } }
         AsyncFunction("dismissStorageIssue") { (p: Promise) in
             onMain { $0.dismissIssue(); p.resolve(nil) }

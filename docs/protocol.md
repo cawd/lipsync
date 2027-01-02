@@ -11,6 +11,8 @@ Each app sets the unused top bit of its X25519 public key in the hello. Builds f
 - The session uses the newest capture format both sides list.
 - With no shared version or format, both sides show which app needs an update.
 
+The Mac's offer carries the optional `macName`. After Ready the iPhone cleans it like a pairing name and stores it with that saved Mac. Older Macs omit it and the stored name stays.
+
 A peer without the bit speaks version 1. `version` and `minimumVersion` in the offer must never change name or type.
 
 ## Changing the protocol

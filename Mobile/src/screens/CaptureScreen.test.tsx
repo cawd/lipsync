@@ -101,7 +101,12 @@ describe('controls', () => {
     ['discovering', 'Cancel', 'disconnect'],
     ['approved', 'Cancel', 'disconnect'],
     ['failed', 'Try Again', 'retry'],
-    ['failed', 'Pair Another Mac', 'discover'],
+    ['failed', 'Add Mac', 'discover'],
+    ['waiting', 'Cancel', 'disconnect'],
+    ['preparing', 'Cancel', 'disconnect'],
+    ['paused', 'Add Mac', 'discover'],
+    ['paused', 'Connect to MacBook Pro', 'connectMac mac-1'],
+    ['earlier-paused', 'Connect to Mac', 'resume'],
     ['denied', 'Settings', 'openSettings'],
     ['denied', 'Not Now', 'disconnect'],
     ['update', 'App Store', 'openAppStore'],
@@ -121,22 +126,37 @@ describe('controls', () => {
 
   it('disconnects from the header menu', async () => {
     const { commands } = await show('ready');
-    expect(byId('native-menu-trigger').props.accessibilityHint).toBe('Shows Disconnect');
+    expect(byId('native-menu-trigger').props.accessibilityHint).toBe('Shows Mac options');
     await fireEvent.press(screen.getByRole('menuitem', { name: 'Disconnect' }));
     expect(commands()).toEqual(['disconnect']);
-    expect(screen.getByText('Connect')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Connect to MacBook Pro' })).toBeTruthy();
   });
 
-  it('resumes on tap and offers management actions', async () => {
-    const { commands } = await show('paused');
-    expect(byId('menu-item-destructive').props.accessibilityLabel).toBe('Forget Mac');
-    await fireEvent(byId('status'), 'accessibilityAction', { nativeEvent: { actionName: 'discover' } });
-    expect(commands()).toEqual(['discover']);
+  it('forgets the connected Mac from the header menu', async () => {
+    const { commands } = await show('ready');
+    await fireEvent.press(screen.getByRole('menuitem', { name: 'Forget Mac' }));
+    expect(commands()).toEqual(['forgetSavedMac mac-1']);
+    expect(screen.getByRole('button', { name: 'Find Mac' })).toBeTruthy();
+  });
+
+  it('switches Macs from the header menu', async () => {
+    const { commands, engine } = await show('several-ready');
+    await fireEvent.press(screen.getByRole('menuitem', { name: 'iMac' }));
+    expect(commands()).toEqual(['connectMac mac-3']);
+    expect(engine.state().macs?.[0].name).toBe('iMac');
+  });
+
+  it('forgets one saved Mac and keeps the rest', async () => {
+    const { commands } = await show('several-paused');
+    await fireEvent.press(screen.getAllByRole('menuitem', { name: 'Forget Mac' })[1]);
+    expect(commands()).toEqual(['forgetSavedMac mac-2']);
+    expect(screen.queryByText('Mac Studio')).toBeNull();
+    expect(screen.getByText('iMac')).toBeTruthy();
   });
 
   it('fixes the header title at the width measured outside the menu', async () => {
     await show('waiting');
-    const title = () => within(byId('status')).getByText('Waiting for Mac', { includeHiddenElements: true });
+    const title = () => within(byId('status')).getByText('Connecting', { includeHiddenElements: true });
     const measure = (...widths: number[]) => fireEvent(byId('status-measure'), 'textLayout', {
       nativeEvent: { lines: widths.map((width) => ({ width })) },
     });
@@ -146,18 +166,6 @@ describe('controls', () => {
     await measure(180, 90);
     expect(StyleSheet.flatten(title().props.style).width).toBe(182);
     expect(title().props.numberOfLines).toBeUndefined();
-  });
-
-  it('resumes the saved Mac', async () => {
-    const { commands } = await show('paused');
-    await fireEvent.press(within(byId('status')).getByText('Connect', { includeHiddenElements: true }));
-    expect(commands()).toEqual(['resume']);
-  });
-
-  it('resumes the saved Mac from VoiceOver', async () => {
-    const { commands } = await show('paused');
-    await fireEvent(screen.getByRole('button', { name: 'Connect to Mac' }), 'accessibilityTap');
-    expect(commands()).toEqual(['resume']);
   });
 
   it('shows a storage problem once and dismisses it', async () => {

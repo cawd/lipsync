@@ -62,12 +62,20 @@ final class Camera {
     }
 
     private let pairingStore: any PairingStore
+    /// Most recent first. Empty when the store keeps a single pairing.
+    private(set) var savedMacs: [SavedMacs.Mac] = []
+
+    /// Whether pairing with a Mac of this name replaces a saved one.
+    func replaces(_ name: String) -> Bool {
+        pairingStore is SavedMacs ? savedMacs.contains { $0.name == name } : remembersMac
+    }
 
     init(pairingStore: any PairingStore = PairingKeychain(), limiter: PairingLimiter = .shared) {
         self.pairingStore = pairingStore
         self.limiter = limiter
         let saved = (try? pairingStore.load()) != nil
         remembersMac = saved
+        savedMacs = ((try? (pairingStore as? SavedMacs)?.all()) ?? []).reversed()
         paused = saved && UserDefaults.standard.bool(forKey: Self.disconnectedKey)
         #if APPCLIP
         nearby = PhoneStream.previewWireless
@@ -184,6 +192,7 @@ final class Camera {
             scannedSetup = false
             approval = ScanApproval()
             remembersMac = (try? pairingStore.load()) != nil
+            refreshSavedMacs()
             // Ready can arrive during a temporary camera pause. Reopen
             // the saved pair in the foreground with a fresh camera run.
             if state == .idle {
@@ -239,6 +248,8 @@ final class Camera {
                     guard let self, approvedPrompt else { return }
                     discovering = false
                     remembersMac = true
+                    try? pairingStore.save(Data(count: 32), name: prompt?.macName)
+                    refreshSavedMacs()
                     link = .reading(sharing: false)
                 }
             }
@@ -382,7 +393,13 @@ final class Camera {
             func forget() {}
         }
         let saved = ["waiting", "paused", "ready", "reading", "finishing", "untracked"].contains(name)
-        let camera = Camera(pairingStore: Store(saved: saved), limiter: PairingLimiter())
+        let several = name.hasPrefix("macs")
+        let list = SavedMacs(storage: SavedMacsMemory(), earlier: nil)
+        if several {
+            for mac in ["iMac", "Mac Studio", "MacBook Pro"] { try? list.save(Data(count: 32), name: mac) }
+        }
+        let store: any PairingStore = several || name == "pair" ? list : Store(saved: saved)
+        let camera = Camera(pairingStore: store, limiter: PairingLimiter())
         camera.previewing = true
         camera.simulated = true
         camera.paused = false
@@ -399,9 +416,9 @@ final class Camera {
         case "denied": camera.state = .denied
         case "failed": camera.link = .failed(StreamState.pairingTimedOut)
         case "update": camera.link = .updateRequired(UpdateRequirement(device: .phone, appStore: nil))
-        case "waiting": camera.link = .listening
-        case "paused": camera.paused = true
-        case "ready", "reading", "finishing", "untracked":
+        case "waiting", "macs-waiting": camera.link = .listening
+        case "paused", "macs-paused": camera.paused = true
+        case "ready", "macs", "reading", "finishing", "untracked":
             camera.state = .running
             camera.tracked = name != "untracked"
             camera.link = .reading(sharing: name == "reading")
@@ -454,6 +471,31 @@ final class Camera {
         needsPairingCode = false
         requestedResume = true
         listen()
+    }
+
+    private func refreshSavedMacs() {
+        guard let list = pairingStore as? SavedMacs, let macs = try? list.all() else { return }
+        savedMacs = macs.reversed()
+    }
+
+    /// Leaves the current Mac, if any, and connects to a saved one.
+    func connect(to id: String) -> Bool {
+        guard let list = pairingStore as? SavedMacs, state != .requesting, !discovering else { return false }
+        if savedMacs.first?.id == id && (paired || waitingForSavedMac) { return true }
+        guard savedMacs.contains(where: { $0.id == id }) else { return false }
+        stop()
+        guard (try? list.select(id)) == true else { return false }
+        refreshSavedMacs()
+        start()
+        #if targetEnvironment(simulator)
+        if simulated {
+            state = .running
+            tracked = true
+            link = .restoring(UUID())
+            simulate(.reading(sharing: false), after: 1200, from: link)
+        }
+        #endif
+        return true
     }
 
     func start() {
@@ -567,6 +609,9 @@ final class Camera {
         approvedCode = nil
         checkMac = false
         pauseCapture()
+        #if targetEnvironment(simulator)
+        if simulated && capture == nil && state == .running { state = .idle; tracked = false }
+        #endif
         stream.stop()
         link = .stopped
         // Drop callbacks already queued by the old socket, including a late
@@ -593,6 +638,19 @@ final class Camera {
         stop()
     }
 
+    /// Forgets one saved Mac. Forgetting another leaves the current connection alone.
+    func forgetMac(_ id: String) {
+        guard let list = pairingStore as? SavedMacs else { return forgetMac() }
+        if savedMacs.first?.id == id { return forgetMac() }
+        do {
+            try list.forget(id)
+            refreshSavedMacs()
+            storageIssue = nil
+        } catch {
+            storageIssue = "Couldn’t remove the pairing from Keychain. Try again."
+        }
+    }
+
     func forgetMac() {
         disconnect()
         #if !APPCLIP
@@ -600,8 +658,11 @@ final class Camera {
         #endif
         do {
             try pairingStore.forget()
-            remembersMac = false
-            UserDefaults.standard.removeObject(forKey: Self.disconnectedKey)
+            refreshSavedMacs()
+            remembersMac = !savedMacs.isEmpty
+            // The remaining Macs wait to be chosen.
+            if remembersMac { UserDefaults.standard.set(true, forKey: Self.disconnectedKey) }
+            else { UserDefaults.standard.removeObject(forKey: Self.disconnectedKey) }
             #if APPCLIP
             PhoneStream.forgetPreview()
             #endif
