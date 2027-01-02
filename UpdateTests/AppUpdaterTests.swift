@@ -507,4 +507,56 @@ struct AppUpdaterTests {
         await h.wait { h.backend.backgroundChecks > 0 }
         #expect(h.backend.backgroundChecks == 1)
     }
+
+    @Test func wakeRetriesACheckThatFailedOnWaking() async {
+        let h = Harness()
+        h.advance()
+        h.updater.cycleEnded(failure: .offline)
+        h.updater.checkSoon(afterWake: true)
+        await h.wait { h.backend.backgroundChecks > 0 }
+        #expect(h.backend.backgroundChecks == 1)
+        // The retry is the only one.
+        h.updater.cycleEnded(failure: .offline)
+        h.updater.checkSoon()
+        try? await Task.sleep(for: .milliseconds(40))
+        #expect(h.backend.backgroundChecks == 1)
+    }
+
+    @Test func wakeFoldsInActivationAndWaitsForRunningCheck() async {
+        let h = Harness()
+        h.advance()
+        h.updater.timing.afterWake = .milliseconds(30)
+        h.updater.checkSoon(afterWake: true)
+        h.updater.checkSoon()
+        #expect(h.backend.backgroundChecks == 0)
+        h.backend.canCheck = false
+        try? await Task.sleep(for: .milliseconds(80))
+        #expect(h.backend.backgroundChecks == 0)
+        h.backend.canCheck = true
+        h.updater.cycleEnded(failure: .unreachable)
+        await h.wait { h.backend.backgroundChecks > 0 }
+        #expect(h.backend.backgroundChecks == 1)
+    }
+
+    @Test func wakeKeepsThrottleAfterSuccessOrOldFailure() async {
+        let h = Harness()
+        h.advance()
+        h.updater.cycleEnded(failure: .offline)
+        h.advance(120)
+        h.updater.checkSoon(afterWake: true)
+        try? await Task.sleep(for: .milliseconds(60))
+        #expect(h.backend.backgroundChecks == 0)
+
+        h.advance()
+        h.backend.canCheck = false
+        h.updater.checkSoon(afterWake: true)
+        try? await Task.sleep(for: .milliseconds(40))
+        h.backend.canCheck = true
+        h.updater.cycleEnded()
+        try? await Task.sleep(for: .milliseconds(60))
+        #expect(h.backend.backgroundChecks == 0)
+        h.advance()
+        h.updater.checkSoon()
+        #expect(h.backend.backgroundChecks == 1)
+    }
 }
