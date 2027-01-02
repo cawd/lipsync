@@ -28,23 +28,17 @@ svg { flex: none; }
 
 /* Hero: copy in the first column, then one field of light cut into two panels. */
 .hero { --seam: 8px; --r: 20px; display: grid; grid-template-columns: clamp(340px, 27.5vw, 470px) minmax(0, 1fr); gap: var(--seam); height: clamp(640px, 100svh, 1200px); padding: var(--seam); max-width: 2200px; margin: 0 auto; }
-.intro { display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; padding: 32px clamp(16px, 1.8vw, 48px) clamp(32px, 6.5vh, 72px) clamp(24px, 3vw, 60px); border-radius: var(--r); background: rgba(23,22,43,.035); }
-.logo { display: block; margin-bottom: 30px; border-radius: 14px; box-shadow: 0 8px 20px -8px rgba(40,30,120,.45); }
-h1 { max-width: 11.5em; font-size: clamp(28px, 2.3vw, 40px); line-height: 1.12; font-weight: 500; letter-spacing: -.032em; text-wrap: balance; }
-h1 span { display: block; color: var(--faint); }
-h1 i { display: block; font-style: normal; white-space: nowrap; }
-.cta { margin: 30px 0 14px; display: flex; flex-wrap: wrap; gap: 8px; }
+.intro { display: flex; flex-direction: column; justify-content: space-between; gap: 32px; padding: clamp(28px, 3.3vw, 56px) clamp(20px, 2.6vw, 52px) clamp(28px, 3.3vw, 56px) clamp(28px, 3.3vw, 56px); }
+.brand { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 600; letter-spacing: -.015em; }
+.brand img { border-radius: 8px; }
+h1 { font-size: clamp(30px, 2.5vw, 42px); line-height: 1.1; font-weight: 500; letter-spacing: -.034em; white-space: nowrap; }
+.lede { margin-top: 14px; max-width: 13.5em; font-size: clamp(18px, 1.4vw, 22px); line-height: 1.4; font-weight: 450; letter-spacing: -.016em; color: var(--mute); text-wrap: balance; }
+.pitch .btn { margin-top: 32px; height: 46px; padding: 0 24px 0 21px; }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 9px; height: 44px; padding: 0 19px; border-radius: 999px; font-weight: 550; font-size: 15px; white-space: nowrap; cursor: pointer; background: var(--ink); color: #fff; transition: transform .15s ease-out, background .15s; }
 .btn:hover { background: #2e2b52; }
 .btn:active { transform: scale(.98); }
-.meta { min-height: 20px; font-size: 13px; line-height: 20px; color: var(--mute); font-variant-numeric: tabular-nums; transition: color .15s; }
-.meta:hover { color: var(--ink); }
-.meta span { white-space: nowrap; }
-.meta span:not(:last-child)::after { content: "·"; margin-left: .45em; opacity: .7; }
-.meta span:not(:last-child) { margin-right: .2em; }
-.facts { margin-top: 26px; display: flex; flex-wrap: wrap; gap: 8px 13px; font-size: 12.5px; font-weight: 500; color: var(--mute); }
-.facts li { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
-.facts svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.facts { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13.5px; font-weight: 500; color: var(--mute); }
+.facts li { white-space: nowrap; }
 
 .stage { position: relative; isolation: isolate; min-width: 0; min-height: 0; }
 #light { position: absolute; inset: 0; width: 100%; height: 100%; display: block; z-index: -1; visibility: hidden; }
@@ -172,15 +166,14 @@ dialog p { margin-top: 8px; color: var(--mute); text-wrap: balance; }
 @keyframes sheet { from { opacity: 0; transform: translateY(14px) scale(.97); } }
 
 @media (hover: none) { .pause { opacity: .8; } }
-@media (min-width: 1000px) and (max-width: 1300px) { .intro { padding-inline: 26px 14px; } .facts { gap: 8px 10px; font-size: 12px; } }
+@media (min-width: 1000px) and (max-width: 1300px) { .facts { gap: 6px 14px; font-size: 13px; } }
 /* Stacked */
 @media (max-width: 999px) {
   .hero { display: flex; flex-direction: column; height: auto; gap: 0; }
-  .intro { background: none; padding: 28px 16px 32px; }
-  .logo { width: 44px; height: 44px; border-radius: 11px; margin-bottom: 20px; }
-  h1 { max-width: 11.5em; font-size: clamp(30px, 6.4vw, 40px); max-width: 520px; }
-  .cta { margin-top: 24px; }
-  .facts { margin-top: 20px; }
+  .intro { gap: 0; padding: 16px 12px 28px; }
+  .pitch { margin: 48px 0 32px; }
+  h1 { font-size: clamp(30px, 7vw, 42px); }
+  .pitch .btn { margin-top: 26px; }
   .stage { height: 900px; }
   .pick { left: 50%; }
   .scene { grid-template-columns: minmax(0, 1fr); grid-template-rows: 340px minmax(0, 1fr); }

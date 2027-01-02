@@ -12,7 +12,6 @@
   $('#req').innerHTML = Q.list.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('');
   const older = $('#older');
   const showRelease = () => {
-    $('#meta').innerHTML = [D.url && `v${R.version}`, ...Q.summary].filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join(' ');
     $('#log').innerHTML = R.changelog.map((e) => `<li class="entry"><header><h3>v${esc(e.version)}</h3><time datetime="${esc(e.date)}">${day(e.date)}</time></header><ul>${e.notes.map(([lead, detail]) => `<li>${lead ? `<b>${esc(lead)}</b> ` : ''}${esc(detail)}</li>`).join('')}</ul></li>`).join('');
     older.hidden = R.changelog.length <= 2;
   };
