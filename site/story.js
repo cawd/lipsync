@@ -1,6 +1,6 @@
 // The demo: a first phrase in LipSync, then a prompt in an agent app.
 // Every frame is a pure function of time, so the loop can pause or jump.
-// Sizes and motion follow Mac/FirstUse*.swift, StatusBox*.swift, PhraseLift.swift and IndicatorPresence.swift.
+// Sizes and motion follow Mac/FirstUse*.swift, StatusBox*.swift and IndicatorPresence.swift.
 
 (function () {
   const { sin, cos, exp, abs, min, max, hypot, PI } = Math;
@@ -24,28 +24,17 @@
 
   const FIRST = 'add a dark mode toggle';
   const PROMPT = 'add tests for the checkout flow';
-  // Words arrive in small, uneven bursts.
-  const cues = (text, start, pace) => {
-    let at = start;
-    return text.split(' ').map((w, i) => { const c = { w, at }; at += pace * (0.6 + 0.5 * abs(sin(i * 2.4 + 1)) + w.length * 0.05); return c; });
+  // Words arrive in small, uneven bursts that fill the given span.
+  const cues = (text, start, length) => {
+    let at = 0;
+    const list = text.split(' ').map((w, i) => { const c = { w, at }; at += 0.6 + 0.5 * abs(sin(i * 2.4 + 1)) + w.length * 0.05; return c; });
+    const k = length / list.at(-1).at;
+    return list.map((c) => ({ w: c.w, at: start + c.at * k }));
   };
-  const T = { hold: 0.9 };
-  const first = cues(FIRST, T.hold + 0.45, 0.24);
-  T.release = first.at(-1).at + 0.3;
-  T.won = T.release + 0.35;
-  T.land = T.won + 1.0;
-  T.aim = T.land + 0.75;
-  T.close = T.aim + 0.6;
-  T.open = T.close + 0.4;
-  T.reach = T.open + 0.35;
-  T.click = T.reach + 0.6;
-  T.pill = T.click + 0.3;
-  const prompt = cues(PROMPT, T.pill + 0.35, 0.24);
-  T.stop = prompt.at(-1).at + 0.3;
-  T.hide = T.stop + 0.2;
-  T.leave = T.hide + 0.9;
-  T.end = T.leave + 0.4;
-  const LIFT = 0.42;
+  const FOLD = 0.8;
+  const T = { hold: 0.9, release: 2.6, won: 2.95, fold: 4.1, pill: 4.95, stop: 7.5, hide: 7.75, back: 9.2, end: 10 };
+  const first = cues(FIRST, T.hold + 0.4, 1.05);
+  const prompt = cues(PROMPT, T.pill + 0.35, 1.95);
 
   const el = {};
   for (const n of document.querySelectorAll('#scene [id]')) el[n.id.replace(/-(\w)/g, (_, c) => c.toUpperCase())] = n;
@@ -75,7 +64,6 @@
     return [...n.children];
   };
   const draft = fillWords(el.draft, first), typed = fillWords(el.typed, prompt);
-  el.saved.textContent = FIRST;
   const pill = Swarm.add(el.pill.querySelector('canvas'));
 
   const ICON = {
@@ -164,40 +152,7 @@
     g.setLineDash([]);
   }
 
-  /* ---------- Handoff into History ---------- */
-  const rect = (x, y, w, h, r = 12) => {
-    r = max(0, min(r, h / 2));
-    return `M${x + r} ${y}h${w - 2 * r}a${r} ${r} 0 0 1 ${r} ${r}v${h - 2 * r}a${r} ${r} 0 0 1 ${-r} ${r}h${-(w - 2 * r)}a${r} ${r} 0 0 1 ${-r} ${-r}v${-(h - 2 * r)}a${r} ${r} 0 0 1 ${r} ${-r}z`;
-  };
-  // An outline that ignores the seams where shapes overlap.
-  const shape = (d, id) => `<mask id="${id}" maskUnits="userSpaceOnUse" x="-20" y="-20" width="${L.W + 40}" height="400"><rect x="-20" y="-20" width="${L.W + 40}" height="400" fill="#fff"/><path d="${d}" fill="#000"/></mask>`
-    + `<path d="${d}" fill-opacity=".055"/><path d="${d}" fill="none" stroke="rgb(0,122,255)" stroke-opacity=".3" stroke-width="1.6" mask="url(#${id})"/>`;
-  function drawLift(p) {
-    const { W, rowH } = L, extra = max(0, 84 - rowH), dist = 96, y = dist * p, h = rowH + extra * (1 - p);
-    const pinch = 0.8, recoil = clamp((p - pinch) / 0.15);
-    const opening = clamp((p - 0.1) / 0.2), gap = (12 * p + 8 * sin(p * PI)) * opening;
-    if (gap < 0.5) { el.liftBar.innerHTML = ''; el.liftRow.innerHTML = shape(rect(0, 0, W, y + h), 'm1'); return; }
-    const bar = y - gap + (84 - y + gap) * recoil, c = W / 2;
-    const tension = min(1, p / pinch), pull = max(0, W / 2 - 48) * (1 - opening) ** 2;
-    const waist = pull + (6 + 14 * (1 - tension) ** 2) * min(1, (1 - tension) * 9), spread = waist + 18;
-    const split = y + (bar - y) * 0.6;
-    let neck = '';
-    if (recoil === 0) {
-      neck = `M${c - spread} ${y + 1}C${c - waist - 7} ${y} ${c - waist} ${y + (split - y) * 0.55} ${c - waist} ${split}C${c - waist} ${bar + (split - bar) * 0.55} ${c - waist - 7} ${bar} ${c - spread} ${bar - 1}`
-        + `H${c + spread}C${c + waist + 7} ${bar} ${c + waist} ${bar + (split - bar) * 0.55} ${c + waist} ${split}C${c + waist} ${y + (split - y) * 0.55} ${c + waist + 7} ${y} ${c + spread} ${y + 1}z`;
-    } else if (recoil < 1) {
-      const hd = min(7, 16 * recoil);
-      for (const [e, s] of [[y, 1], [bar, -1]]) {
-        const tip = e + (split - e) * (1 - recoil);
-        neck += `M${c - spread} ${e + s}L${c - spread} ${e}C${c - 7} ${e} ${c - hd} ${tip} ${c} ${tip}C${c + hd} ${tip} ${c + 7} ${e} ${c + spread} ${e}L${c + spread} ${e + s}z`;
-      }
-    }
-    const row = rect(0, y, W, h);
-    if (recoil < 1) { el.liftBar.innerHTML = ''; el.liftRow.innerHTML = shape(row + rect(0, 0, W, bar) + neck, 'm1'); }
-    else { el.liftBar.innerHTML = shape(rect(0, 0, W, bar), 'm0'); el.liftRow.innerHTML = shape(row, 'm1'); }
-  }
-
-  /* ---------- Layout and framing ---------- */
+  /* ---------- Layout ---------- */
   let L = null;
   function layout() {
     const vw = stage.clientWidth, vh = stage.clientHeight;
@@ -209,12 +164,10 @@
     L = { vw, vh, narrow, W, H, winW, winH, onPhone: narrow };
 
     el.macCard.hidden = narrow;
-    px(el.win, 'width', winW);
+    px(el.win, 'width', winW); px(el.win, 'height', winH - 38); px(el.shell, 'width', winW);
     px(el.cards, 'height', H);
     set(el.win, '--lead', narrow ? '72px' : '104px');
     set(el.win, '--pad', narrow ? '12px' : '16px');
-    set(el.ready, '--w', narrow ? '48px' : '60px');
-    el.ready.querySelector('.small').style.setProperty('--w', narrow ? '48px' : '60px');
     px(el.badge, 'left', W / 2); px(el.badge, 'top', 96 + sh / 2);
     if (!narrow) keyboard(cw, sh);
 
@@ -226,80 +179,60 @@
     el.touchArt.style.height = `${vis}px`;
     g.setTransform(k, 0, 0, k, 0, 0);
 
-    L.rowH = el.row.offsetHeight;
-    L.shortH = 38 + 96 + L.rowH + 14;
-
-    // Agent app.
-    const aw = narrow ? 300 : 400, ah = narrow ? 290 : 290, col = aw - 28;
-    px(el.agent, 'width', aw); px(el.agent, 'height', ah);
-    set(el.agent, '--col', `${col}px`);
+    // The agent app shares the window's width and folds to a shorter height.
+    const ah = narrow ? 340 : 320;
+    L.ah = ah;
+    px(el.agent, 'width', winW); px(el.agent, 'height', ah - 38);
     typed.forEach((s) => (s.style.display = ''));
     const field = el.typed.parentNode; field.style.minHeight = '';
     field.style.minHeight = `${field.offsetHeight}px`;
     shown = -1;
-    const c = el.composer;
-    L.aw = aw; L.ah = ah;
-    L.c = { x: c.offsetLeft, y: c.offsetTop, w: c.offsetWidth, h: c.offsetHeight };
-    // The pill keeps to the right edge, level with the field.
-    L.p = narrow ? { x: aw / 2, y: L.c.y + L.c.h + 36, flat: true } : { x: L.c.x + L.c.w + 40, y: L.c.y + L.c.h / 2, flat: false };
+    L.top = (winH - ah) / 2;
+    // The pill sits outside the window's right edge, or below it on narrow screens.
+    L.p = narrow ? { x: winW / 2, y: L.top + ah + 32, flat: true } : { x: winW + 30, y: winH / 2, flat: false };
     el.pill.firstChild.style.transform = `translate(-50%,-50%) rotate(${narrow ? 0 : -90}deg)`;
 
-    const pad = narrow ? 18 : clamp(vw * 0.07, 32, 80);
-    // Leave room for the controls that stay visible.
-    L.foot = still || (narrow && matchMedia('(hover: none)').matches) ? 36 : 0;
-    const fit = (x, y, w, h, most) => ({ x: x + w / 2, y: y + h / 2, s: min(most, (vw - 2 * pad) / w, (vh - 2 * pad - L.foot) / h) });
-    const most = narrow ? 1.6 : 2.3;
-    L.wide = fit(0, 0, winW, winH, most);
-    L.hist = fit(0, 0, winW, L.shortH, min(most, L.wide.s * (narrow ? 1.03 : 1.3)));
-    if (!narrow) L.hist.s = min(L.wide.s * 1.2, (vw - pad) / winW);
-    L.app = fit(0, 0, aw, ah, most);
-    L.app.s = min(L.app.s, L.wide.s * (narrow ? 1 : 1.05));
-    // Once the field has focus, only it and the pill stay in view.
-    L.focus = narrow ? fit(L.c.x, L.c.y, L.c.w, L.c.h + 52, min(most, L.app.s * 1.15))
-      : fit(L.c.x, L.c.y, L.c.w + 56, L.c.h, min(2.6, L.app.s * 1.4));
+    // One fixed view that holds the window and the pill.
+    const pad = narrow ? 18 : clamp(vw * 0.05, 24, 64);
+    const foot = still || (narrow && matchMedia('(hover: none)').matches) ? 36 : 0;
+    const reach = narrow ? 0 : 46, below = narrow ? max(0, L.p.y + 16 - winH) : 0;
+    const s = min(narrow ? 1.6 : 2.3, (vw - 2 * pad) / (winW + reach), (vh - 2 * pad - foot) / (winH + below));
+    // Stay centered when the margin has room for the pill.
+    const shift = max(0, (winW / 2 + reach) * s - (vw / 2 - pad));
+    tf(el.cam, `translate(${(vw / 2 - (winW / 2) * s - shift).toFixed(2)}px,${((vh - foot) / 2 - ((winH + below) / 2) * s).toFixed(2)}px) scale(${s.toFixed(4)})`);
     drawn = -1;
     el.cam.classList.add('ready');
   }
-  const blend = (a, b, x) => ({ x: mix(a.x, b.x, x), y: mix(a.y, b.y, x), s: a.s * (b.s / a.s) ** x });
-  const look = (v) => tf(el.cam, `translate(${(L.vw / 2 - v.x * v.s).toFixed(2)}px,${(L.vh / 2 - L.foot / 2 - v.y * v.s).toFixed(2)}px) scale(${v.s.toFixed(4)})`);
-
-  function point(from, to, t, a, click, until) {
-    const m = glide(seg(t, a, click - a - 0.12));
-    const press = span(t, click - 0.08, click + 0.06, 0.08, 0.14);
-    const x = mix(from[0], to[0], m), y = mix(from[1], to[1], m) + sin(m * PI) * 14;
-    op(el.cursor, seg(t, a - 0.1, 0.2) * (1 - seg(t, until, 0.25)));
-    tf(el.cursor, `translate(${(x - 4.6).toFixed(2)}px,${(y - 2.8).toFixed(2)}px) scale(${r3(1 - 0.14 * press)})`);
-  }
-
-  let shown = -1, drawn = -1, lifted = -1;
+  let shown = -1, drawn = -1;
   function render(t) {
     if (!L) return;
-    const inApp = t >= T.open - 0.1;
-    if (!inApp) { op(el.agent, 0); op(el.pill, 0); firstUse(t); } else { op(el.win, 0); agent(t); }
+    const back = t >= T.back;
+    const m = still ? (t >= T.fold ? 1 : 0) : back ? 1 - glide(seg(t, T.back, FOLD)) : glide(seg(t, T.fold, FOLD));
+    // The window folds to its new height while the agent app slides up and covers LipSync.
+    const h = mix(L.winH, L.ah, m), edge = (h - 38) * (1 - m);
+    px(el.shell, 'height', h);
+    tf(el.shell, `translateY(${r3(L.top * m)}px)`);
+    op(el.win, m < 1 ? 1 : 0);
+    op(el.agent, m > 0 ? 1 : 0);
+    tf(el.win, `translateY(${r3((L.winH - 38 - edge) * 0.35)}px)`);
+    set(el.agent, '--seam', m > 0 && m < 1 ? 0.1 : 0);
+    set(el.shell, '--seam', r3(0.08 * m));
+    op(el.conn, 1 - smooth(0, 0.5, m)); op(el.title, smooth(0.5, 1, m));
+    tf(el.agent, `translateY(${r3(edge)}px)`);
+    if (m < 1) firstUse(back ? 0 : t, t);
+    if (m > 0) agent(t); else op(el.pill, 0);
   }
-  const speaking = (t) => max(span(t, T.hold, T.release, 0.8, 1.5), span(t, T.pill, T.stop, 0.8, 1.5));
+  const speaking = (t) => max(span(t, T.hold, T.release, 0.6, 1), span(t, T.pill, T.stop, 0.6, 1));
 
-  function firstUse(t) {
-    look(still ? (t > T.land ? L.hist : L.wide) : blend(L.wide, L.hist, glide(seg(t, T.land + 0.05, 0.7))));
-
-    const enter = still ? 1 : out(seg(t, 0, 0.3)), gone = out(seg(t, T.close + 0.06, 0.24));
-    const shrink = glide(seg(t, T.land + 0.05, 0.7));
-    const h = mix(L.winH, L.shortH, shrink);
-    px(el.win, 'height', h);
-    op(el.win, enter * (1 - gone));
-    set(el.win, 'transformOrigin', `${L.winW / 2}px ${h / 2}px`);
-    tf(el.win, `scale(${r3(mix(0.97, 1, enter) * mix(1, 0.94, gone))})`);
-    set(el.closer, '--x', t > T.close - 0.2 ? 1 : 0);
-
-    const on = out(seg(t, T.hold, 0.3)), won = out(seg(t, T.won, 0.3)), landed = t >= T.land;
+  function firstUse(t, clock) {
+    const on = out(seg(t, T.hold, 0.3)), won = out(seg(t, T.won, 0.3));
     const reading = on * (1 - won);
 
     // Status box
-    op(el.fill, landed ? out(seg(t, T.land + LIFT * 0.75, 0.15)) : 1 - inout(seg(t, T.hold, 0.25)));
-    op(el.fillOn, landed ? 0 : inout(seg(t, T.hold, 0.25)));
+    op(el.fill, 1 - inout(seg(t, T.hold, 0.25)));
+    op(el.fillOn, inout(seg(t, T.hold, 0.25)));
     op(el.invite, 1 - seg(t, T.hold, 0.12));
-    op(el.live, landed ? 0 : out(seg(t, T.hold + 0.08, 0.22)));
-    op(el.ready, out(seg(t, T.land + LIFT * 0.72, 0.15)));
+    op(el.live, out(seg(t, T.hold + 0.08, 0.22)));
     op(el.hinting, 1 - seg(t, first[0].at, 0.1));
     first.forEach((c, i) => op(draft[i], out(seg(t, c.at, 0.14))));
     const dec = inout(seg(t, T.release, 0.2));
@@ -312,20 +245,14 @@
     if (t > T.release && t < T.won + 0.2) tf(el.spin, `rotate(${Math.floor(t * 12) * 45}deg)`);
 
     // Cards
-    const away = out(seg(t, T.land, 0.22));
-    op(el.cards, (1 - away) * mix(1, L.narrow || still ? 0.2 : 0.45, won));
+    op(el.cards, mix(1, L.narrow || still ? 0.2 : 0.45, won));
     set(el.cards, 'filter', won > 0 && !still ? `blur(${r3(5 * won)}px)` : 'none');
-    op(el.badge, 1 - away);
     const [held, other] = L.onPhone ? [el.phoneCard, null] : [el.macCard, el.phoneCard];
-    [el.macCard, el.phoneCard].forEach((c, i) => {
-      const e = still ? 1 : out(seg(t, 0.05 + i * 0.08, 0.4));
-      op(c, e * (c === other ? mix(1, 0.4, reading) : 1));
-      tf(c, `translateY(${r3((1 - e) * 10)}px)`);
-    });
+    if (other) op(other, mix(1, 0.4, reading));
     set(held, '--lit', r3(reading));
-    const choice = (still ? 1 : out(seg(t, 0.2, 0.35))) * (1 - out(seg(t, T.hold, 0.15)));
+    const choice = 1 - out(seg(t, T.hold, 0.15));
     op(el.or, L.narrow ? 0 : choice);
-    tf(el.or, `scale(${r3(mix(0.7, 1, 1 - out(seg(t, T.hold, 0.15))))})`);
+    tf(el.or, `scale(${r3(mix(0.7, 1, choice))})`);
 
     op(el.won, out(seg(t, T.won, 0.15)));
     tf(el.won.firstChild, `scale(${r3(still ? 1 : mix(0.667, 1, spring(t - T.won, 0.4, 0.68)))})`);
@@ -333,59 +260,26 @@
     const lab = still ? 1 : out(seg(t, T.won + 0.15, 0.3));
     op(el.wonLabel, lab); tf(el.wonLabel, `translateY(${r3((1 - lab) * 6)}px)`);
 
-    if (t < T.land + 0.3) {
-      keys.forEach((k, i) => {
-        if (L.narrow) return;
-        const d = clamp(spring(t - T.hold, 0.16, 0.9) - spring(t - T.release, 0.3, 0.8), -0.05, 1);
-        const inset = still ? 0 : max(1.5, k.u * 0.05) * d;
-        tf(k.n, `translateY(${r3(still ? 0 : max(1, k.u * 0.03) * d)}px) scale(${r3(1 - inset / k.w)},${r3(1 - inset / k.h)})`);
-        set(k.lit, 'opacity', r3(clamp(d)));
-      });
-      const level = L.onPhone ? span(t, T.hold, T.release, 0.4, 0.5) : 0;
-      const tick = still ? 0 : Math.floor(t * 30);
-      if (tick !== drawn || still) { drawn = tick; drawTouch(still ? 2 : 2 + t * 0.7, level); }
-    }
-
-    // History
-    const p = inout(seg(t, T.land, LIFT));
-    op(el.row, landed ? 1 : 0);
-    tf(el.row, `translateY(${r3(96 * (still ? 1 : p))}px)`);
-    op(el.savedAt, still ? 1 : out(seg(t, T.land + LIFT, 0.24)));
-    const lifting = landed && !still && t < T.land + LIFT + 0.6;
-    op(el.lift, lifting ? 1 : 0);
-    if (lifting) {
-      if (p !== lifted) { lifted = p; drawLift(p); }
-      op(el.liftBar, 1 - clamp((p - 0.92) / 0.08));
-      op(el.liftRow, 1 - out(seg(t, T.land + LIFT, 0.6)));
-    }
-
-    if (!still && t > T.aim - 0.2) point([L.winW * 0.42, 38 + 96 + L.rowH + 30], [20, 19], t, T.aim, T.close, T.close + 0.05);
-    else op(el.cursor, 0);
+    keys.forEach((k, i) => {
+      if (L.narrow) return;
+      const d = clamp(spring(t - T.hold, 0.16, 0.9) - spring(t - T.release, 0.3, 0.8), -0.05, 1);
+      const inset = still ? 0 : max(1.5, k.u * 0.05) * d;
+      tf(k.n, `translateY(${r3(still ? 0 : max(1, k.u * 0.03) * d)}px) scale(${r3(1 - inset / k.w)},${r3(1 - inset / k.h)})`);
+      set(k.lit, 'opacity', r3(clamp(d)));
+    });
+    const level = L.onPhone ? span(t, T.hold, T.release, 0.4, 0.5) : 0;
+    const tick = still ? 0 : Math.floor(clock * 30);
+    if (tick !== drawn || still) { drawn = tick; drawTouch(still ? 2 : 2 + clock * 0.7, level); }
   }
 
   function agent(t) {
-    const v = still ? L.focus : blend(L.app, L.focus, glide(seg(t, T.click + 0.05, 0.8)));
-    look(v);
-    // A plain rise from below the frame.
-    const rise = still ? 1 : out(seg(t, T.open, 0.55));
-    const below = (L.vh / 2) / v.s + L.app.y + 20;
-    tf(el.agent, `translateY(${r3((1 - rise) * below)}px)`);
-    op(el.agent, 1 - inout(seg(t, T.leave, 0.35)));
-    const alone = still ? 1 : inout(seg(t, T.click + 0.1, 0.5));
-    op(el.chat, 1 - alone * 1.3); op(el.bar, 1 - alone * 1.3); op(el.shell, 1 - alone);
-    set(el.composer, '--float', r3(0.3 * alone));
-
-    const { c } = L;
-    if (still) op(el.cursor, 0);
-    else point([c.x + c.w * 0.8, c.y + c.h + 60], [c.x + c.w * 0.55, c.y + 34], t, T.reach, T.click, T.pill - 0.1);
-
-    op(el.ring, out(seg(t, T.click, 0.15)));
+    op(el.ring, still ? 1 : out(seg(t, T.fold + FOLD - 0.1, 0.2)));
     let n = 0; while (n < prompt.length && t >= prompt[n].at) n++;
     if (n !== shown) { shown = n; typed.forEach((s, i) => (s.style.display = i < n ? '' : 'none')); }
     op(el.ghost, n ? 0 : 1);
     op(el.send, mix(0.2, 1, out(seg(t, prompt[0].at, 0.2))));
-    const since = t - (n ? prompt[n - 1].at : T.click);
-    op(el.caret, t >= T.click && (still || since % 1.06 < 0.56) ? 1 : 0);
+    const since = t - (n ? prompt[n - 1].at : T.fold + FOLD);
+    op(el.caret, t >= T.fold + FOLD - 0.1 && (still || since % 1.06 < 0.56) ? 1 : 0);
 
     // The pill slides out of its edge and unfolds along it.
     const o = still ? 1 : max(0, spring(t - T.pill, 0.42, 0.78) - spring(t - T.hide, 0.3, 1));
@@ -403,8 +297,7 @@
 
   let still = false;
   window.Story = {
-    T, render, speaking,
-    layout() { lifted = -1; layout(); },
+    T, render, speaking, layout,
     still(on) { still = on; },
     frames: [T.release - 0.05, T.stop - 0.05],
   };

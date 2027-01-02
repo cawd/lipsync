@@ -78,9 +78,9 @@
   const gl = window.createLight(canvas);
   if (!gl) canvas.classList.add('no-gl');
   const light = { uTime: 8, uLive: 0 };
-  // ?t=12 holds one moment of the demo.
+  // ?t=5 holds one moment of the demo.
   const held = params.has('t') ? Number(params.get('t')) || 0 : null;
-  let t = held ?? 0.3, still = false, paused = false, visible = true, raf = 0, last = 0, lit = 0, chosen = 0;
+  let t = held ?? 0, still = false, paused = false, visible = true, raf = 0, last = 0, lit = 0, chosen = 0;
 
   const drawLight = () => { if (gl) { light.uLive = still ? 0 : Story.speaking(t); gl.draw(light); } };
   const draw = () => { Story.render(t); drawLight(); };
@@ -110,7 +110,7 @@
     still = motion.matches || params.has('still');
     Story.still(still);
     pick.hidden = !still; pause.hidden = still || held !== null;
-    if (still) choose(chosen); else if (held === null) t = 0.3;
+    if (still) choose(chosen); else if (held === null) t = 0;
     layout(); sync();
   }
   pick.onclick = (e) => { const b = e.target.closest('button'); if (b) choose(+b.dataset.at); };
