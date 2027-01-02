@@ -83,24 +83,45 @@ import Foundation
                 precondition(f.visible.maxY > KeyboardMap.rows && f.visible.maxY < KeyboardMap.rows + 4)
             }
         }
-        let phone = SilverPhone(width: 300)
-        precondition(abs(phone.glass.width - 274.8) < 0.01 && abs(phone.height - 622.59) < 0.01)
-        precondition(phone.buttons.count == 7)
-        for button in phone.buttons {
+        // At true size the screen is 402 by 874 points.
+        let phone = SilverPhone(width: 433.88)
+        func near(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) < 0.1 }
+        precondition(near(phone.glass.width, 402) && near(phone.glass.height, 874) && near(phone.height, 905.87))
+        precondition(near(phone.rim, 7.25) && near(phone.inset, 15.94))
+        precondition(near(phone.radius, 78.35) && near(phone.bezelRadius, 72.47) && near(phone.glassRadius, 65.42))
+        precondition(near(phone.island.midX, phone.glass.width / 2) && near(phone.island.minY, 13.98))
+        precondition(near(phone.island.width, 125.36) && near(phone.island.height, 36.66))
+        precondition(near(SilverPhone.contentTop * phone.width, phone.inset + phone.clearance))
+        // The corner curve passes 3.8 mm in on the diagonal.
+        let outline = phone.outline(in: CGRect(x: 0, y: 0, width: phone.width, height: phone.height), inset: 0)
+        let diagonal = 3.8 * phone.millimeter
+        precondition(!outline.contains(CGPoint(x: diagonal - 1, y: diagonal - 1)))
+        precondition(outline.contains(CGPoint(x: diagonal + 1, y: diagonal + 1)))
+        precondition(outline.contains(CGPoint(x: phone.width - diagonal - 1, y: phone.height - diagonal - 1)))
+        precondition(phone.buttons.map(\.left) == [true, true, true, false])
+        for (button, (top, length)) in zip(phone.buttons, [(186.17, 41.67), (258.64, 67.63), (344.39, 67.63), (281.89, 106.89)]) {
             let f = button.frame
+            precondition(near(f.minY, top) && near(f.height, length))
             // Every button peeks out from behind the body.
-            precondition(f.minX < 0 ? f.maxX > 0 : f.maxX > 300 && f.minX < 300)
-            precondition(f.minY > phone.radius && f.maxY < phone.height - phone.radius)
+            precondition(button.left ? near(f.minX, -2.72) && f.maxX > 0 : near(f.maxX, phone.width + 2.72) && f.minX < phone.width)
+            precondition(f.minY > phone.cornerExtent(inset: 0) && f.maxY < phone.height - phone.cornerExtent(inset: 0))
         }
-        precondition(abs(phone.island.midX - phone.glass.width / 2) < 0.01)
-        precondition(abs(phone.glassRadius - 41.4) < 0.1 && abs(phone.bezelRadius - 48.6) < 0.01)
-        precondition(abs(SilverPhone.contentTop * 300 - phone.inset - phone.clearance) < 0.01)
+        // Camera Control is flush with the body.
+        let camera = phone.cameraControl
+        precondition(near(camera.maxX, phone.width) && camera.width <= phone.rim)
+        precondition(near(camera.minY, 542.58) && near(camera.height, 103.26))
         // The status box's small iPhone keeps a visible rim and buttons.
-        let small = SilverPhone(width: 48)
-        precondition(small.rim >= 1.25 && small.inset > small.rim && small.buttons[0].frame.minX <= -1)
+        for width: CGFloat in [48, 60] {
+            let small = SilverPhone(width: width)
+            precondition(small.rim >= 1.25 && small.inset - small.rim >= 1.25 && small.buttons[0].frame.minX <= -0.9)
+            precondition(small.buttons[0].frame.minY > small.cornerExtent(inset: 0))
+        }
+        // Install codes sit on phones with true proportions.
+        precondition(SilverPhone(width: 110).detail == 1)
         // Folding ends as a bare square.
         let tile = SilverPhone(width: 112, tile: 1)
         precondition(tile.inset == 0 && abs(tile.height - 112) < 0.01 && abs(tile.glassRadius - tile.radius) < 0.01)
+        precondition(tile.protrusion == 0 && tile.cornerExtent(inset: 0) < 56)
         precondition(SilverPhone(width: 112, tile: 0.5).height < SilverPhone(width: 112).height)
 
         print("First use checks passed")

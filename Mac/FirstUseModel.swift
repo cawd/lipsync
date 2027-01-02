@@ -109,12 +109,20 @@ struct FirstUseMetrics: Equatable {
     }
 }
 
-/// The silver iPhone 17 Pro drawn on the website (`.phone` in site/style.css).
+/// The silver iPhone 17 Pro, front view. Measurements are in millimeters
+/// from Apple's published dimensional drawings.
 struct SilverPhone: Equatable {
     struct Button: Equatable {
-        enum Finish { case left, volume, right, camera }
         let frame: CGRect
-        let finish: Finish
+        let left: Bool
+    }
+
+    private enum MM {
+        static let width: CGFloat = 71.85, height: CGFloat = 150.01
+        static let rim: CGFloat = 1.2, inset: CGFloat = 2.64, protrusion: CGFloat = 0.45
+        static let island = CGSize(width: 20.76, height: 6.07)
+        /// Gap between the top of the screen and the island.
+        static let islandTop: CGFloat = 7.99 - 2.64 - 6.07 / 2
     }
 
     /// Outer width of the body.
@@ -126,45 +134,108 @@ struct SilverPhone: Equatable {
     var presence: CGFloat { 1 - min(1, max(0, tile)) }
 
     /// Height over width of the whole iPhone.
-    static let aspect: CGFloat = (1 - 2 * 0.042) / 0.46 + 2 * 0.042
+    static let aspect: CGFloat = MM.height / MM.width
 
-    // Small drawings keep a little extra metal and bezel so they still read.
-    var rim: CGFloat { max(1.25, width * 0.016) * presence }
-    var inset: CGFloat { max(3, width * 0.042) * presence }
+    /// Points per millimeter.
+    var millimeter: CGFloat { width / MM.width }
+
+    /// 1 for a phone large enough to show true proportions and fine detail.
+    /// Small drawings ease toward a thicker rim, bezel and buttons.
+    var detail: CGFloat {
+        let t = min(1, max(0, (width - 60) / 50))
+        return t * t * (3 - 2 * t)
+    }
+    private func blend(_ small: CGFloat, _ full: CGFloat) -> CGFloat { (small + (full - small) * detail) * millimeter }
+
+    var rim: CGFloat { max(1.25, blend(2.1, MM.rim)) * presence }
+    var inset: CGFloat { max(2.75, blend(4.3, MM.inset)) * presence }
     var height: CGFloat {
         // Fold the height early so the lower edge clears the stage.
         let rest = presence
         return width * (Self.aspect - (Self.aspect - 1) * (1 - rest * rest * rest * rest))
     }
     var glass: CGSize { CGSize(width: width - 2 * inset, height: height - 2 * inset) }
-    var radius: CGFloat { width * (0.178 + 0.052 * (1 - presence)) }
-    var bezelRadius: CGFloat { max(0, radius - rim) }
-    var glassRadius: CGFloat { max(1, radius - inset * 0.952) }
+
+    /// Points per millimeter of the corner curve, which grows as the phone folds.
+    private var cornerScale: CGFloat { millimeter * (1 + (0.23 * MM.width / Self.cornerRadius - 1) * (1 - presence)) }
+    /// The circular radius that meets the corner curve on the diagonal.
+    private static let cornerRadius: CGFloat = 3.8 / (1 - 0.5.squareRoot())
+    /// Inner outlines scale the corner about this point to stay concentric.
+    private static let cornerCenter: CGFloat = 16
+
+    var radius: CGFloat { Self.cornerRadius * cornerScale }
+    var bezelRadius: CGFloat { radius(inset: rim) }
+    var glassRadius: CGFloat { radius(inset: inset) }
+    private func radius(inset d: CGFloat) -> CGFloat {
+        max(0, radius * (1 - d / (Self.cornerCenter * cornerScale)))
+    }
+
+    /// How far along each edge the corner curve of an outline inset by `d` starts.
+    func cornerExtent(inset d: CGFloat) -> CGFloat { Self.corner[0].x * cornerUnit(inset: d) }
+    private func cornerUnit(inset d: CGFloat) -> CGFloat {
+        max(0, cornerScale - d / Self.cornerCenter)
+    }
+
+    /// Half of a corner, from the top edge to the diagonal, as a cubic curve.
+    private static let corner = [CGPoint(x: 19.43, y: 0), CGPoint(x: 11.7257, y: 0),
+                                 CGPoint(x: 7.5998, y: 0.0002), CGPoint(x: 3.8, y: 3.8)]
+
+    /// The outline of the body inset by `d`, filling `rect`.
+    func outline(in rect: CGRect, inset d: CGFloat) -> CGPath {
+        let unit = min(cornerUnit(inset: d), max(0, min(rect.width, rect.height)) / 2 / Self.corner[0].x)
+        let half = Self.corner.map { CGPoint(x: $0.x * unit, y: $0.y * unit) }
+        let curve = half + half.dropLast().reversed().map { CGPoint(x: $0.y, y: $0.x) }
+        let path = CGMutablePath()
+        // Clockwise from the top right corner.
+        let corners = [(rect.maxX, rect.minY, -1.0, 1.0), (rect.maxX, rect.maxY, -1.0, -1.0),
+                       (rect.minX, rect.maxY, 1.0, -1.0), (rect.minX, rect.minY, 1.0, 1.0)]
+        for (index, (x, y, sx, sy)) in corners.enumerated() {
+            let points = curve.map { CGPoint(x: x + sx * $0.x, y: y + sy * $0.y) }
+            let p = index.isMultiple(of: 2) ? points : points.reversed()
+            if index == 0 { path.move(to: p[0]) } else { path.addLine(to: p[0]) }
+            path.addCurve(to: p[3], control1: p[1], control2: p[2])
+            path.addCurve(to: p[6], control1: p[4], control2: p[5])
+        }
+        path.closeSubpath()
+        return path
+    }
+
     /// In the coordinates of the glass.
     var island: CGRect {
-        let w = width * (1 - 2 * 0.042), h = w / 0.46
-        return CGRect(x: glass.width / 2 - w * 0.155, y: h * 0.0135, width: w * 0.31, height: h * 0.042)
+        let w = MM.island.width * millimeter
+        return CGRect(x: (glass.width - w) / 2, y: MM.islandTop * millimeter,
+                      width: w, height: MM.island.height * millimeter)
     }
     /// Where content can start below the island, measured inside the glass.
     var clearance: CGFloat { island.maxY * presence }
     /// The same per point of width, measured from the top of the body.
-    static let contentTop: CGFloat = 0.042 + (1 - 2 * 0.042) / 0.46 * (0.0135 + 0.042)
-    /// One CSS pixel on the website, where the phone is about 290 wide.
+    static let contentTop: CGFloat = (MM.inset + MM.islandTop + MM.island.height) / MM.width
+    /// One unit of the drop shadow, where the phone is about 290 wide.
     var pixel: CGFloat { width / 290 }
 
-    /// Action and volume on the left, side button and Camera Control on the right.
+    private func span(_ center: CGFloat, _ length: CGFloat) -> (y: CGFloat, height: CGFloat) {
+        ((center - length / 2) * millimeter, length * millimeter)
+    }
+
+    /// How far the buttons stand out from the body.
+    var protrusion: CGFloat { max(0.9, blend(1.1, MM.protrusion)) * presence }
+
+    /// Action and volume on the left, the side button on the right.
+    /// Each reaches a little way under the rim.
     var buttons: [Button] {
-        let full = width * Self.aspect
-        let out = max(1, width * 0.009) * presence
-        let thick = out + max(rim * 0.4, width * 0.005)
-        let action = CGRect(x: -out, y: full * 0.17, width: thick, height: full * 0.042)
-        let side = CGRect(x: width + out - thick, y: full * 0.26, width: thick, height: full * 0.115)
-        var camera = side.offsetBy(dx: -out * 0.44, dy: width * 0.62)
-        camera.size.height *= 0.62
-        // Each volume button is two overlapping copies of the Action button.
-        let volume = [0.17, 0.23, 0.36, 0.42].map { Button(frame: action.offsetBy(dx: 0, dy: width * $0), finish: .volume) }
-        return volume + [Button(frame: action, finish: .left), Button(frame: side, finish: .right),
-                         Button(frame: camera, finish: .camera)]
+        let out = protrusion, thick = out + blend(0.6, 0.3) * presence
+        func button(_ left: Bool, _ center: CGFloat, _ length: CGFloat) -> Button {
+            let (y, h) = span(center, length)
+            return Button(frame: CGRect(x: left ? -out : width + out - thick, y: y, width: thick, height: h), left: left)
+        }
+        return [button(true, 34.28, 6.9), button(true, 48.43, 11.2), button(true, 62.63, 11.2),
+                button(false, 55.53, 17.7)]
+    }
+
+    /// Camera Control sits flush with the body, so only a seam shows on the rim.
+    var cameraControl: CGRect {
+        let (y, h) = span(98.40, 17.1), seam = rim * 0.35
+        return CGRect(x: width - seam, y: y, width: seam, height: h)
     }
 }
 
