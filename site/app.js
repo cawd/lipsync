@@ -122,7 +122,8 @@
   };
   if (held !== null) window.seekStory = (at, clock) => { t = at; if (clock !== undefined) light.uTime = clock; draw(); };
   motion.addEventListener('change', mode);
-  new ResizeObserver(layout).observe(stage);
+  const sized = new ResizeObserver(layout);
+  sized.observe(stage); sized.observe($('.intro'));
   new IntersectionObserver(([e]) => { visible = e.isIntersecting; sync(); }).observe(stage);
   document.addEventListener('visibilitychange', sync);
   document.fonts?.ready.then(layout);

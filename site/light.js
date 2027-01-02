@@ -70,24 +70,22 @@ void main(){
   float t = uTime;
   vec2 cool = vec2(0.);
 
-  // The page's own color, with a pale wash that gathers behind the scene.
-  vec3 PAGE = vec3(.965,.965,.976);
-  vec3 col = PAGE;
-  float wash = smoothstep(.15,.75,uv.x)*.9 + glow(uv, vec2(.35,.1), vec2(.5,.5))*.6;
-  wash = clamp(wash,0.,1.);
-  col = mix(col, vec3(.88,.89,1.), wash*.8);
-  col = mix(col, vec3(.70,.64,1.), glow(uv, vec2(.88+.02*sin(t*.3), .08), vec2(.4,.5))*.8);
-  col = mix(col, vec3(.60,.73,1.), glow(uv, vec2(.7, .7+.02*cos(t*.27)), vec2(.28,.4))*.55);
-  col = mix(col, vec3(1.,.76,.72), glow(uv, vec2(.98, .9), vec2(.25,.3))*.7);
-  col = mix(col, vec3(.82,.82,1.), glow(uv, vec2(.12, .08), vec2(.35,.4))*.6);
+  // One continuous wash behind every card: periwinkle above, iris to the right, a warm low corner.
+  vec3 col = mix(vec3(.80,.83,1.), vec3(.86,.88,1.), smoothstep(0.,.8,uv.y));
+  col = mix(col, vec3(.74,.70,1.), glow(uv, vec2(.2+.02*sin(t*.3), .05), vec2(.45,.5))*.75);
+  col = mix(col, vec3(.66,.60,1.), glow(uv, vec2(.86, .12+.02*cos(t*.27)), vec2(.4,.55))*.85);
+  col = mix(col, vec3(.62,.75,1.), glow(uv, vec2(.55+.02*sin(t*.25), .62), vec2(.35,.4))*.7);
+  col = mix(col, vec3(.93,.72,.92), glow(uv, vec2(.9, .7), vec2(.3,.35))*.7);
+  col = mix(col, vec3(1.,.72,.66), glow(uv, vec2(.98, 1.), vec2(.32,.36))*.85);
+  col = mix(col, vec3(1.,.80,.80), glow(uv, vec2(.05, 1.), vec2(.3,.35))*.6);
 
   vec3 A = col;
   float k = S/1000.;
   vec2 q = p/k;
   vec2 R = uRes/k;
-  silk(A,q,vec2(R.x*.62,R.y*.95), .25, 420., vec2(500.,900.), 5.6, vec3(.75,.8,1.), mix(BLUE,ICE,.45), PEARL, .55,.35,cool);
-  silk(A,q,vec2(R.x*.98,R.y*.55), .2, 380., vec2(700.,800.), 2.2, vec3(.8,.78,1.), mix(IRIS,vec3(.8,.78,1.),.45), PEARL, .6,.35,cool);
-  col = mix(col, A, (.75+.1*uLive)*wash);
+  silk(A,q,vec2(R.x*.62,R.y*.95), .25, 420., vec2(500.,900.), 5.6, vec3(.75,.8,1.), mix(BLUE,ICE,.45), PEARL, .5,.35,cool);
+  silk(A,q,vec2(R.x*.98,R.y*.55), .2, 380., vec2(700.,800.), 2.2, vec3(.8,.78,1.), mix(IRIS,vec3(.8,.78,1.),.45), PEARL, .55,.35,cool);
+  col = mix(col, A, .6+.12*uLive);
 
   col += (hash(frag)-0.5)*uGrain;
   gl_FragColor = vec4(col,1.);
