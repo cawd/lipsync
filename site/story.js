@@ -21,12 +21,12 @@
     return bz(0.03, 1, (lo + hi) / 2);
   };
 
-  const PROMPT = 'Add tests for the checkout flow';
+  const PROMPT = 'Add tests for the checkout flow before merging';
   const HISTORY = [
     ['Why is the build failing on main?', '9:32 AM'],
-    ['Move the review to Thursday', '9:14 AM'],
-    ['Rename this helper and its callers', '8:57 AM'],
-    ['Looks good to me, ship it.', '8:40 AM'],
+    ['Can we move the design review to Thursday?', '9:14 AM'],
+    ['Rename this helper and update every caller', '8:57 AM'],
+    ['That sounds great, let’s go with the second option.', '8:40 AM'],
   ];
   const FADE = [1, 0.8, 0.55, 0.3, 0];
   // Words arrive in small, uneven bursts that fill the given span.
@@ -39,7 +39,7 @@
   // Each word shows on the iPhone first and reaches the Mac a moment later.
   const LAG = 0.35, LIFT = 0.55, DROP = 96;
   const T = { hold: 0.9, release: 4.3, land: 5.0, back: 8.9, end: 10 };
-  const draft = cues(PROMPT, T.hold + 0.45, 2.2);
+  const draft = cues(PROMPT, T.hold + 0.45, 2.4);
 
   const el = {};
   for (const n of document.querySelectorAll('#scene [id]')) el[n.id.replace(/-(\w)/g, (_, c) => c.toUpperCase())] = n;
@@ -106,7 +106,7 @@
     const vw = stage.clientWidth, vh = stage.clientHeight;
     if (!vw || !vh) return;
     const narrow = !matchMedia('(min-width: 1000px)').matches;
-    const W = narrow ? 340 : 384;
+    const W = narrow ? 340 : 480;
     el.desk.classList.toggle('bare', narrow);
     px(el.desk, 'width', W);
     const H = el.desk.offsetHeight;
@@ -120,9 +120,9 @@
     } else {
       const room = vh - (still ? 44 : 0);
       // The middle column always stays wider than the iPhone's.
-      ph = min(room * 0.96, (vw * 0.35 * PH) / PW);
-      const pw = (PW * ph) / PH, gap = clamp(vw * 0.07, 44, 100);
-      const z = min((vw - pw - gap) / W, 1.9, room / H);
+      ph = min(room * 0.96, (vw * 0.29 * PH) / PW);
+      const pw = (PW * ph) / PH, gap = clamp(vw * 0.045, 32, 64);
+      const z = min((vw - pw - gap) / W, 2.2, room / H);
       x = vw - pw; y = (room - ph) / 2;
       const top = (room - H * z) / 2 + 12 * z;
       place(el.desk, 0, top, z);
@@ -168,7 +168,7 @@
       if (u > 0 && u < 1) { at = u; beat = sin(u * Math.PI); }
     }
     op(el.pulse, still ? 0 : beat);
-    tf(el.pulse, `translateX(${r3(max(0, L.wire - 36) * (1 - at))}px)`);
+    tf(el.pulse, `translateX(${r3(max(0, L.wire - 28) * (1 - at))}px)`);
 
     // Mac: the same draft fills the status box, then drops into History.
     const landed = t >= T.land;
