@@ -17,8 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = "Config/platforms.json"
 OWNERS = ("desktop", "ios", "shared", "none")
 # Workflows whose `paths:` filters follow the manifest.
-WATCHERS = {".github/workflows/release.yml": "desktop",
-            ".github/workflows/ota.yml": "ios"}
+WATCHERS = {".github/workflows/ota.yml": "ios"}
 FILTER = re.compile(r"( *)# paths: begin.*?\n.*? *# paths: end\n", re.S)
 
 
