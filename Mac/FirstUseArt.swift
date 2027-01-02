@@ -173,10 +173,12 @@ struct TouchArt: View {
         let palette = SetupPalette(scheme, contrast)
         let (w, top) = metrics.phone
         ZStack {
-            PhoneArt(pose: PhonePose(width: w, x: metrics.stage.width / 2, top: top),
-                     stage: metrics.stage.height, tone: .calm) { w, visible in
-                screen(width: w, visible: visible, dark: palette.dark)
+            let phone = SilverPhone(width: w)
+            SilverPhoneFrame(phone: phone, palette: palette) {
+                screen(phone, visible: max(0, min(phone.glass.height, metrics.stage.height - top - phone.inset)),
+                       dark: palette.dark)
             }
+            .position(x: metrics.stage.width / 2, y: top + phone.height / 2)
         }
         .frame(width: metrics.stage.width, height: metrics.stage.height)
         .task(id: moving) {
@@ -189,9 +191,8 @@ struct TouchArt: View {
         .accessibilityHidden(true)
     }
 
-    private func screen(width w: CGFloat, visible: CGFloat, dark: Bool) -> some View {
-        let inner = w - 2 * max(2.5, min(6, w * 0.028))
-        let full = CGSize(width: inner, height: w * 2.1)
+    private func screen(_ phone: SilverPhone, visible: CGFloat, dark: Bool) -> some View {
+        let w = phone.width, full = phone.glass, inner = full.width
         let touch = CGPoint(x: inner / 2, y: visible * 0.7)
         let wave = inner * 0.7
         return ZStack(alignment: .topLeading) {

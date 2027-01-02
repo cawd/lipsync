@@ -173,7 +173,8 @@ private struct StatusKey: View {
     }
 }
 
-/// The live transcript. It grows with its text up to `limit`, then scrolls.
+/// The live transcript. It fills the box from the top, grows with its
+/// text up to `limit`, and only then scrolls.
 struct DraftText: View {
     let transcript: String
     let limit: CGFloat
@@ -181,7 +182,7 @@ struct DraftText: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var measured: CGFloat = 0
     @State private var width: CGFloat = 0
-    @State private var position = ScrollPosition(edge: .bottom)
+    @State private var position = ScrollPosition()
 
     var body: some View {
         let bytes = StatusBoxLayout.bytes(width: width, limit: limit)
@@ -189,6 +190,7 @@ struct DraftText: View {
         // Crossfading a long draft costs more than a frame.
         let fade = !reduceMotion && text.utf8.count <= 400
         let height = StatusBoxLayout.text(measuring: measured, limit: limit)
+        let scrolls = StatusBoxLayout.scrolls(measuring: measured, limit: limit)
         ScrollView {
             Text(verbatim: text)
                 .font(DesktopStyle.phrase)
@@ -199,6 +201,7 @@ struct DraftText: View {
                 .accessibilityLabel("Live preview")
                 .accessibilityValue(text)
                 .accessibilityHidden(text.isEmpty)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
                     width = size.width
@@ -207,18 +210,32 @@ struct DraftText: View {
                         measured = size.height
                     }
                 }
+                // Room for the scroller beside the text.
+                .padding(.trailing, DesktopStyle.actionMargin)
         }
         .scrollPosition($position)
         .defaultScrollAnchor(.top, for: .initialOffset)
-        .defaultScrollAnchor(measured > limit ? .bottom : .top, for: .sizeChanges)
-        .defaultScrollAnchor(.center, for: .alignment)
-        .onChange(of: measured) {
-            if measured > limit { position.scrollTo(edge: .bottom) }
+        .defaultScrollAnchor(scrolls ? .bottom : .top, for: .sizeChanges)
+        .defaultScrollAnchor(.top, for: .alignment)
+        .onChange(of: scrolls ? measured - height : 0) { _, overflow in
+            position.scrollTo(y: max(0, overflow))
         }
         .scrollBounceBehavior(.basedOnSize)
         // The scroller would flash while the box catches up with new lines.
-        .scrollIndicators(measured > limit ? .automatic : .never)
+        .scrollIndicators(scrolls ? .automatic : .never)
+        .scrollClipDisabled(!scrolls)
         .frame(height: height)
+        // A new line may reach into the padding while the box grows to fit it.
+        .mask {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .white], startPoint: .top, endPoint: .bottom)
+                    .frame(height: scrolls ? 8 : 0)
+                Rectangle()
+            }
+            .padding(.horizontal, scrolls ? 0 : -4)
+            .padding(.bottom, scrolls ? 0 : -(StatusBoxLayout.padding - 2))
+        }
+        .padding(.trailing, -DesktopStyle.actionMargin)
         .onChange(of: height, initial: true) { memory.height = StatusBoxLayout.box(text: height) }
     }
 }
