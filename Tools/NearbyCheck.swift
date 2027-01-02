@@ -113,6 +113,24 @@ import Synchronization
             return viewer.compactMotion != nil && viewer.frame.vertices.isEmpty
         }
         print("Two-sided approval, saved pairing, compact tracking and on-demand mesh passed")
+        // Bursty Wi-Fi holds tracking back for half a second at a time.
+        for n in 0..<2 {
+            try await Task.sleep(for: .milliseconds(600))
+            precondition(viewer.tracked && session.canStart, "A short gap in tracking dropped the face")
+            phone.send(face(1.3 + 0.1 * Double(n)))
+        }
+        phone.send(.absent(at: 1.5))
+        let lost = ContinuousClock.now
+        try await wait { !viewer.tracked && !session.canStart }
+        precondition(lost.duration(to: .now) < .seconds(1), "A reported loss was delayed")
+        phone.send(face(1.6))
+        try await wait { session.canStart }
+        let silent = ContinuousClock.now
+        try await wait { !viewer.tracked && !session.canStart }
+        precondition(silent.duration(to: .now) > .seconds(1))
+        phone.send(face(1.7))
+        try await wait { session.canStart }
+        print("Tracking rides out Wi-Fi gaps and still ends on loss or silence")
         precondition(phone.startReading())
         try await wait { phone.visualRequest() != nil }
         let token = phone.visualRequest()!

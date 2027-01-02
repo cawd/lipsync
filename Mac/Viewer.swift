@@ -379,7 +379,7 @@ final class Viewer {
     private func apply(_ message: ReadingMessage, arrival: ContinuousClock.Instant) throws {
         switch message {
         case let .tracking(_, generation, activity, opening, lateral):
-            guard arrival.duration(to: .now) < .milliseconds(250) else { return clearFace() }
+            guard arrival.duration(to: .now) < trackingTimeout else { return clearFace() }
             lastArrival = arrival
             if frame.isTracked { frame = .absent(at: 0) }
             compactMotion = .init(activity: Double(activity), opening: opening, lateral: lateral)
@@ -426,7 +426,7 @@ final class Viewer {
             }
         case .frame(let next, let arrival):
             if link != .connected { link = .connected }
-            guard arrival.duration(to: .now) < .milliseconds(250) else {
+            guard arrival.duration(to: .now) < trackingTimeout else {
                 if tracked { clearFace() }
                 return
             }
@@ -437,6 +437,14 @@ final class Viewer {
             output?.submit(next)
             if next.isTracked != tracked { setTracked(next.isTracked) }
         }
+    }
+
+    /// Silence after which a face counts as gone. The phone reports a lost
+    /// face itself, so this only catches a stalled stream. Peer-to-peer Wi-Fi
+    /// delivers in bursts about half a second apart. Phones that bridge gaps
+    /// can ride those out. Older phones and USB keep the short limit.
+    private var trackingTimeout: Duration {
+        nearby && reading.agreement?.supports(.continuous) == true ? .seconds(2) : .milliseconds(250)
     }
 
     private func clearFace() {
@@ -454,8 +462,8 @@ final class Viewer {
         watchdog = nil
         guard value else { return }
         watchdog = Task { [weak self] in
-            while let arrival = self?.lastArrival {
-                do { try await Task.sleep(until: arrival + .milliseconds(250), clock: .continuous) }
+            while let arrival = self?.lastArrival, let timeout = self?.trackingTimeout {
+                do { try await Task.sleep(until: arrival + timeout, clock: .continuous) }
                 catch { return }
                 guard !Task.isCancelled else { return }
                 if self?.lastArrival == arrival {
