@@ -76,7 +76,7 @@ In **Shortcuts**, click **+** or press ⌘N to add a row. Click the phrase on th
 
 ### Updates
 
-Release builds check for updates at launch and every six hours (hourly for LipSync Lab). When one is available, a circled down arrow appears left of the green dot and LipSync downloads and verifies the update in the background. Click the arrow to install and relaunch. A prepared update is also installed the next time you quit LipSync. If a reading is in progress, LipSync waits until it has been typed or reviewed before relaunching. **Settings → Updates** shows the current version and has **Check for Updates** and a switch for automatic checks.
+Release builds check for updates at launch, every hour, and when you open LipSync or wake the Mac, at most once every five minutes. When one is available, a circled down arrow appears left of the green dot and LipSync downloads and verifies the update in the background. Click the arrow to install and relaunch. A prepared update is also installed the next time you quit LipSync. If a reading is in progress, LipSync waits until it has been typed or reviewed before relaunching. **Settings → Updates** shows the current version and has **Check for Updates** and a switch for automatic checks.
 
 Updates use [Sparkle 2](https://sparkle-project.org) with EdDSA signatures. The updater reads `SUFeedURL`, `SUPublicEDKey` and `LipSyncChannel` from the built app’s Info.plist. Builds without a feed and key, including local Xcode builds, never start it. Run `sh Tools/test-updater.sh` to install a real update of a disposable test app from a local feed.
 

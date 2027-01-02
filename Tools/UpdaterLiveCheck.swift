@@ -150,9 +150,16 @@ final class Driver: NSObject, NSApplicationDelegate {
         await pause()
 
         serve("newer")
-        updater.checkForUpdates()
+        updater.checkSoon()
+        await pause(1)
+        check(updater.phase == .upToDate(nil), "returning check is throttled")
+        updater.timing.throttle = .zero
+        updater.checkSoon()
         await wait("second preparation") { self.updater.isPrepared }
-        check(updater.phase == .available, "prepared after manual check")
+        check(updater.phase == .available, "found and prepared on returning")
+        updater.checkSoon()
+        await pause(1)
+        check(updater.isPrepared, "returning keeps the prepared update")
         reading = true
         updater.install()
         check(updater.phase == .waitingForReading, "prepared update installs without downloading")

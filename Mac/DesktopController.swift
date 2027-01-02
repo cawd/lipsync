@@ -103,7 +103,13 @@ final class DesktopController: NSObject, NSApplicationDelegate {
         if !setupVisible && !viewer.showingSetup && access.allowed { panel.show() }
         updater.isReading = { [weak session] in session?.hasUnfinishedReading ?? false }
         updater.start()
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(checkAfterWake), name: NSWorkspace.didWakeNotification, object: nil)
     }
+
+    func applicationDidBecomeActive(_ notification: Notification) { updater.checkSoon() }
+
+    @objc private func checkAfterWake() { updater.checkSoon(afterWake: true) }
 
     // Nobody can release a key or click the pill from here on.
     @objc private func leaveDesktop() {
@@ -142,9 +148,11 @@ final class DesktopController: NSObject, NSApplicationDelegate {
 
     func attach(_ action: @escaping () -> Void) {
         openViewer = action
+        updater.checkSoon()
     }
 
     func showViewer() {
+        updater.checkSoon()
         NSApp.activate(ignoringOtherApps: true)
         openViewer?()
     }

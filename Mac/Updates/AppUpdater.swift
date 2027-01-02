@@ -48,6 +48,10 @@ final class AppUpdater {
         /// How often to look for a newer release while one is prepared.
         var recheck: Duration?
         var discard = Duration.seconds(3)
+        /// Least time between any check and one prompted by the user returning.
+        var throttle = Duration.seconds(300)
+        /// The network often needs a moment after waking.
+        var afterWake = Duration.seconds(10)
     }
 
     let configuration: UpdateConfiguration
@@ -58,6 +62,9 @@ final class AppUpdater {
     @ObservationIgnored var isReading: () -> Bool = { false }
     @ObservationIgnored var openPage: (URL) -> Void = { _ in }
     @ObservationIgnored var timing = Timing()
+    @ObservationIgnored var now: () -> ContinuousClock.Instant = { .now }
+    @ObservationIgnored private var lastCheck: ContinuousClock.Instant?
+    @ObservationIgnored private var prompted: Task<Void, Never>?
 
     private enum Request { case check, install }
     @ObservationIgnored private var backend: (any UpdateBackend)?
@@ -101,6 +108,7 @@ final class AppUpdater {
         do {
             try backend.start()
             automaticallyChecks = backend.automaticallyChecks
+            if automaticallyChecks { lastCheck = now() }
         } catch {
             self.backend = nil
             phase = .unavailable
@@ -149,6 +157,34 @@ final class AppUpdater {
         automaticallyChecks = backend.automaticallyChecks
         // Turning checks off also drops work nobody asked for.
         if !automaticallyChecks { discardAhead(recheck: false) }
+    }
+
+    /// Looks quietly when someone returns to the app or wakes the Mac.
+    /// Failed checks count toward the throttle too.
+    func checkSoon(afterWake: Bool = false) {
+        guard backend != nil, automaticallyChecks else { return }
+        if !afterWake, !isReading() {
+            checkIfDue()
+            return
+        }
+        guard prompted == nil else { return }
+        prompted = Task { [weak self, timing] in
+            defer { self?.prompted = nil }
+            do {
+                if afterWake { try await Task.sleep(for: timing.afterWake) }
+                while self?.isReading() == true { try await Task.sleep(for: timing.poll) }
+            } catch { return }
+            self?.checkIfDue()
+        }
+    }
+
+    private func checkIfDue() {
+        // Prepared work has its own watch for newer builds.
+        guard let backend, automaticallyChecks, case .none = ahead, aheadTask == nil,
+              request == nil, !isReading(), backend.canCheck else { return }
+        if let lastCheck, now() - lastCheck < timing.throttle { return }
+        lastCheck = now()
+        backend.checkInBackground()
     }
 
     func checkForUpdates() {
@@ -204,6 +240,7 @@ final class AppUpdater {
 
     private func begin(_ next: Request) {
         request = next
+        lastCheck = now()
         guard let backend else { return }
         if backend.canCheck, aheadTask == nil {
             backend.check()
@@ -369,6 +406,7 @@ final class AppUpdater {
 
     /// Every engine session ends here, including silent background ones.
     func cycleEnded(failure: UpdateFailure? = nil) {
+        lastCheck = now()
         switch ahead {
         case .none: break
         case .discarding:
