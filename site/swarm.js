@@ -84,5 +84,20 @@
     };
   }
 
-  window.Swarm = { add };
+  // The wider, flatter wave on the iPhone's reading screen.
+  function screen(canvas, w, h, k) {
+    canvas.width = Math.round(w * k); canvas.height = Math.round(h * k);
+    const g = canvas.getContext('2d');
+    g.setTransform(k, 0, 0, k, 0, 0);
+    const o = { ex: 1.6, ey: 1.9, rows: 13, sp: 0.022, dot: 1.7, alpha: 0.9, pill: false, m: { t: 3.2, ...REST, live: 0 } };
+    return {
+      draw(t, live) {
+        const syl = 0.5 + 0.5 * sin(t * 7.1) * sin(t * 2.3 + 1);
+        Object.assign(o.m, { t: 3.2 + t * 0.8, live, a: REST.a + (0.14 + 0.16 * syl) * live, open: REST.open + (0.02 + 0.12 * syl) * live });
+        g.clearRect(0, 0, w, h); wave(g, w, h, o);
+      },
+    };
+  }
+
+  window.Swarm = { add, screen };
 })();

@@ -33,66 +33,51 @@
 
   <section class="stage" id="stage" aria-label="How LipSync works">
     <canvas id="light" aria-hidden="true"></canvas>
-    <p class="sr">In LipSync, you hold a shortcut or your iPhone screen and mouth a phrase. The words appear, followed by a success check. Then, in any app, your words are typed into the text field while the LipSync pill shows at the edge of the screen.</p>
+    <p class="sr">You hold your iPhone screen and mouth a phrase. Its camera reads your lips and the words appear on the iPhone. When you let go, LipSync types the same words into the text field on your Mac.</p>
     <div class="scene app" id="scene" aria-hidden="true">
+      <div class="world" id="world">
       <div class="cam" id="cam">
         <div class="shell" id="shell">
-        <div class="bar"><div class="lights"><i></i><i></i><i></i></div><span id="title">storefront</span><i class="conn" id="conn"></i></div>
-        <div class="clip">
-        <div class="win" id="win">
-                    <div class="work" id="work">
-            <div class="cards" id="cards">
-              <div class="card" id="mac-card">
-                <div class="art" id="keys"></div>
-                <div class="cap"><b>Hold on your Mac</b><span>Works in any app</span></div>
-              </div>
-              <div class="card" id="phone-card">
-                <div class="art" id="touch">
-                  <div class="phone" id="phone"><i class="keys-l"></i><i class="keys-r"></i><div class="glass"><canvas id="touch-art"></canvas><span class="linked"><svg viewBox="0 0 16 12"><rect x="2.6" y="1.2" width="10.8" height="7.4" rx="1.2"/><path d="M.8 10.6h14.4"/></svg>Connected</span><i class="island"></i></div></div>
-                </div>
-                <div class="cap"><b>Hold on your iPhone</b><span>Press anywhere on the screen</span></div>
-              </div>
+          <div class="agent">
+            <div class="bar"><div class="lights"><i></i><i></i><i></i></div><span>storefront</span><code>main</code></div>
+            <div class="chat">
+              <p class="reply earlier">The cart page is ready for review.</p>
+              <p class="me">why is the build failing on main</p>
+              <p class="step"><svg viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7"/></svg>Edited <code>src/cart/total.ts</code></p>
+              <p class="reply">Fixed the empty cart case. The build passes.</p>
             </div>
-            <div class="badge" id="badge">
-              <span class="or" id="or">or</span>
-              <span class="won" id="won"><i><svg viewBox="0 0 100 100"><path id="tick" pathLength="1" d="M6 54 37 84 95 18"/></svg></i><b id="won-label">Success</b></span>
-            </div>
-            <div class="plate" id="plate">
-              <i class="fill" id="fill"></i><i class="fill on" id="fill-on"></i>
-              <div class="status" id="invite">
-                <div class="lead"><svg class="dots" viewBox="140 250 744 524"></svg></div>
-                <div class="say"><b>Try your first phrase</b><span>Hold, speak silently, then release</span></div>
-              </div>
-              <div class="live" id="live">
-                <span class="hinting" id="hinting">Speak silently…</span>
-                <p class="phrase" id="draft"></p>
-                <span class="bars" id="bars"><i></i><i></i><i></i><i></i><i></i></span>
-                <svg class="spin" id="spin" viewBox="-8 -8 16 16"></svg>
-              </div>
+            <div class="composer">
+              <i class="ring"></i>
+              <div class="field" id="field"><span class="ghost" id="ghost">Ask the agent</span><span id="typed"></span><i class="caret" id="caret"></i></div>
+              <div class="tools"><span class="mode">Agent</span><span class="send" id="send"><svg viewBox="0 0 16 16"><path d="M8 13V3.5M4 7.5l4-4 4 4"/></svg></span></div>
             </div>
           </div>
         </div>
-
-        <div class="agent" id="agent">
-          <div class="chat" id="chat">
-            <p class="reply earlier">The cart page is ready for review.</p>
-            <p class="me">why is the build failing on main</p>
-            <p class="step"><svg viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7"/></svg>Edited <code>src/cart/total.ts</code></p>
-            <p class="reply">Fixed the empty cart case. The build passes.</p>
-          </div>
-          <div class="composer" id="composer">
-            <i class="ring" id="ring"></i>
-            <div class="field"><span class="ghost" id="ghost">Ask the agent</span><span id="typed"></span><i class="caret" id="caret"></i></div>
-            <div class="tools"><span class="mode">Agent</span><span class="send" id="send"><svg viewBox="0 0 16 16"><path d="M8 13V3.5M4 7.5l4-4 4 4"/></svg></span></div>
-          </div>
+        <div class="device" id="device">
+          <i class="cast"></i>
+          <div class="body" id="body"></div>
+          <div class="phone" id="phone"><i class="keys-l"></i><i class="keys-r"></i><div class="glass"><div class="screen" id="screen">
+            <canvas id="touch-art"></canvas>
+            <canvas id="wave"></canvas>
+            <div class="status"><b>9:41</b><svg viewBox="0 0 78 14"><path class="solid" d="M1 9h3v4H1zM6 6.5h3V13H6zM11 4h3v9h-3zM16 1.5h3V13h-3z"/><path class="wifi" d="M25 5.2a10.5 10.5 0 0 1 14 0M27.8 8.2a6.4 6.4 0 0 1 8.4 0"/><circle class="solid" cx="32" cy="11.4" r="1.6"/><rect class="cell" x="48.5" y="1.5" width="25" height="11.5" rx="3.6"/><rect class="solid" x="50.5" y="3.5" width="21" height="7.5" rx="2"/><path class="cell" d="M76 5.8v3"/></svg></div>
+            <span class="linked"><svg viewBox="0 0 22 14"><rect x="3.5" y="1.5" width="15" height="9.5" rx="1.5"/><path d="M1 12.5h20"/></svg>Connected<svg class="down" viewBox="0 0 12 8"><path d="m2 2 4 4 4-4"/></svg></span>
+            <p class="caption" id="caption"></p>
+            <div class="guide">
+              <span class="idle" id="g-idle">Hold anywhere to read</span>
+              <span id="g-hold"><svg viewBox="0 0 20 12"><path d="m2.5 9.5 7.5-7 7.5 7"/></svg>Slide up to lock</span>
+              <span id="g-done">Transcribing…</span>
+            </div>
+          </div><i class="island"></i><i class="lens-dot"></i></div></div>
         </div>
-        </div></div>
-        <span class="pill" id="pill"><canvas></canvas></span>
       </div>
+      </div>
+      <div class="lens" id="lens"></div>
+      <div class="steps" id="steps"><p>Your iPhone reads your lips.</p><p>Your Mac types it.</p></div>
+      <div class="hud" id="hud"><span class="pill" id="pill"><canvas></canvas></span></div>
     </div>
     <button class="pause" id="pause" aria-label="Pause animation"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="p" d="M5.5 4v8M10.5 4v8"/><path class="g" d="M5.5 3.8v8.4L12 8z"/></svg></button>
     <div class="pick" id="pick" role="group" aria-label="Choose a step" hidden>
-      <button data-at="0">First phrase</button><button data-at="1">In any app</button>
+      <button data-at="0">On iPhone</button><button data-at="1">On Mac</button>
     </div>
   </section>
 </div>
