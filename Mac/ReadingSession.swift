@@ -1536,6 +1536,8 @@ final class ReadingSession {
                         let kept = pendingEntry != nil
                         let first = kept && history.isEmpty && !historyUnreadable && !stoppedEarly
                             && savedNotice == nil && deferredIssue == nil
+                        // Trying a first phrase inside LipSync is expected.
+                        if first, insertionIssue == Delivery.inFront { insertionIssue = nil }
                         revealPendingEntry()
                         work = nil
                         finishReading(sentFinal: true)

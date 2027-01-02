@@ -615,6 +615,31 @@ private func windows(_ count: Int) -> Int {
         _ = try await finish(try begin())
         session.removeHistory(session.history[0])
         precondition(session.celebration == nil)
+        // Trying that phrase inside LipSync is no problem. Other issues, and
+        // the same one on later phrases, still show.
+        notices = []
+        session.captureInsertion = { { _ in Delivery.inFront } }
+        _ = try await finish(try begin())
+        precondition(session.celebration != nil && session.insertionIssue == nil && notices.isEmpty)
+        session.endCelebration()
+        precondition(session.insertionIssue == nil)
+        _ = try await finish(try begin())
+        precondition(session.insertionIssue == Delivery.inFront && notices.count == 1)
+        session.clearHistory()
+        session.captureInsertion = { { _ in "Click a text field." } }
+        _ = try await finish(try begin())
+        precondition(session.celebration != nil && session.insertionIssue == "Click a text field.")
+        precondition(notices.count == 2 && notices[1] == ("Click a text field.", true))
+        session.clearHistory()
+        session.selfImprovement = true
+        session.captureRevisable = { { _ in Delivery(issue: Delivery.inFront) } }
+        ReaderProcess.script = [ScoredReading(text: "sure thing", confidence: 0.9, low: false, reading: "a")]
+        _ = try await finish(try begin())
+        precondition(session.celebration != nil && session.insertionIssue == nil && notices.count == 2)
+        session.selfImprovement = false
+        session.captureRevisable = nil
+        session.captureInsertion = { nil }
+        session.clearHistory()
         session.celebrationTime = .milliseconds(20)
         _ = try await finish(try begin())
         await waitUntil { session.celebration == nil }
