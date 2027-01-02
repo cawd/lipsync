@@ -71,6 +71,34 @@ struct HoldShortcut: Codable, Equatable {
 
     var label: String { loneModifier?.label ?? Self.modifierLabel(modifiers) + key }
 
+    /// The physical keys of this shortcut, modifiers first.
+    var keys: [UInt16] {
+        let held: [(Int, ModifierKey)] = [(controlKey, .leftControl), (optionKey, .leftOption),
+                                          (shiftKey, .leftShift), (cmdKey, .leftCommand)]
+        return held.filter { modifiers & UInt32($0.0) != 0 }.map(\.1.code) + [UInt16(truncatingIfNeeded: code)]
+    }
+
+    /// The name of the key that ends a chord.
+    var keyName: String { key }
+
+    /// What `code` types on the current keyboard layout.
+    static func legend(for code: UInt16) -> String? {
+        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
+        let data = Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue() as Data
+        return data.withUnsafeBytes { bytes -> String? in
+            guard let layout = bytes.bindMemory(to: UCKeyboardLayout.self).baseAddress else { return nil }
+            var dead: UInt32 = 0, length = 0
+            var chars = [UniChar](repeating: 0, count: 4)
+            let status = UCKeyTranslate(layout, code, UInt16(kUCKeyActionDisplay), 0, UInt32(LMGetKbdType()),
+                                        OptionBits(kUCKeyTranslateNoDeadKeysBit), &dead, chars.count, &length, &chars)
+            guard status == noErr, length > 0 else { return nil }
+            let text = String(utf16CodeUnits: chars, count: length).uppercased()
+            return text.count == 1 && text.rangeOfCharacter(from: .controlCharacters.union(.whitespacesAndNewlines)) == nil
+                ? text : nil
+        }
+    }
+
     fileprivate static func held(_ modifiers: UInt32) -> Bool {
         let state = CGEventSource.flagsState(.combinedSessionState)
         var flags = NSEvent.ModifierFlags()

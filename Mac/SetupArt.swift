@@ -324,6 +324,8 @@ struct SetupSwarm: View {
     /// Columns beyond this fraction stay dim.
     var fill: Double = 1
     var ink: Color? = nil
+    /// Deepens the pastel colors for a white background.
+    var deepened = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// x, y, radius, color and opacity on the icon's 1024 grid.
@@ -364,8 +366,11 @@ struct SetupSwarm: View {
                     let lift = live ? sin(u * 5 - t * 3) * Self.lift * sin(.pi * (0.1 + 0.8 * u)) : 0
                     let c = CGPoint(x: size.width / 2 + (x - 512) * k, y: size.height / 2 + (y - 512 + lift) * k)
                     let lit = min(1, max(0, fill * 11 - (u * 10).rounded()))
-                    let color = ink ?? Color(red: Double(hex >> 16) / 255, green: Double(hex >> 8 & 255) / 255,
-                                             blue: Double(hex & 255) / 255)
+                    func channel(_ shift: UInt32) -> Double {
+                        let c = Double(hex >> shift & 255) / 255
+                        return deepened ? pow(c, 2.6) * 0.92 : c
+                    }
+                    let color = ink ?? Color(red: channel(16), green: channel(8), blue: channel(0))
                     context.opacity = (0.16 + 0.84 * lit) * alpha
                     let d = radius * k
                     context.fill(Path(ellipseIn: CGRect(x: c.x - d, y: c.y - d, width: d * 2, height: d * 2)),

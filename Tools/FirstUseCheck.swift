@@ -1,0 +1,75 @@
+import CoreGraphics
+import Foundation
+
+@main struct FirstUseCheck {
+    static func main() {
+        typealias S = FirstUseStage
+        func stage(_ phase: S.Phase, empty: Bool = true, celebrating: Bool = false,
+                   _ source: S.Source = .mac) -> S? {
+            S.current(phase: phase, empty: empty, celebrating: celebrating, source: source)
+        }
+        precondition(stage(.away) == nil && stage(.ready, empty: false) == nil)
+        precondition(stage(.ready) == .idle)
+        let held = stage(.holding, .phone)!
+        precondition(held.holds(.phone) && !held.holds(.mac) && held.dims(.mac) && !held.dims(.phone))
+        let released = stage(.finishing, .mac)!
+        precondition(!released.holds(.mac) && released.dims(.phone))
+        precondition(!stage(.holding, .other)!.dims(.mac))
+        precondition(stage(.ready, empty: false, celebrating: true) == .success)
+
+        // Default, smallest and a large window.
+        let areas = [CGSize(width: 676, height: 330), CGSize(width: 312, height: 260), CGSize(width: 1800, height: 1100)]
+        for area in areas {
+            for cards in [1, 2] {
+                let m = FirstUseMetrics(size: area, cards: cards)
+                precondition(m.width <= area.width && m.height <= area.height && m.stage.height > 150)
+                precondition(m.phone.width < m.card)
+            }
+        }
+
+        precondition(FirstUseMetrics.height(available: 300, room: 330) == 300)
+        precondition(FirstUseMetrics.height(available: 40, room: 330) == 220)
+        precondition(FirstUseMetrics.height(available: 40, room: 200) == 200)
+        // The draft's text is 60 pt in a resting box.
+        precondition(FirstUseMetrics.draftLimit(360, room: 330) == 170)
+        precondition(FirstUseMetrics.draftLimit(290, room: 260) == 100)
+        precondition(FirstUseMetrics.draftLimit(100, room: 600) == 100)
+
+        let standard = HoldShortcut.defaultValue
+        precondition(standard.keys == [59, 58, 49] && standard.keyName == "Space")
+        precondition(HoldShortcut(alone: .rightCommand).keys == [54])
+        let map = KeyboardMap(codes: standard.keys, name: standard.keyName)
+        precondition(map.pressed.map(\.code) == [59, 58, 49] && map.pressed.map(\.order) == [0, 1, 2])
+        for row in 0..<5 {
+            let keys = map.keys.filter { $0.frame.minY == CGFloat(row) }
+            precondition(abs(keys.last!.frame.maxX - KeyboardMap.width) < 0.001)
+        }
+        // Command sits between option and space, and nothing lies below.
+        let command = map.keys.first { $0.code == 55 }!
+        precondition(command.order == nil && command.frame.minX == map.pressed[1].frame.maxX
+                     && command.frame.maxX == map.pressed[2].frame.minX)
+        precondition(map.keys.allSatisfy { $0.frame.maxY <= KeyboardMap.rows })
+
+        // The recorded name wins, and other keys follow the layout.
+        let custom = KeyboardMap(codes: [59, 56, 6], name: "Y") { $0 == 16 ? "Z" : nil }
+        precondition(custom.pressed.last!.label == "Y" && custom.keys.first { $0.code == 16 }!.label == "Z")
+        // A far key with no control uses the nearer modifiers.
+        precondition(KeyboardMap(codes: [55, 35], name: "P").pressed.map(\.code) == [54, 35])
+        precondition(KeyboardMap(codes: [55, 2], name: "D").pressed.map(\.code) == [55, 2])
+
+        var shortcuts: [[UInt16]] = [standard.keys, [62], [83], [59, 83], [59, 58, 56, 55, 42], [58, 24], [55, 49]]
+        shortcuts += ModifierKey.allCases.map { [$0.code] }
+        for key in map.keys where key.kind == .character { shortcuts.append([59, 58, key.code!]) }
+        for codes in shortcuts {
+            let map = KeyboardMap(codes: codes, name: "K")
+            precondition(map.pressed.count == codes.count, "\(codes)")
+            for area in areas {
+                let size = FirstUseMetrics(size: area, cards: 2).stage
+                let f = map.framing(in: size)
+                precondition(f.visible.insetBy(dx: -0.01, dy: -0.01).contains(map.focus), "\(codes) \(size) \(f)")
+                precondition(f.visible.maxY > KeyboardMap.rows && f.visible.maxY < KeyboardMap.rows + 4)
+            }
+        }
+        print("First use checks passed")
+    }
+}

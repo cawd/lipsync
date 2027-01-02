@@ -6,6 +6,8 @@ struct StatusBoxArt: View {
     var muted = false
     var badge: String? = nil
     var connected = false
+    /// Shows the wave alone, before a first reading.
+    var wave = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -16,23 +18,28 @@ struct StatusBoxArt: View {
         GeometryReader { bounds in
             let stage = bounds.size.height
             ZStack {
-                PhoneArt(pose: PhonePose(width: phone, x: width / 2, top: 14), stage: stage,
-                         tone: muted ? .muted : .vivid) { w, _ in
-                    Group {
-                        if muted {
-                            SetupSwarm(ink: .primary.opacity(0.14)).frame(width: w * 0.68, height: w * 0.48)
-                        } else {
-                            SetupIcon(size: w * 0.5)
+                if wave {
+                    SetupSwarm(deepened: !palette.dark)
+                        .frame(width: width * 0.54, height: width * 0.4)
+                } else {
+                    PhoneArt(pose: PhonePose(width: phone, x: width / 2, top: 14), stage: stage,
+                             tone: muted ? .muted : .vivid) { w, _ in
+                        Group {
+                            if muted {
+                                SetupSwarm(ink: .primary.opacity(0.14)).frame(width: w * 0.68, height: w * 0.48)
+                            } else {
+                                SetupIcon(size: w * 0.5)
+                            }
                         }
+                        .frame(maxHeight: .infinity)
+                        .padding(.top, 6)
                     }
-                    .frame(maxHeight: .infinity)
-                    .padding(.top, 6)
-                }
-                if let badge {
-                    SetupBadge(symbol: badge, tint: connected ? .green : nil)
-                        .scaleEffect(0.7)
-                        .position(x: width / 2 + phone / 2 - 2, y: stage - 20)
-                        .transition(.opacity)
+                    if let badge {
+                        SetupBadge(symbol: badge, tint: connected ? .green : nil)
+                            .scaleEffect(0.7)
+                            .position(x: width / 2 + phone / 2 - 2, y: stage - 20)
+                            .transition(.opacity)
+                    }
                 }
             }
             .frame(width: width, height: stage)
@@ -67,6 +74,18 @@ struct StatusBoxRow<Content: View>: View {
         // Fill the whole box, over the panel's own padding.
         .padding(.horizontal, -DesktopStyle.inset)
         .padding(.vertical, -DesktopStyle.rowPadding)
+    }
+}
+
+/// The status above the first-use cards.
+struct FirstUseHint: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("Try your first phrase").font(.system(size: 15, weight: .semibold))
+            Text("Hold, speak silently, then release").font(.system(size: 13)).foregroundStyle(.secondary)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
     }
 }
 

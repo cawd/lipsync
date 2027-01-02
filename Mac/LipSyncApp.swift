@@ -55,11 +55,27 @@ private struct ViewerScreen: View {
     // Removing a row, switching sections and loading saved history should not
     // move the reading strip. A completion pushes the old newest row back.
     private var transfer: Animation? {
+        let shown = shownHistory
         guard !reduceMotion, section == .history,
-              let newest = session.history.first, newest.id != previousNewest,
-              session.history.dropFirst().first?.id == previousNewest else { return nil }
+              let newest = shown.first, newest.id != previousNewest,
+              shown.dropFirst().first?.id == previousNewest else { return nil }
         return PhraseLift.motion
     }
+
+    private var firstUse: FirstUseStage? {
+        guard section == .history, !showsSetup, !viewer.phonePaused, !session.historyUnreadable else { return nil }
+        let phase: FirstUseStage.Phase = switch session.phase {
+        case .ready: .ready
+        case .recording: .holding
+        case .finishing, .decoding: .finishing
+        case .off, .preparing, .connecting, .pairing: .away
+        }
+        return .current(phase: phase, empty: session.history.isEmpty, celebrating: session.celebration != nil,
+                        source: session.phoneStarted ? .phone : session.shortcutStarted ? .mac : .other)
+    }
+
+    private var heldPhrase: ReadingSession.HistoryEntry? { firstUse == .success ? session.celebration : nil }
+    private var shownHistory: [ReadingSession.HistoryEntry] { heldPhrase == nil ? session.history : [] }
 
     var body: some View {
         ZStack {
@@ -168,7 +184,11 @@ private struct ViewerScreen: View {
             if desktop.access.allowed && !inSetup { viewer.reconnectPreview() }
             #endif
         }
-        .onChange(of: session.history.first?.id, initial: true) { previousNewest = session.history.first?.id }
+        .onChange(of: shownHistory.first?.id, initial: true) { previousNewest = shownHistory.first?.id }
+        // Leaving History skips the rest of the celebration.
+        .onChange(of: session.celebration != nil && heldPhrase == nil, initial: true) { _, unseen in
+            if unseen { session.endCelebration() }
+        }
         .onChange(of: session.phase) { _, phase in
             if case .pairing = phase, section == .settings { section = .history }
             if phase == .recording, viewer.showingSetup, !viewer.searching {
@@ -308,16 +328,23 @@ private struct ViewerScreen: View {
                                 updater: desktop.updater, request: desktop.settingsRequest)
             } else {
                 GeometryReader { bounds in
+                    let room = max(0, bounds.size.height - DesktopStyle.plateHeight
+                                   - DesktopStyle.plateSpacing - DesktopStyle.inset)
+                    let limit = StatusBoxLayout.limit(available: bounds.size.height)
                     VStack(spacing: DesktopStyle.plateSpacing) {
                         ReadingPanel(viewer: viewer, access: desktop.access, preferences: desktop.preferences,
                                      motion: connectionMotion,
-                                     draftLimit: StatusBoxLayout.limit(available: bounds.size.height),
-                                     memory: draftMemory, showSettings: { section = .settings })
+                                     draftLimit: firstUse == nil ? limit : FirstUseMetrics.draftLimit(limit, room: room),
+                                     memory: draftMemory, firstUse: firstUse, held: heldPhrase?.text,
+                                     showSettings: { section = .settings })
                             .padding(.horizontal, DesktopStyle.inset)
 
                         Group {
                             if section == .history {
-                                HistoryView(session: session)
+                                HistoryView(session: session, firstUse: firstUse,
+                                            shortcut: desktop.preferences.shortcutEnabled && desktop.preferences.shortcutError == nil
+                                                ? desktop.preferences.shortcut : nil,
+                                            room: room)
                             } else if section == .learning {
                                 LearningView(preferences: desktop.preferences, session: session)
                             } else {
@@ -332,14 +359,14 @@ private struct ViewerScreen: View {
                             Rectangle()
                                 .padding(.horizontal, -DesktopStyle.inset)
                                 .padding(.bottom, -DesktopStyle.inset)
-                                .padding(.top, [.recording, .finishing, .decoding].contains(session.phase)
+                                .padding(.top, [.recording, .finishing, .decoding].contains(session.phase) || heldPhrase != nil
                                          ? -DesktopStyle.plateSpacing : -bounds.size.height)
                                 .transaction { $0.animation = nil }
                         }
                         .padding(.horizontal, 2 * DesktopStyle.inset)
                         .padding(.bottom, DesktopStyle.inset)
                     }
-                    .animation(transfer, value: session.history.first?.id)
+                    .animation(transfer, value: shownHistory.first?.id)
                 }
             }
         }
@@ -432,6 +459,9 @@ private struct ReadingPanel: View {
     let motion: Namespace.ID
     let draftLimit: CGFloat
     let memory: DraftMemory
+    var firstUse: FirstUseStage? = nil
+    /// A finished first phrase that stays in the box a moment longer.
+    var held: String? = nil
     let showSettings: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hoveringConnect = false
@@ -439,7 +469,7 @@ private struct ReadingPanel: View {
     @State private var confirmingForget = false
     private var session: ReadingSession { viewer.reading }
     private var active: Bool {
-        [.recording, .finishing, .decoding].contains(session.phase)
+        held != nil || [.recording, .finishing, .decoding].contains(session.phase)
     }
     /// Mirrors the conditions under which the panel says "Face your iPhone".
     private var seeking: Bool {
@@ -631,6 +661,7 @@ private struct ReadingPanel: View {
 
     private func statusArt(_ narrow: Bool) -> StatusBoxArt {
         let connected = session.phase == .ready && !seeking
+        if firstUse == .idle && invites { return StatusBoxArt(narrow: narrow, wave: true) }
         return StatusBoxArt(narrow: narrow, muted: seeking, badge: connected ? "checkmark" : nil, connected: connected)
     }
 
@@ -662,10 +693,18 @@ private struct ReadingPanel: View {
                     .foregroundStyle(.secondary)
                     .fixedSize()
             case .ready:
-                ready
+                if firstUse == .idle { FirstUseHint() } else { ready }
             case .off, .pairing, .recording, .finishing, .decoding: EmptyView()
             }
         }
+    }
+
+    /// Whether `status` reaches its plain ready prompt.
+    private var invites: Bool {
+        guard session.phase == .ready, session.review == nil, !seeking,
+              session.message == nil || viewer.link != .connected else { return false }
+        guard let issue = session.insertionIssue else { return true }
+        return issue == CursorInsertion.permissionHint && access.allowed
     }
 
     private var ready: some View {
@@ -674,12 +713,12 @@ private struct ReadingPanel: View {
     }
 
     private var draft: some View {
-        DraftText(transcript: session.transcript, limit: draftLimit, memory: memory)
+        DraftText(transcript: held ?? session.transcript, limit: draftLimit, memory: memory)
         .padding(.trailing, DesktopStyle.actionWidth + DesktopStyle.actionMargin)
         .overlay(alignment: .trailing) {
             if session.phase == .recording {
                 ReadingWaveform(viewer: viewer)
-            } else {
+            } else if held == nil {
                 ProgressView("Transcribing").labelsHidden().controlSize(.small)
                     .frame(width: DesktopStyle.iconSize)
             }
