@@ -119,30 +119,47 @@ struct SilverPhone: Equatable {
 
     /// Outer width of the body.
     let width: CGFloat
+    /// 0 is the iPhone. At 1 its frame has folded away into the app icon's tile.
+    var tile: CGFloat = 0
 
-    var rim: CGFloat { width * 0.016 }
-    var inset: CGFloat { width * 0.042 }
-    var glass: CGSize {
-        let w = width - 2 * inset
-        return CGSize(width: w, height: w / 0.46)
+    /// How much of the frame remains while folding.
+    var presence: CGFloat { 1 - min(1, max(0, tile)) }
+
+    /// Height over width of the whole iPhone.
+    static let aspect: CGFloat = (1 - 2 * 0.042) / 0.46 + 2 * 0.042
+
+    // Small drawings keep a little extra metal and bezel so they still read.
+    var rim: CGFloat { max(1.25, width * 0.016) * presence }
+    var inset: CGFloat { max(3, width * 0.042) * presence }
+    var height: CGFloat {
+        // Fold the height early so the lower edge clears the stage.
+        let rest = presence
+        return width * (Self.aspect - (Self.aspect - 1) * (1 - rest * rest * rest * rest))
     }
-    var height: CGFloat { glass.height + 2 * inset }
-    var radius: CGFloat { width * 0.178 }
-    var bezelRadius: CGFloat { width * 0.162 }
-    var glassRadius: CGFloat { width * 0.138 }
+    var glass: CGSize { CGSize(width: width - 2 * inset, height: height - 2 * inset) }
+    var radius: CGFloat { width * (0.178 + 0.052 * (1 - presence)) }
+    var bezelRadius: CGFloat { max(0, radius - rim) }
+    var glassRadius: CGFloat { max(1, radius - inset * 0.952) }
     /// In the coordinates of the glass.
     var island: CGRect {
-        CGRect(x: glass.width * 0.345, y: glass.height * 0.0135, width: glass.width * 0.31, height: glass.height * 0.042)
+        let w = width * (1 - 2 * 0.042), h = w / 0.46
+        return CGRect(x: glass.width / 2 - w * 0.155, y: h * 0.0135, width: w * 0.31, height: h * 0.042)
     }
+    /// Where content can start below the island, measured inside the glass.
+    var clearance: CGFloat { island.maxY * presence }
+    /// The same per point of width, measured from the top of the body.
+    static let contentTop: CGFloat = 0.042 + (1 - 2 * 0.042) / 0.46 * (0.0135 + 0.042)
     /// One CSS pixel on the website, where the phone is about 290 wide.
     var pixel: CGFloat { width / 290 }
 
     /// Action and volume on the left, side button and Camera Control on the right.
     var buttons: [Button] {
-        let thick = width * 0.014, out = width * 0.009
-        let action = CGRect(x: -out, y: height * 0.17, width: thick, height: height * 0.042)
-        let side = CGRect(x: width + out - thick, y: height * 0.26, width: thick, height: height * 0.115)
-        var camera = side.offsetBy(dx: -width * 0.004, dy: width * 0.62)
+        let full = width * Self.aspect
+        let out = max(1, width * 0.009) * presence
+        let thick = out + max(rim * 0.4, width * 0.005)
+        let action = CGRect(x: -out, y: full * 0.17, width: thick, height: full * 0.042)
+        let side = CGRect(x: width + out - thick, y: full * 0.26, width: thick, height: full * 0.115)
+        var camera = side.offsetBy(dx: -out * 0.44, dy: width * 0.62)
         camera.size.height *= 0.62
         // Each volume button is two overlapping copies of the Action button.
         let volume = [0.17, 0.23, 0.36, 0.42].map { Button(frame: action.offsetBy(dx: 0, dy: width * $0), finish: .volume) }

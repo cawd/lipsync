@@ -73,10 +73,18 @@ struct SetupPalette {
     var middle: CGFloat { stage / 2 + 8 }
 
     /// The largest install code that fits on the raised iPhone.
-    var code: CGFloat { min(ClipCode.size, stage - codeTop - codeInset - 14) }
+    var code: CGFloat { min(ClipCode.size, Self.code(fitting: stage - codeTop - 14, margin: codeMargin)) }
+    /// The largest code that fits below the island of an iPhone `margin` wider than it.
+    static func code(fitting room: CGFloat, margin: CGFloat) -> CGFloat {
+        let k = SilverPhone.contentTop
+        return (room - codeGap - k * margin) / (1 + k)
+    }
     var codeTop: CGFloat { compact ? 14 : 26 }
-    var codeWidth: CGFloat { code + (compact ? 40 : 54) }
-    var codeInset: CGFloat { compact ? 30 : 40 }
+    private var codeMargin: CGFloat { compact ? 44 : 54 }
+    var codeWidth: CGFloat { code + codeMargin }
+    static let codeGap: CGFloat = 10
+    /// Top of the install code inside the glass.
+    var codeInset: CGFloat { SilverPhone(width: codeWidth).clearance + Self.codeGap }
 }
 
 /// Stage above, fixed text and action slots below.
@@ -392,11 +400,7 @@ struct PhonePose: Equatable {
     var top: CGFloat
     /// 0 is an iPhone, 1 is the app icon's tile.
     var tile: CGFloat = 0
-    var height: CGFloat {
-        // Fold the height early so the lower edge clears the stage.
-        let rest = 1 - min(1, max(0, tile))
-        return width * (2.1 - 1.1 * (1 - rest * rest * rest * rest))
-    }
+    var height: CGFloat { SilverPhone(width: width, tile: tile).height }
 
     static func centered(width: CGFloat, x: CGFloat, y: CGFloat, tile: CGFloat = 0) -> PhonePose {
         var pose = PhonePose(width: width, x: x, top: 0, tile: tile)
@@ -427,30 +431,20 @@ struct PhoneArt<Content: View>: View, Animatable {
 
     var body: some View {
         let palette = SetupPalette(scheme, contrast)
-        let w = max(8, pose.width), h = pose.height, tile = min(1, max(0, pose.tile))
-        let radius = w * (0.17 + 0.06 * tile)
-        let bezel = max(2.5, min(6, w * 0.028)) * (1 - tile)
-        let outer = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let inner = RoundedRectangle(cornerRadius: max(1, radius - bezel), style: .continuous)
-        let visible = max(0, min(h, stage - pose.top) - bezel)
+        let w = max(8, pose.width), tile = min(1, max(0, pose.tile))
+        let phone = SilverPhone(width: w, tile: tile)
+        let h = phone.height
+        let visible = max(0, min(h - phone.inset, stage - pose.top) - phone.inset)
         ZStack(alignment: .top) {
-            outer.fill(palette.bezel)
-                .shadow(color: palette.shadow, radius: min(18, w * 0.08), y: min(8, w * 0.035))
-            outer.strokeBorder(palette.rim, lineWidth: 1.2)
-            ZStack(alignment: .top) {
-                SetupWallpaper(tone: tone, drifts: drifts)
-                LinearGradient(colors: [Color(red: 0.2, green: 0.2, blue: 0.28), SetupPalette.night],
-                               startPoint: .top, endPoint: .bottom).opacity(min(1, tile * 1.6))
-                content(w, visible)
-                    .frame(width: w - 2 * bezel, height: visible, alignment: .top)
-                Capsule().fill(palette.bezel)
-                    .frame(width: min(64, w * 0.27), height: min(18, w * 0.075))
-                    .padding(.top, min(8, w * 0.03))
-                    .opacity(1 - tile)
+            SilverPhoneFrame(phone: phone, palette: palette, shadow: 0.7) {
+                ZStack(alignment: .top) {
+                    SetupWallpaper(tone: tone, drifts: drifts)
+                    LinearGradient(colors: [Color(red: 0.2, green: 0.2, blue: 0.28), SetupPalette.night],
+                                   startPoint: .top, endPoint: .bottom).opacity(min(1, tile * 1.6))
+                    content(w, visible)
+                        .frame(width: phone.glass.width, height: visible, alignment: .top)
+                }
             }
-            .frame(width: w - 2 * bezel, height: h - 2 * bezel)
-            .clipShape(inner)
-            .padding(bezel)
             if showsIcon {
                 SetupIcon(size: w)
                     .frame(width: w, height: h)

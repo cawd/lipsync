@@ -175,7 +175,7 @@ struct NearbySetupView: View {
     /// The install code during the download leaves room for its caption.
     private func downloadTop(_ m: SetupMetrics) -> CGFloat { m.compact ? 14 : 30 }
     private func downloadCode(_ m: SetupMetrics) -> CGFloat {
-        min(156, m.stage - downloadTop(m) - m.codeInset + 4 - 52)
+        min(156, SetupMetrics.code(fitting: m.stage - downloadTop(m) - 48, margin: 44))
     }
 
     private func arrange(_ m: SetupMetrics) -> Arrangement {
@@ -325,7 +325,7 @@ struct NearbySetupView: View {
                 installCode(downloadCode(m))
                 InstallPhonePanel()
             }
-            .padding(.top, m.codeInset - 10)
+            .padding(.top, SilverPhone(width: downloadCode(m) + 44).clearance + SetupMetrics.codeGap)
             .transition(SetupMotion.screen(reduceMotion))
         case .models:
             SetupIcon(size: w * 0.52)
@@ -346,16 +346,13 @@ struct NearbySetupView: View {
         case .searching:
             if store != nil {
                 installCode(m.code)
-                    .padding(.top, m.codeInset - 6)
+                    .padding(.top, m.codeInset)
                     .transition(SetupMotion.screen(reduceMotion, delay: 0.22))
             } else {
-                VStack(spacing: 20 * m.scale) {
-                    SetupIcon(size: 76 * max(0.8, m.scale))
-                    SetupSwarm(moving: true, ink: .white.opacity(0.9))
-                        .frame(width: 96, height: 56)
-                }
-                .padding(.top, max(32, (visible - 150) / 2 + 8))
-                .transition(SetupMotion.screen(reduceMotion, delay: 0.2))
+                SetupIcon(size: min(visible * 0.5, 96 * max(0.8, m.scale)))
+                    .frame(maxHeight: .infinity)
+                    .padding(.top, SilverPhone(width: w).clearance / 2)
+                    .transition(SetupMotion.screen(reduceMotion, delay: 0.2))
             }
         case .code(let code):
             // Mirrors what the iPhone shows: this Mac's name over the digits.
@@ -380,7 +377,7 @@ struct NearbySetupView: View {
                     .accessibilityLabel("Pairing code \(code.map(String.init).joined(separator: " "))")
             }
             .frame(maxHeight: .infinity)
-            .padding(.top, 16)
+            .padding(.top, SilverPhone(width: w).clearance)
             .transition(reduceMotion ? SetupMotion.text(true)
                 : .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.04)),
                               removal: .opacity.animation(.easeIn(duration: 0.15))))
@@ -395,7 +392,7 @@ struct NearbySetupView: View {
             }
             .frame(width: side, height: side * 0.704)
             .frame(maxHeight: .infinity)
-            .padding(.top, step == .connected ? 0 : 16)
+            .padding(.top, step == .connected ? 0 : SilverPhone(width: w).clearance / 2)
             .transition(SetupMotion.screen(reduceMotion, delay: step == .connected ? 0 : 0.15))
         }
     }

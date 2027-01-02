@@ -93,6 +93,15 @@ import Foundation
             precondition(f.minY > phone.radius && f.maxY < phone.height - phone.radius)
         }
         precondition(abs(phone.island.midX - phone.glass.width / 2) < 0.01)
+        precondition(abs(phone.glassRadius - 41.4) < 0.1 && abs(phone.bezelRadius - 48.6) < 0.01)
+        precondition(abs(SilverPhone.contentTop * 300 - phone.inset - phone.clearance) < 0.01)
+        // The status box's small iPhone keeps a visible rim and buttons.
+        let small = SilverPhone(width: 48)
+        precondition(small.rim >= 1.25 && small.inset > small.rim && small.buttons[0].frame.minX <= -1)
+        // Folding ends as a bare square.
+        let tile = SilverPhone(width: 112, tile: 1)
+        precondition(tile.inset == 0 && abs(tile.height - 112) < 0.01 && abs(tile.glassRadius - tile.radius) < 0.01)
+        precondition(SilverPhone(width: 112, tile: 0.5).height < SilverPhone(width: 112).height)
 
         print("First use checks passed")
     }

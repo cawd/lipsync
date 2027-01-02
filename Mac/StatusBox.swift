@@ -35,7 +35,7 @@ struct StatusBoxArt: View {
                             }
                         }
                         .frame(maxHeight: .infinity)
-                        .padding(.top, 6)
+                        .padding(.top, SilverPhone(width: w).clearance)
                     }
                     if let badge {
                         SetupBadge(symbol: badge, tint: connected ? .green : nil)
