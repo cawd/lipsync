@@ -1,5 +1,5 @@
 // A light canvas version of the particle wave in Mac/PillSwarmRenderer.swift,
-// in its colors for a light background.
+// in its colors for a light or dark background.
 
 (function () {
   const { sin, cos, exp, sqrt, abs, min, max, floor, round } = Math;
@@ -9,16 +9,20 @@
   const mix = (a, b, t) => a.map((c, i) => c + (b[i] - c) * t);
 
   // Precomputed colors: 6 hues x 2 warmth x 4 focus levels.
-  const COLORS = [];
-  for (let h = 0; h < 6; h++) for (let w = 0; w < 2; w++) for (let f = 0; f < 4; f++) {
-    const c = mix(mix(mix([148, 110, 255], [46, 176, 255], h / 5), [255, 97, 79], w), [92, 84, 230], (f / 3) * 0.8);
-    COLORS.push(`rgb(${c.map(round)})`);
-  }
+  const palette = (core, depth) => {
+    const list = [];
+    for (let h = 0; h < 6; h++) for (let w = 0; w < 2; w++) for (let f = 0; f < 4; f++) {
+      const c = mix(mix(mix([148, 110, 255], [46, 176, 255], h / 5), [255, 97, 79], w), core, (f / 3) * depth);
+      list.push(`rgb(${c.map(round)})`);
+    }
+    return list;
+  };
+  const COLORS = palette([92, 84, 230], 0.8), NIGHT = palette([227, 251, 255], 0.75);
   const buckets = COLORS.map(() => []);
 
   const REST = { a: 0.22, open: 0.12 };
 
-  function wave(g, w, h, o) {
+  function wave(g, w, h, o, dark) {
     const { t, a, open, live } = o.m;
     const phase = 1.68 * t + 0.3 * sin(0.9 * t);
     const sx = w / 2 / o.ex, sy = h / 2 / o.ey;
@@ -48,12 +52,13 @@
       }
     }
     g.globalCompositeOperation = 'source-over';
-    for (const [k, alpha] of [[3.2, 0.07], [1, o.alpha]]) {
+    const colors = dark ? NIGHT : COLORS;
+    for (const [k, alpha] of [[3.2, dark ? 0.1 : 0.07], [1, dark ? 0.95 : o.alpha]]) {
       g.globalAlpha = alpha;
       for (let i = 0; i < buckets.length; i++) {
         const b = buckets[i];
         if (!b.length) continue;
-        g.fillStyle = COLORS[i];
+        g.fillStyle = colors[i];
         g.beginPath();
         for (let j = 0; j < b.length; j += k > 1 ? 9 : 3) {
           const s = b[j + 2] * k;
@@ -74,10 +79,10 @@
     g.setTransform(k, 0, 0, k, 0, 0);
     const o = { ex: 1.6, ey: 1.9, rows: 13, sp: 0.022, dot: 1.7, alpha: 0.9, m: { t: 3.2, ...REST, live: 0 } };
     return {
-      draw(t, live) {
+      draw(t, live, dark) {
         const syl = 0.5 + 0.5 * sin(t * 7.1) * sin(t * 2.3 + 1);
         Object.assign(o.m, { t: 3.2 + t * 0.8, live, a: REST.a + (0.14 + 0.16 * syl) * live, open: REST.open + (0.02 + 0.12 * syl) * live });
-        g.clearRect(0, 0, w, h); wave(g, w, h, o);
+        g.clearRect(0, 0, w, h); wave(g, w, h, o, dark);
       },
     };
   }

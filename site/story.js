@@ -84,20 +84,23 @@
   const rgba = (c, a) => `rgba(${c.map((v) => Math.round(v * 255))},${r3(a)})`;
   const FIELD = [[0, [0.8, 0.74, 1], 1], [0.22, [0.86, 0.83, 1], 1], [0.45, [0.92, 0.92, 1], 1], [0.68, [0.96, 0.96, 1], 1], [1, [1, 1, 1], 1]];
   const GLINT = [[0, [0.62, 0.82, 1], 1], [0.23, [0.7, 0.87, 1], 0.89], [0.57, [0.78, 0.91, 1], 0.35], [1, [0.78, 0.91, 1], 0]];
+  const DARK_FIELD = [[0, [0.21, 0.15, 0.46], 1], [0.22, [0.13, 0.09, 0.3], 1], [0.45, [0.04, 0.06, 0.17], 1], [0.68, [0.02, 0.03, 0.09], 1], [1, [0, 0, 0], 1]];
+  const DARK_GLINT = [[0, [0.26, 0.44, 0.79], 1], [0.23, [0.1, 0.36, 0.64], 0.89], [0.57, [0.05, 0.3, 0.61], 0.35], [1, [0.05, 0.3, 0.61], 0]];
+  let dark = false;
   function glow(stops, r, a) {
     const grad = g.createRadialGradient(201, 615, 0, 201, 615, r);
     for (const [o, c, al] of stops) grad.addColorStop(o, rgba(c, al));
     g.globalAlpha = a; g.fillStyle = grad; g.fillRect(0, 0, 402, 874);
   }
   function drawTouch(level) {
-    g.globalAlpha = 1; g.fillStyle = '#fff'; g.fillRect(0, 0, 402, 874);
+    g.globalAlpha = 1; g.fillStyle = dark ? '#000' : '#fff'; g.fillRect(0, 0, 402, 874);
     if (level <= 0) return;
     const reach = 0.16 * (1.1 + 0.8 * level), radius = hypot(402, 874) * 1.24 * reach;
-    glow(FIELD, radius, level);
-    glow(GLINT, radius * 0.62, level * (1 - 0.44 * reach));
+    glow(dark ? DARK_FIELD : FIELD, radius, level);
+    glow(dark ? DARK_GLINT : GLINT, radius * 0.62, level * (1 - 0.44 * reach));
     glow([...Array(13)].map((_, i) => {
-      const u = (i / 12) * 2.4, v = (exp(-u * u * 1.3) * 0.9 + exp(-u * u * 0.3) * 0.3) * 0.7;
-      return [i / 12, [0.36, 0.6, 1], i === 12 ? 0 : min(1, v) * min(1, (2.4 - u) / 0.8)];
+      const u = (i / 12) * 2.4, v = dark ? exp(-u * u * 1.3) * 0.9 * 0.55 : (exp(-u * u * 1.3) * 0.9 + exp(-u * u * 0.3) * 0.3) * 0.7;
+      return [i / 12, dark ? [0.42, 0.62, 1] : [0.36, 0.6, 1], i === 12 ? 0 : min(1, v) * min(1, (2.4 - u) / 0.8)];
     }), 46 * 2.4, level);
   }
 
@@ -163,7 +166,7 @@
       drawn = tick;
       // The wave rests between phrases, so the clock can jump back there unseen.
       const clock = t < T.land + 1 ? t : t - T.end;
-      wave.draw(still ? 1.3 : 12 + clock, still ? (t < T.release ? 1 : 0) : span(t, T.hold, T.release, 0.4, 0.4));
+      wave.draw(still ? 1.3 : 12 + clock, still ? (t < T.release ? 1 : 0) : span(t, T.hold, T.release, 0.4, 0.4), dark);
     }
 
     // Mac: the draft fills the status box, then drops into History.
@@ -198,6 +201,7 @@
   window.Story = {
     T, render, speaking, layout,
     still(on) { still = on; },
+    dark(on) { dark = on; drawn = -1; lit = -1; },
     frames: [T.release - 0.05, T.land + 1.5],
   };
 })();

@@ -76,7 +76,9 @@
   const stage = $('#stage'), pause = $('#pause'), pick = $('#pick'), canvas = $('#light');
   const gl = window.createLight(canvas);
   if (!gl) canvas.classList.add('no-gl');
-  const light = { uTime: 8, uLive: 0 };
+  const scheme = matchMedia('(prefers-color-scheme: dark)');
+  const light = { uTime: 8, uLive: 0, uDark: scheme.matches ? 1 : 0 };
+  Story.dark(scheme.matches);
   // ?t=5 holds one moment of the demo.
   const held = params.has('t') ? Number(params.get('t')) || 0 : null;
   let t = held ?? 0, still = false, paused = false, visible = true, raf = 0, last = 0, lit = 0, chosen = 0;
@@ -121,6 +123,7 @@
   };
   if (held !== null) window.seekStory = (at, clock) => { t = at; if (clock !== undefined) light.uTime = clock; draw(); };
   motion.addEventListener('change', mode);
+  scheme.addEventListener('change', () => { light.uDark = scheme.matches ? 1 : 0; Story.dark(scheme.matches); draw(); });
   new ResizeObserver(layout).observe(stage);
   new IntersectionObserver(([e]) => { visible = e.isIntersecting; sync(); }).observe(stage);
   document.addEventListener('visibilitychange', sync);

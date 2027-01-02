@@ -29,10 +29,9 @@ svg { flex: none; }
 /* Hero: copy in the first column, then one field of light cut into two panels. */
 .hero { --seam: 8px; --r: 20px; display: grid; grid-template-columns: clamp(340px, 27.5vw, 470px) minmax(0, 1fr); gap: var(--seam); height: clamp(640px, 100svh, 1200px); padding: var(--seam); max-width: 2200px; margin: 0 auto; }
 .intro { display: flex; flex-direction: column; justify-content: flex-end; padding: 32px clamp(20px, 2.6vw, 52px) clamp(32px, 3.6vw, 64px) clamp(28px, 3.3vw, 56px); }
-.brand { display: flex; align-items: center; gap: 14px; }
-.logo { flex: none; display: block; border-radius: 11px; box-shadow: 0 6px 16px -6px rgba(40,30,120,.4); }
-h1 { font-size: clamp(25px, 1.95vw, 32px); line-height: 1.1; font-weight: 500; letter-spacing: -.028em; white-space: nowrap; }
-.lede { margin-top: 20px; max-width: 13.5em; font-size: clamp(18px, 1.4vw, 22px); line-height: 1.4; font-weight: 450; letter-spacing: -.016em; color: var(--mute); text-wrap: balance; }
+.logo { display: block; margin-bottom: 26px; border-radius: 12px; box-shadow: 0 8px 20px -8px rgba(40,30,120,.45); }
+h1 { font-size: clamp(30px, 2.5vw, 42px); line-height: 1.1; font-weight: 500; letter-spacing: -.034em; white-space: nowrap; }
+.lede { margin-top: 10px; max-width: 13.5em; font-size: clamp(18px, 1.4vw, 22px); line-height: 1.4; font-weight: 450; letter-spacing: -.016em; color: var(--mute); text-wrap: balance; }
 .pitch .btn { margin-top: 28px; height: 46px; padding: 0 24px 0 21px; }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 9px; height: 44px; padding: 0 19px; border-radius: 999px; font-weight: 550; font-size: 15px; white-space: nowrap; cursor: pointer; background: var(--ink); color: #fff; transition: transform .15s ease-out, background .15s; }
 .btn:hover { background: #2e2b52; }
@@ -172,8 +171,9 @@ dialog p { margin-top: 8px; color: var(--mute); text-wrap: balance; }
 @media (max-width: 999px) {
   .hero { display: flex; flex-direction: column; height: auto; gap: 0; }
   .intro { padding: 24px 12px 32px; }
+  .logo { width: 44px; height: 44px; border-radius: 11px; margin-bottom: 20px; }
   .facts { margin-top: 28px; }
-  h1 { font-size: clamp(24px, 6.6vw, 32px); }
+  h1 { font-size: clamp(30px, 7vw, 42px); }
   .pitch .btn { margin-top: 26px; }
   .stage { height: 900px; }
   .pick { left: 50%; }
@@ -192,4 +192,48 @@ dialog p { margin-top: 8px; color: var(--mute); text-wrap: balance; }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+/* Dark appearance. The Mac colors follow Mac/LipSyncApp.swift and the iPhone colors Mobile/src/theme. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0e0e14;
+    --ink: #f2f1f8;
+    --mute: rgba(236, 235, 250, .62);
+    --faint: rgba(236, 235, 250, .48);
+    --line: rgba(236, 235, 250, .1);
+    --iris: #a48fff;
+    color-scheme: dark;
+  }
+  .logo { box-shadow: 0 0 0 1px rgba(255,255,255,.1), 0 8px 24px -8px rgba(110,80,255,.5); }
+  .btn { color: #12111c; }
+  .btn:hover { background: #d9d6f5; }
+  .btn.quiet { background: rgba(255,255,255,.1); color: var(--ink); }
+  .btn.quiet:hover { background: rgba(255,255,255,.16); }
+  dialog { background: #1b1a26; box-shadow: 0 0 0 1px var(--line), 0 40px 100px -20px rgba(0,0,0,.7); }
+  dialog::backdrop { background: rgba(0,0,0,.5); }
+
+  #light.no-gl { background: radial-gradient(50% 50% at 80% 15%, #3d2f8f, transparent), radial-gradient(40% 40% at 10% 85%, #1f3f8f, transparent), radial-gradient(25% 25% at 85% 90%, #6b3040, transparent), linear-gradient(160deg, #1a1838, #141c3a 55%, #2a1a30); }
+  .panel { box-shadow: inset 0 0 0 1px rgba(255,255,255,.06); }
+  .pause, .pick { background: rgba(14,14,24,.5); }
+  .pause:hover { background: rgba(14,14,24,.75); }
+  .pick button[aria-pressed="true"] { background: rgba(255,255,255,.16); }
+
+  .app { --tint: 10, 132, 255; --text: rgba(255,255,255,.85); --sub: rgba(255,255,255,.55); --hair: rgba(255,255,255,.08); }
+  .win { background: #252525; box-shadow: inset 0 0 0 .75px rgba(255,255,255,.16), 0 0 0 .5px rgba(0,0,0,.8), 0 2px 6px rgba(0,0,0,.25), 0 24px 60px -16px rgba(0,0,10,.7); }
+  .app .toggle { color: rgba(255,255,255,.58); }
+  .conn { background: #30d158; }
+  .fill { background: rgba(255,255,255,.025); box-shadow: inset 0 0 0 .75px rgba(255,255,255,.09); }
+  .fill.on, .carry { background: rgb(35,42,49); box-shadow: inset 0 0 0 .75px rgba(var(--tint), .24); }
+  .lead { background: #252525; box-shadow: inset .75px 0 0 rgba(255,255,255,.09), inset 0 .75px 0 rgba(255,255,255,.09), inset 0 -.75px 0 rgba(255,255,255,.09), inset -1px 0 0 var(--hair); }
+  .mini { background: radial-gradient(90% 40% at 5% 5%, #c0706a, transparent), radial-gradient(90% 45% at 100% 45%, #3a8fc4, transparent), linear-gradient(160deg, #9a5fc0, #6a50c0 40%, #4062c0); }
+  .lead b { background: #30d158; box-shadow: 0 0 0 2px #252525; }
+
+  .phone { box-shadow: inset 0 0 0 1px rgba(255,255,255,.55), inset 0 0 calc(var(--w) * .012) rgba(60,64,72,.6), 0 0 0 .75px rgba(20,22,30,.9), 0 6px 14px rgba(0,0,0,.3), 0 40px 70px -24px rgba(0,0,10,.7); }
+  .glass { background: #000; }
+  .screen, .status, .guide svg { color: #fff; }
+  .app .status .solid { fill: #fff; }
+  .linked .down { color: rgba(235,235,245,.6); }
+  .guide > span { color: rgba(255,255,255,.96); }
+  .guide > .idle { color: rgba(255,255,255,.78); }
 }

@@ -1,4 +1,4 @@
-// Procedural light: a pale wash with a few soft silk folds behind the demo.
+// Procedural light: a pale wash, or a deep one in dark mode, with a few soft silk folds behind the demo.
 // All geometry is in CSS pixels, measured from the top left of the canvas.
 
 (function () {
@@ -7,7 +7,7 @@ uniform vec2 uRes;     // canvas size
 uniform float uK;      // device pixels per CSS pixel
 uniform vec4 uWin;     // window: center x, top, half width, height
 uniform vec4 uCopy;    // copy: half width, top, bottom, button center y
-uniform float uTime, uLive, uIntro, uGrain;
+uniform float uTime, uLive, uIntro, uGrain, uDark;
 
 const vec3 DEEP  = vec3(0.05,0.05,0.20);
 const vec3 IRIS  = vec3(0.45,0.34,1.0);
@@ -70,20 +70,33 @@ void main(){
   float t = uTime;
   vec2 cool = vec2(0.);
 
+  vec3 col;
+  float k = S/1000.;
+  vec2 q = p/k;
+  vec2 R = uRes/k;
+  if (uDark > .5) {
+  // The same light at night.
+  col = mix(vec3(.13,.12,.28), vec3(.10,.13,.28), smoothstep(0.,1.,uv.y));
+  col = mix(col, vec3(.30,.22,.70), glow(uv, vec2(.92+.02*sin(t*.3), .02), vec2(.55,.45))*.8);
+  col = mix(col, vec3(.13,.28,.68), glow(uv, vec2(.02, .95+.02*cos(t*.27)), vec2(.5,.45))*.8);
+  col = mix(col, vec3(.66,.28,.32), glow(uv, vec2(.98, 1.02), vec2(.38,.3))*.7);
+  vec3 A = col;
+  silk(A,q,vec2(R.x*.30,R.y*.95), .25, 420., vec2(500.,900.), 5.6, DEEP, BLUE*.75, mix(BLUE,ICE,.5)*.8, .6,.35,cool);
+  silk(A,q,vec2(R.x*.95,R.y*.55), .2, 380., vec2(700.,800.), 2.2, DEEP, IRIS*.75, mix(IRIS,PEARL,.4)*.8, .6,.35,cool);
+  col = mix(col, A, .75+.1*uLive);
+  } else {
   // A pale wash of the same colors.
-  vec3 col = mix(vec3(.90,.89,1.), vec3(.84,.89,1.), smoothstep(0.,1.,uv.y));
+  col = mix(vec3(.90,.89,1.), vec3(.84,.89,1.), smoothstep(0.,1.,uv.y));
   col = mix(col, vec3(.70,.64,1.), glow(uv, vec2(.92+.02*sin(t*.3), .02), vec2(.55,.45))*.85);
   col = mix(col, vec3(.56,.70,1.), glow(uv, vec2(.02, .95+.02*cos(t*.27)), vec2(.5,.45))*.8);
   col = mix(col, vec3(1.,.74,.70), glow(uv, vec2(.98, 1.02), vec2(.38,.3))*.8);
   col = mix(col, PEARL, glow(uv, vec2(.45,.5), vec2(.45,.4))*.6);
 
   vec3 A = col;
-  float k = S/1000.;
-  vec2 q = p/k;
-  vec2 R = uRes/k;
   silk(A,q,vec2(R.x*.30,R.y*.95), .25, 420., vec2(500.,900.), 5.6, vec3(.75,.8,1.), mix(BLUE,ICE,.45), PEARL, .55,.35,cool);
   silk(A,q,vec2(R.x*.95,R.y*.55), .2, 380., vec2(700.,800.), 2.2, vec3(.8,.78,1.), mix(IRIS,vec3(.8,.78,1.),.45), PEARL, .6,.35,cool);
   col = mix(col, A, .75+.1*uLive);
+  }
 
   col += (hash(frag)-0.5)*uGrain;
   gl_FragColor = vec4(col,1.);
@@ -109,7 +122,7 @@ void main(){
     const a = gl.getAttribLocation(pr, 'a');
     gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
     const U = {};
-    const F = ['uTime', 'uLive'];
+    const F = ['uTime', 'uLive', 'uDark'];
     for (const n of ['uRes', 'uK', 'uGrain', ...F]) U[n] = gl.getUniformLocation(pr, n);
     let budget = 1100000, grain = 0.02;
     const dbg = gl.getExtension('WEBGL_debug_renderer_info');
