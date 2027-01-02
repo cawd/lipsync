@@ -1,31 +1,18 @@
 import AppKit
 
-/// Keeps LipSync within reach while the pill is hidden. The menu doesn't
-/// activate the app, so a reading started here types into the focused field.
+/// Keeps LipSync within reach while the pill is hidden.
 @MainActor
-final class StatusMenu: NSObject, NSMenuDelegate {
+final class StatusMenu {
     private let item: NSStatusItem
-    let menu = NSMenu()
-    private let source: any IndicatorSource
-    private weak var indicator: FloatingIndicator?
-    private let toggle: () -> Void
-    private let open: () -> Void
-    private let name: String
+    private let content: StatusMenuContent
 
-    init(source: any IndicatorSource, indicator: FloatingIndicator, name: String,
-         toggle: @escaping () -> Void, open: @escaping () -> Void) {
-        self.source = source
-        self.indicator = indicator
-        self.name = name
-        self.toggle = toggle
-        self.open = open
+    init(source: any IndicatorSource, name: String, updater: AppUpdater, actions: StatusMenuContent.Actions) {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        super.init()
+        content = StatusMenuContent(name: name, icon: NSApp.applicationIconImage, updater: updater,
+                                    state: { source.menuState }, actions: actions)
         item.button?.image = Self.icon(name)
         item.button?.toolTip = name
-        menu.autoenablesItems = false
-        menu.delegate = self
-        item.menu = menu
+        item.menu = content.menu
     }
 
     func remove() { NSStatusBar.system.removeStatusItem(item) }
@@ -45,60 +32,16 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         image.accessibilityDescription = name
         return image
     }
+}
 
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
-        let session = source.reading
-        add(source.status, nil)
-        menu.addItem(.separator())
-        switch session.phase {
-        case .recording:
-            add("Stop Reading", session.indicatorStarted ? #selector(toggleReading) : nil)
-        case .finishing, .decoding:
-            add("Stop Reading", nil)
-        default:
-            add("Start Reading", session.canStart ? #selector(toggleReading) : nil)
+extension IndicatorSource {
+    var menuState: StatusMenuState {
+        switch reading.phase {
+        case .ready, .recording, .finishing, .decoding: return .connected
+        case .preparing, .connecting, .pairing: return .connecting
+        case .off: break
         }
-        if session.canDiscard { add("Discard Reading", #selector(discard)) }
-        menu.addItem(.separator())
-        add("Open \(name)", #selector(openViewer))
-        if indicator?.hasCustomPosition == true { add("Reset Pill Position", #selector(resetPosition)) }
-        menu.addItem(.separator())
-        add("Quit \(name)", #selector(quit), key: "q")
+        if reading.reconnecting { return .connecting }
+        return reading.remembersPhone ? .disconnected : .unpaired
     }
-
-    private func add(_ title: String, _ action: Selector?, key: String = "") {
-        let entry = NSMenuItem(title: title, action: action, keyEquivalent: key)
-        entry.target = self
-        entry.isEnabled = action != nil
-        menu.addItem(entry)
-    }
-
-    func menuWillOpen(_ menu: NSMenu) {
-        let session = source.reading
-        guard session.phase == .recording, session.indicatorStarted else { return CursorInsertion.forgetMenuClicks() }
-        let pointer = NSEvent.mouseLocation
-        CursorInsertion.menuOpened(inMenuBar: NSScreen.screens.contains {
-            $0.frame.insetBy(dx: -1, dy: -1).contains(pointer) && pointer.y >= $0.frame.maxY - 60
-        })
-    }
-
-    func menuDidClose(_ menu: NSMenu) { CursorInsertion.menuClosed() }
-
-    @objc private func toggleReading() {
-        let session = source.reading
-        // The state may have changed while the menu was open.
-        if session.canStart {
-            CursorInsertion.forgetMenuClicks()
-            toggle()
-        } else if session.phase == .recording && session.indicatorStarted {
-            // Otherwise these clicks would keep the text out of the editor.
-            CursorInsertion.excludeMenuClicks()
-            toggle()
-        }
-    }
-    @objc private func discard() { source.reading.discardReading() }
-    @objc private func openViewer() { open() }
-    @objc private func resetPosition() { indicator?.resetPosition() }
-    @objc private func quit() { NSApp.terminate(nil) }
 }

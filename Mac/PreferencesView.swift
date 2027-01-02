@@ -7,6 +7,7 @@ struct PreferencesView: View {
     let access: TypingAccess
     let viewer: Viewer
     let updater: AppUpdater
+    var request: SettingsRequest? = nil
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -24,13 +25,22 @@ struct PreferencesView: View {
     }
 
     var body: some View {
-        ScrollView {
-            controls
-                .padding(.horizontal, 2 * DesktopStyle.inset)
-                .padding(.top, DesktopStyle.rowPadding)
-                .padding(.bottom, 2 * DesktopStyle.inset)
+        ScrollViewReader { scroll in
+            ScrollView {
+                controls
+                    .padding(.horizontal, 2 * DesktopStyle.inset)
+                    .padding(.top, DesktopStyle.rowPadding)
+                    .padding(.bottom, 2 * DesktopStyle.inset)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .task(id: request?.updates == true) {
+                guard let request, request.updates else { return }
+                // Wait for the first layout.
+                do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+                scroll.scrollTo("updates", anchor: .bottom)
+                request.updates = false
+            }
         }
-        .scrollBounceBehavior(.basedOnSize)
     }
 
     private var controls: some View {
@@ -56,7 +66,7 @@ struct PreferencesView: View {
                 DesktopStyle.separator
                 preview
                 DesktopStyle.separator
-                UpdateSettings(updater: updater)
+                UpdateSettings(updater: updater).id("updates")
             }
         }
         .toggleStyle(PreferenceSwitch())
@@ -149,7 +159,7 @@ struct PreferencesView: View {
 
     @ViewBuilder private var keyboardHint: some View {
         if !preferences.shortcutEnabled {
-            Text("Hold the iPhone screen or use the menu bar icon to read.")
+            Text("Hold the iPhone screen to read.")
         } else if preferences.recordingShortcut {
             Text(invalidShortcut ? "Try one modifier alone, or another key with ⌃, ⌥ or ⌘. Esc cancels."
                  : "Press and release one modifier, or hold ⌃, ⌥ or ⌘ with a key. Esc cancels.")

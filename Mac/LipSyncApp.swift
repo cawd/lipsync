@@ -182,6 +182,13 @@ private struct ViewerScreen: View {
             Text(session.pairingIssue ?? "")
         }
         .onChange(of: newShortcut) { if newShortcut { section = .shortcuts } }
+        .onChange(of: desktop.settingsRequest.pending, initial: true) { _, pending in
+            guard pending else { return }
+            desktop.settingsRequest.pending = false
+            section = .settings
+            // Setup covers Settings, so there is nothing to scroll to.
+            if inSetup { desktop.settingsRequest.updates = false }
+        }
     }
 
     #if LIPSYNC_CLIP_PREVIEW
@@ -297,7 +304,7 @@ private struct ViewerScreen: View {
                 }
             if section == .settings {
                 PreferencesView(preferences: desktop.preferences, access: desktop.access, viewer: viewer,
-                                updater: desktop.updater)
+                                updater: desktop.updater, request: desktop.settingsRequest)
             } else {
                 VStack(spacing: DesktopStyle.plateSpacing) {
                     ReadingPanel(viewer: viewer, access: desktop.access, preferences: desktop.preferences,

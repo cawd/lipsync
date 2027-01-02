@@ -22,3 +22,4 @@ build indicator Mac/IndicatorPlacement.swift Mac/IndicatorPresence.swift Tools/I
 build typed Mac/TypedText.swift Tools/TypedTextCheck.swift
 build cursor Mac/TypedText.swift Mac/SelfImprovement.swift Mac/CursorInsertion.swift Tools/CursorInsertionCheck.swift
 build dock Mac/SettingsDock.swift Tools/SettingsDockCheck.swift
+build menu Mac/Updates/*.swift Mac/StatusMenuContent.swift Tools/StatusMenuCheck.swift
