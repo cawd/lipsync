@@ -1,8 +1,8 @@
 // Everything the site shows about releases. This file is public.
 window.RELEASE = {
   name: 'LipSync',
-  version: '1.0.4', // Matches the release tag
-  build: '1798852974', // Matches the app's build number
+  version: '1.0.7', // Matches the release tag
+  build: '1798857521', // Matches the app's build number
 
   // Set `url` to a public download to turn the button into a direct link.
   // While it is null, the button explains that the download is coming soon.
@@ -25,6 +25,32 @@ window.RELEASE = {
 
   // Newest first. Each note is [lead, detail].
   changelog: [
+    {
+      version: '1.0.7',
+      date: '2027-01-01',
+      notes: [
+        ['Right display.', 'The floating pill now appears on the display you’re working on.'],
+        ['Consistent status box.', 'The status box looks more consistent and grows with your text while you read.'],
+        ['Keyboard control.', 'Every item in the menu bar menu now works from the keyboard.'],
+      ],
+    },
+    {
+      version: '1.0.6',
+      date: '2027-01-01',
+      notes: [
+        ['New menu bar menu.', 'The menu bar menu has a fresh design.'],
+        ['Named Macs.', 'Your Mac shares its name with your iPhone, so the iPhone app can label saved Macs.'],
+      ],
+    },
+    {
+      version: '1.0.5',
+      date: '2027-01-01',
+      notes: [
+        ['Steadier tracking.', 'Face tracking holds up better over Wi-Fi.'],
+        ['One-key shortcut.', 'A single modifier key can now be your hold-to-read shortcut.'],
+        ['Restyled status.', 'The disconnected status box has a new look.'],
+      ],
+    },
     {
       version: '1.0.4',
       date: '2027-01-01',

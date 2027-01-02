@@ -260,6 +260,7 @@ final class PhoneStream: Sendable {
         var allowPairing = false
         var enrolling = false
         var resumeApproval: Data?
+        var resumed: Data?
         var discovers = false
         var exchange: NearbyPairing?
         var prompt: PairingPrompt?
@@ -770,7 +771,7 @@ final class PhoneStream: Sendable {
                 if session.withLock({ $0.nearby && !$0.allowPairing }) { return disconnect(peer) }
                 return resumeUnavailable()
             }
-            session.withLock { $0.resumeApproval = response }
+            session.withLock { $0.resumeApproval = response; $0.resumed = credential }
             publish(.restoring(UUID()), timeout: 95)
             return
         }
@@ -1203,8 +1204,14 @@ final class PhoneStream: Sendable {
 
     private func saveApprovedPair() {
         guard let pairingStore else { return }
-        if let credential = session.withLock({ $0.channel?.approvedCredential }) {
-            do { try pairingStore.save(credential) }
+        let (approved, name) = session.withLock { ($0.channel?.approvedCredential, $0.prompt?.macName) }
+        let (used, reported) = session.withLock { ($0.channel?.approvedCredential ?? $0.resumed, $0.channel?.agreement?.macName) }
+        defer {
+            // Only a label, so a failed write doesn't disturb the session.
+            if let used, let reported { try? pairingStore.rename(used, to: MacIdentity.clean(reported)) }
+        }
+        if let credential = approved {
+            do { try pairingStore.save(credential, name: name) }
             catch { onStorageError(); return }
             #if APPCLIP
             if pairingStore is PairingKeychain && !Self.previewWireless { Self.forgetPreview() }

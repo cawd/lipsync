@@ -18,7 +18,8 @@ function body(name: string): string {
   if (!showsControls(s)) return '';
   return controls(s, 'LipSync').map((c) => {
     if (c.kind === 'text') { expect(c.text).not.toBe(''); return 'text'; }
-    if (c.kind === 'paired') return 'paired';
+    if (c.kind === 'macs') return `macs | ${c.add.label}`;
+    if (c.kind === 'paired') return c.kind;
     return c.kind === 'spinner' ? 'spinner' : c.action.label;
   }).join(' | ');
 }
@@ -34,20 +35,25 @@ const expected: Record<string, [string, string, string]> = {
   'compare-replace': ['Mac found', '', 'spinner'],
   'compare-long-name': ['Mac found', '', 'spinner'],
   'compare-approved-on-mac': ['Mac found', '', 'spinner'],
-  'approved': ['Waiting for Mac', '', 'paired | spinner | Cancel'],
-  'approved-idle': ['Waiting for Mac', '', 'paired | spinner'],
-  'requesting': ['Waiting for Mac', '', 'spinner'],
-  'discovering-preparing': ['Getting ready', '', 'spinner | Cancel'],
-  'waiting': ['Waiting for Mac', 'Cancel, Pair Another Mac, Forget Mac', ''],
-  'paused': ['Connect', 'Pair Another Mac, Forget Mac', ''],
-  'connecting': ['Connecting', '', 'spinner'],
-  'preparing': ['Getting ready', '', 'spinner | Cancel'],
-  'reconnecting': ['Getting ready', '', 'spinner | Cancel'],
-  'running-listening': ['Waiting for Mac', '', 'Cancel'],
+  'approved': ['Connecting', '', 'paired | spinner | Cancel'],
+  'approved-idle': ['Connecting', '', 'paired | spinner'],
+  'requesting': ['Connecting', '', 'spinner'],
+  'discovering-preparing': ['Connecting', '', 'spinner | Cancel'],
+  'waiting': ['Connecting', 'Add Mac, Forget Mac', 'text | spinner | Cancel'],
+  'several-paused': ['Not connected', '', 'macs | Add Mac'],
+  'many-paused': ['Not connected', '', 'macs | Add Mac'],
+  'several-waiting': ['Connecting', 'MacBook Pro, Mac Studio, iMac, Add Mac, Forget Mac', 'text | spinner | Cancel'],
+  'several-ready': ['MacBook Pro', 'MacBook Pro, Mac Studio, iMac, Disconnect, Add Mac, Forget Mac', 'Hold anywhere to read'],
+  'earlier-paused': ['Not connected', '', 'macs | Pair Another Mac'],
+  'paused': ['Not connected', '', 'macs | Add Mac'],
+  'connecting': ['Connecting', 'Add Mac, Forget Mac', 'text | spinner | Cancel'],
+  'preparing': ['Connecting', 'Add Mac, Forget Mac', 'text | spinner | Cancel'],
+  'reconnecting': ['Connecting', 'Add Mac, Forget Mac', 'text | spinner | Cancel'],
+  'running-listening': ['Connecting', 'Add Mac, Forget Mac', 'text | spinner | Cancel'],
   'running-pairing': ['Pairing', '', 'spinner | Cancel'],
   'running-connected': ['Mac found', '', 'text | Cancel'],
   'running-confirm': ['Pairing', '', 'text | Cancel'],
-  'failed': ['Not connected', 'Pair Another Mac, Forget Mac', 'text | Try Again | Pair Another Mac'],
+  'failed': ['Not connected', 'Add Mac, Forget Mac', 'text | Try Again | Add Mac'],
   'failed-localNetworkDenied': ['Not connected', '', 'text | Settings'],
   'failed-cancelledOnMac': ['Not connected', '', 'text | Try Again'],
   'failed-pairingTimedOut': ['Not connected', '', 'text | Try Again'],
@@ -58,16 +64,16 @@ const expected: Record<string, [string, string, string]> = {
   'failed-other': ['Not connected', '', 'text | Try Again'],
   'failed-local-network': ['Not connected', '', 'text | Settings'],
   'update': ['Update needed', '', 'text | App Store | Try Again'],
-  'update-mac': ['Update needed', 'Pair Another Mac, Forget Mac', 'text | Try Again'],
+  'update-mac': ['Update needed', 'Add Mac, Forget Mac', 'text | Try Again'],
   'denied': ['Not connected', '', 'text | Settings | Not Now'],
-  'unsupported': ['Waiting for Mac', '', 'text'],
-  'camera-failed': ['Waiting for Mac', '', 'text | Try Again'],
-  'interrupted': ['Waiting for Mac', '', 'text | Cancel'],
-  'save-failed': ['Connected', 'Disconnect', 'Hold anywhere to read'],
-  'forget-failed': ['Connect', 'Pair Another Mac, Forget Mac', ''],
-  'ready': ['Connected', 'Disconnect', 'Hold anywhere to read'],
-  'notice': ['Connected', 'Disconnect', 'Hold anywhere to read'],
-  'untracked': ['Connected', 'Disconnect', 'Face your iPhone'],
+  'unsupported': ['Connecting', '', 'text'],
+  'camera-failed': ['Connecting', '', 'text | Try Again'],
+  'interrupted': ['Connecting', '', 'text | Cancel'],
+  'save-failed': ['Connected', 'Disconnect, Add Mac, Forget Mac', 'Hold anywhere to read'],
+  'forget-failed': ['Not connected', '', 'macs | Add Mac'],
+  'ready': ['Connected', 'Disconnect, Add Mac, Forget Mac', 'Hold anywhere to read'],
+  'notice': ['Connected', 'Disconnect, Add Mac, Forget Mac', 'Hold anywhere to read'],
+  'untracked': ['Connected', 'Disconnect, Add Mac, Forget Mac', 'Face your iPhone'],
   'starting': ['Connected', '', 'Tap anywhere to stop'],
   'holding': ['Connected', '', 'Slide up to lock'],
   'locked': ['Connected', '', 'Tap anywhere to stop'],
@@ -75,8 +81,8 @@ const expected: Record<string, [string, string, string]> = {
   'locked-untracked': ['Connected', '', 'Face your iPhone'],
   'long': ['Connected', '', 'Tap anywhere to stop'],
   'finishing': ['Connected', '', 'Transcribing…'],
-  'finished': ['Connected', 'Disconnect', 'Hold anywhere to read'],
-  'legacy': ['Connected', 'Disconnect', 'Hold anywhere to read'],
+  'finished': ['Connected', 'Disconnect, Add Mac, Forget Mac', 'Hold anywhere to read'],
+  'legacy': ['Connected', 'Disconnect, Add Mac, Forget Mac', 'Hold anywhere to read'],
 };
 
 it('covers every fixture', () => {
@@ -120,9 +126,9 @@ it('names the app in setup copy', () => {
 });
 
 it('describes the header for accessibility', () => {
-  expect(header(snap('ready'), 'idle')).toMatchObject({ kind: 'menu', accessibilityLabel: 'Connected to Mac', accessibilityHint: 'Shows Disconnect', icon: true, emphasized: true });
+  expect(header(snap('ready'), 'idle')).toMatchObject({ kind: 'menu', accessibilityLabel: 'Connected to MacBook Pro', accessibilityHint: 'Shows Mac options', icon: true, emphasized: true });
   expect(header(snap('ready'), 'holding').kind).toBe('label');
-  expect(header(snap('paused'), 'disabled')).toMatchObject({ kind: 'connect', accessibilityLabel: 'Connect to Mac' });
+  expect(header(snap('paused'), 'disabled').kind).toBe('label');
   expect(header(snap('waiting'), 'disabled').accessibilityHint).toBe('Shows Mac options');
   expect(header(snap('idle'), 'disabled').emphasized).toBe(false);
 });
@@ -144,6 +150,9 @@ describe('layout', () => {
     expect(l.captionTop).toBeCloseTo(264.52 + 76.38);
     expect(l.bottom).toBeCloseTo(81.69);
     expect(chooseLayout(snap('idle'), 402, 778, false).bottom).toBeCloseTo(70.02);
+    expect(chooseLayout(snap('many-paused'), 402, 778, false).room).toBeCloseTo(346, 0);
+    expect(chooseLayout(snap('many-paused'), 750, 382, false).room).toBeCloseTo(298, 0);
+    expect(chooseLayout(snap('many-paused'), 402, 778, true).room).toBeUndefined();
   });
 
   it('uses columns in landscape', () => {
@@ -162,4 +171,12 @@ it('hides a status the body already explains', () => {
   for (const name of ['discovering', 'failed-pairingTimedOut', 'update', 'denied']) expect(header(snap(name), 'disabled').kind).toBe('none');
   expect(header(snap('failed'), 'disabled').kind).toBe('menu');
   expect(header(snap('idle'), 'disabled').kind).toBe('label');
+});
+
+it('offers the same choices on builds that keep one Mac', () => {
+  const s = snap('earlier-paused');
+  expect(controls(s, 'LipSync')[0]).toEqual({ kind: 'macs', rows: [{
+    id: '', name: 'Mac', connect: { label: 'Mac', command: 'resume' },
+    forget: { label: 'Forget Mac', command: 'forgetMac', destructive: true },
+  }], add: { label: 'Pair Another Mac', command: 'discover' } });
 });

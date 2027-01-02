@@ -261,7 +261,9 @@ private let F = "Final \(W)"
 
             let peer = try await connect(ProtocolOffer(appVersion: "1.0 (1)"))
             let offered = try peer.receive(link.take())
-            precondition(offered == .negotiate(mac.protocolOffer) && mac.phase == .preparing)
+            var expected = mac.protocolOffer
+            expected.macName = mac.macIdentity.name
+            precondition(offered == .negotiate(expected) && mac.phase == .preparing)
             deliver(try peer.negotiate())
             let sent = try peer.receive(link.take()), ready = try peer.receive(link.take())
             precondition(sent == .settings(settings) && ready == .ready && mac.phase == .ready)

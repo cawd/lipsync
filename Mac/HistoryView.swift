@@ -12,6 +12,7 @@ struct HistoryView: View {
     @State private var previousNewest: UUID?
     @State private var landing: UUID?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.draftMemory) private var memory
 
     init(session: ReadingSession) {
         self.session = session
@@ -23,6 +24,8 @@ struct HistoryView: View {
         !session.history.isEmpty && session.history.first?.id != previousNewest &&
             session.history.dropFirst().first?.id == previousNewest
     }
+
+    private var collapses: Bool { session.history.first.map { StatusBoxLayout.collapses($0.text) } ?? false }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -54,13 +57,15 @@ struct HistoryView: View {
     }
 
     private var timeline: some View {
-        let arriving = followsCompletion && nearTop && !reduceMotion ? session.history.first?.id : landing
+        let newest = followsCompletion && nearTop && !reduceMotion ? session.history.first?.id : landing
+        let collapses = self.collapses
+        let arriving = collapses ? nil : newest
         return ScrollView {
             // An eager stack keeps the incoming row visible on the very
             // first frame as it drops from the reading bar.
             VStack(spacing: DesktopStyle.rowSpacing) {
                 ForEach(session.history) { entry in
-                    HistoryRow(entry: entry, landing: arriving == entry.id,
+                    HistoryRow(entry: entry, landing: arriving == entry.id, settling: collapses && newest == entry.id,
                                collapsed: { position.scrollTo(id: entry.id, anchor: .top) }) {
                         session.removeHistory(entry)
                     }
@@ -114,7 +119,7 @@ struct HistoryView: View {
                         .frame(height: DesktopStyle.inset)
                 }
             }
-            .padding(.top, arriving != nil ? -(DesktopStyle.maxDraftHeight + DesktopStyle.plateSpacing) : 0)
+            .padding(.top, arriving != nil ? -((memory?.height ?? DesktopStyle.plateHeight) + DesktopStyle.plateSpacing) : 0)
             .transaction { $0.animation = nil }
         }
         .padding(.horizontal, -DesktopStyle.inset)
@@ -125,6 +130,7 @@ struct HistoryView: View {
 private struct HistoryRow: View {
     let entry: ReadingSession.HistoryEntry
     let landing: Bool
+    let settling: Bool
     let collapsed: () -> Void
     let remove: () -> Void
     private let preview: String?
@@ -132,13 +138,14 @@ private struct HistoryRow: View {
     @State private var copied = false
     @State private var blocks: [Substring]?
 
-    init(entry: ReadingSession.HistoryEntry, landing: Bool, collapsed: @escaping () -> Void,
+    init(entry: ReadingSession.HistoryEntry, landing: Bool, settling: Bool, collapsed: @escaping () -> Void,
          remove: @escaping () -> Void) {
         self.entry = entry
         self.landing = landing
+        self.settling = settling
         self.collapsed = collapsed
         self.remove = remove
-        preview = LongText.preview(entry.text, limit: 700, keep: 450)
+        preview = LongText.preview(entry.text, limit: StatusBoxLayout.previewLimit, keep: 450)
     }
 
     private var timestamp: String {
@@ -195,6 +202,7 @@ private struct HistoryRow: View {
             }
         }
         .modifier(PhraseLift(landing: landing))
+        .modifier(PhraseSettle(settling: settling))
         .contentShape(Rectangle())
         .padding(.horizontal, -DesktopStyle.inset)
         .accessibilityElement(children: .contain)

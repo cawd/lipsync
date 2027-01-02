@@ -1,4 +1,4 @@
-import type { Caption, Failure, FailureCode, LinkState, Snapshot } from '../contract';
+import type { Caption, SavedMac, Failure, FailureCode, LinkState, Snapshot } from '../contract';
 
 type Prompt = NonNullable<Snapshot['pairing']['prompt']>;
 
@@ -10,6 +10,8 @@ export interface MockState {
   failure: Failure | null;
   updateRequired: Snapshot['link']['updateRequired'];
   remembersMac: boolean;
+  /** Null plays an earlier build that keeps one unnamed Mac. */
+  macs: SavedMac[] | null;
   paused: boolean;
   discovering: boolean;
   skippedMac: boolean;
@@ -43,6 +45,7 @@ export function blank(): MockState {
     failure: null,
     updateRequired: null,
     remembersMac: false,
+    macs: [],
     paused: false,
     discovering: false,
     skippedMac: false,
@@ -53,6 +56,11 @@ export function blank(): MockState {
     settings: { values: {}, notice: null },
     policy: { autoDiscover: true, autoReconnect: true },
   };
+}
+
+export function savedMacs(s: MockState): SavedMac[] {
+  if (!s.remembersMac || !s.macs) return [];
+  return s.macs.length ? s.macs : [{ id: 'mac-1', name: 'MacBook Pro' }];
 }
 
 export function toSnapshot(s: MockState, seq: number): Snapshot {
@@ -77,6 +85,7 @@ export function toSnapshot(s: MockState, seq: number): Snapshot {
       updateRequired: s.link === 'updateRequired' ? s.updateRequired : null,
     },
     pairing: {
+      ...(s.macs ? { macs: savedMacs(s) } : {}),
       remembersMac: s.remembersMac,
       paused: s.paused,
       discovering: s.discovering,
@@ -133,6 +142,8 @@ function make(patch: Partial<MockState>, extra: Omit<Fixture, 'state'> = {}): Fi
 }
 
 const saved = { remembersMac: true };
+const several = { remembersMac: true, macs: [{ id: 'mac-1', name: 'MacBook Pro' }, { id: 'mac-2', name: 'Mac Studio' }, { id: 'mac-3', name: 'iMac' }] };
+const many = { remembersMac: true, macs: ['MacBook Pro', 'Mac Studio', 'iMac', 'Mac mini', 'MacBook Air', 'Office Mac', 'Kitchen iMac', 'Mac Pro', 'Home iMac', 'Travel MacBook', 'Lab Mac mini', 'Editing Mac'].map((name, i) => ({ id: `mac-${i + 1}`, name })) };
 const looking = { discovering: true, link: 'listening' as LinkState };
 const comparing = (p: Partial<Prompt> = {}) => ({ discovering: true, link: 'compare' as LinkState, prompt: prompt(p) });
 const ready: Partial<MockState> = { ...saved, capture: running(true), link: 'reading', session, reading: { ...noReading, phase: 'ready' } };
@@ -167,6 +178,11 @@ export const fixtures: Record<string, Fixture> = {
   // Saved Mac
   waiting: make({ ...saved, link: 'listening' }),
   paused: make({ ...saved, paused: true }),
+  'several-paused': make({ ...several, paused: true }),
+  'many-paused': make({ ...many, paused: true }),
+  'several-waiting': make({ ...several, link: 'listening' }),
+  'several-ready': make({ ...ready, ...several }),
+  'earlier-paused': make({ ...saved, macs: null, paused: true }),
   connecting: make({ ...saved, link: 'restoring' }),
   preparing: make({ ...saved, link: 'restoring', capture: running() }),
   reconnecting: make({ ...saved, link: 'reconnecting', capture: running() }),

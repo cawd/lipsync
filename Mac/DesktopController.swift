@@ -1,4 +1,5 @@
 import AppKit
+import Observation
 import SwiftUI
 
 /// Keep the viewer above ordinary windows but under the nonactivating pill.
@@ -34,6 +35,7 @@ final class DesktopController: NSObject, NSApplicationDelegate {
     private let monitor = ShortcutMonitor()
     private var indicator: FloatingIndicator?
     private var menu: StatusMenu?
+    let settingsRequest = SettingsRequest()
     private var setupVisible = false
     weak var window: NSWindow? { didSet { access.window = window } }
 
@@ -99,7 +101,10 @@ final class DesktopController: NSObject, NSApplicationDelegate {
         let panel = FloatingIndicator(source: viewer, toggle: toggle, open: open)
         panel.onMove = { [weak self] in self?.reviews?.follow($0) }
         indicator = panel
-        menu = StatusMenu(source: viewer, indicator: panel, name: PairingChannel.current.appName, toggle: toggle, open: open)
+        menu = StatusMenu(source: viewer, name: PairingChannel.current.appName, updater: updater, actions: .init(
+            open: open,
+            settings: { [weak self] in self?.showSettings() },
+            updates: { [weak self] in self?.showUpdates() }))
         if !setupVisible && !viewer.showingSetup && access.allowed { panel.show() }
         updater.isReading = { [weak session] in session?.hasUnfinishedReading ?? false }
         updater.start()
@@ -107,7 +112,10 @@ final class DesktopController: NSObject, NSApplicationDelegate {
             self, selector: #selector(checkAfterWake), name: NSWorkspace.didWakeNotification, object: nil)
     }
 
-    func applicationDidBecomeActive(_ notification: Notification) { updater.checkSoon() }
+    func applicationDidBecomeActive(_ notification: Notification) {
+        updater.checkSoon()
+        if monitor.awaitsAccess { installShortcut() }
+    }
 
     @objc private func checkAfterWake() { updater.checkSoon(afterWake: true) }
 
@@ -157,6 +165,18 @@ final class DesktopController: NSObject, NSApplicationDelegate {
         openViewer?()
     }
 
+    func showSettings() {
+        settingsRequest.pending = true
+        showViewer()
+    }
+
+    /// The result of a check shows only in Settings.
+    func showUpdates() {
+        if updater.update == nil { updater.checkForUpdates() }
+        settingsRequest.updates = true
+        showSettings()
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         showViewer()
         return false
@@ -192,7 +212,10 @@ final class DesktopController: NSObject, NSApplicationDelegate {
         let prefs = preferences
         reviews?.suspendShortcuts(preferences.recordingShortcut)
         let shortcut = withObservationTracking {
-            prefs.shortcutEnabled && !prefs.recordingShortcut ? prefs.shortcut : nil
+            guard prefs.shortcutEnabled, !prefs.recordingShortcut else { return HoldShortcut?.none }
+            // Only a lone modifier depends on typing access.
+            if prefs.shortcut.loneModifier != nil { _ = access.allowed }
+            return prefs.shortcut
         } onChange: { [weak self] in
             Task { @MainActor in self?.installShortcut() }
         }
@@ -206,7 +229,10 @@ final class DesktopController: NSObject, NSApplicationDelegate {
                 if session.canStart { session.pressShortcut() }
                 else if session.phase == .ready, !self.updater.holdsReadings, self.access.allowed,
                         self.indicator?.showMissingFace() == true { return }
-                else if session.phase == .off || session.phase == .ready { self.showViewer() }
+                // Holding a modifier is too common to pull the window forward.
+                else if shortcut.loneModifier == nil, session.phase == .off || session.phase == .ready {
+                    self.showViewer()
+                }
             }, released: {
                 if session.shortcutStarted { session.release() }
             }, cancelled: {
@@ -216,6 +242,14 @@ final class DesktopController: NSObject, NSApplicationDelegate {
             prefs.shortcutError = error.localizedDescription
         }
     }
+}
+
+/// Asks the window, which may not exist yet, to show Settings.
+@MainActor @Observable
+final class SettingsRequest {
+    var pending = false
+    /// Scroll down to the update status.
+    var updates = false
 }
 
 extension Viewer: IndicatorSource {}

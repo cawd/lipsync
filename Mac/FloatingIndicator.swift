@@ -1,4 +1,5 @@
 import AppKit
+@preconcurrency import ApplicationServices
 import SwiftUI
 import QuartzCore
 
@@ -11,14 +12,73 @@ private extension NSScreen {
     }
 }
 
+extension IndicatorDisplay {
+    /// Connected displays, primary first.
+    @MainActor static var connected: [IndicatorDisplay] {
+        var seen = Set<String>()
+        return NSScreen.screens.enumerated().map { index, screen in
+            var id = screen.indicatorID
+            // Some identical monitors report the same serial number.
+            if !seen.insert(id).inserted { id += "-\(index)" }
+            return IndicatorDisplay(id: id, frame: screen.frame, visibleFrame: screen.visibleFrame)
+        }
+    }
+}
+
+/// Finds the window the user is working in. Only its bounds are read.
+@MainActor
+enum FocusedWindow {
+    static func frame() -> CGRect? {
+        guard let front = NSWorkspace.shared.frontmostApplication,
+              let primary = NSScreen.screens.first else { return nil }
+        let pid = front.processIdentifier
+        if pid == getpid() {
+            let own = [NSApp.keyWindow, NSApp.mainWindow].compactMap { $0 } + NSApp.orderedWindows
+            return own.first { $0.isVisible && !$0.isMiniaturized && $0.canBecomeMain }?.frame
+        }
+        let height = primary.frame.height
+        if CursorInsertion.authorized(for: front.bundleIdentifier) {
+            let app = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(app, 0.1)
+            if let raw = value(kAXFocusedWindowAttribute, of: app), CFGetTypeID(raw) == AXUIElementGetTypeID() {
+                let window = raw as! AXUIElement
+                AXUIElementSetMessagingTimeout(window, 0.1)
+                // The Finder desktop spans every display as a focused scroll area.
+                if value(kAXRoleAttribute, of: window) as? String == kAXScrollAreaRole { return nil }
+                if let rect = bounds(of: window), IndicatorDisplay.isUsable(rect) {
+                    return IndicatorDisplay.flipped(rect, primaryHeight: height)
+                }
+            }
+        }
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+        return IndicatorDisplay.frontWindow(of: pid, in: list as? [[String: Any]] ?? [], primaryHeight: height)
+    }
+
+    private static func value(_ name: String, of element: AXUIElement) -> CFTypeRef? {
+        var raw: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element, name as CFString, &raw) == .success ? raw : nil
+    }
+
+    private static func bounds(of window: AXUIElement) -> CGRect? {
+        guard let p = value(kAXPositionAttribute, of: window), CFGetTypeID(p) == AXValueGetTypeID(),
+              let s = value(kAXSizeAttribute, of: window), CFGetTypeID(s) == AXValueGetTypeID() else { return nil }
+        var origin = CGPoint.zero, size = CGSize.zero
+        guard AXValueGetValue(p as! AXValue, .cgPoint, &origin),
+              AXValueGetValue(s as! AXValue, .cgSize, &size) else { return nil }
+        return CGRect(origin: origin, size: size)
+    }
+}
+
 @MainActor
 final class FloatingIndicator: NSPanel {
     private let source: any IndicatorSource
     private let state = IndicatorState()
     private let host: IndicatorHost
-    private let defaults: UserDefaults
+    private let positions: IndicatorPositions
     private var placement = IndicatorPlacement.standard
-    private var home: NSScreen?
+    private var home = IndicatorHome()
+    /// A prompt asked where the hidden pill will appear.
+    private var reserved = false
     private var presence = IndicatorPresence()
     private(set) var motion = IndicatorMotion()
     private let toggleReading: () -> Void
@@ -38,7 +98,7 @@ final class FloatingIndicator: NSPanel {
     init(source: any IndicatorSource, defaults: UserDefaults = .standard,
          toggle: @escaping () -> Void, open: @escaping () -> Void) {
         self.source = source
-        self.defaults = defaults
+        positions = IndicatorPositions(defaults: defaults)
         toggleReading = toggle
         openViewer = open
         presence.enabled = false
@@ -62,11 +122,10 @@ final class FloatingIndicator: NSPanel {
         host.sizingOptions = []
         host.safeAreaRegions = []
         contentView = host
-        NotificationCenter.default.addObserver(self, selector: #selector(restorePosition(_:)),
+        NotificationCenter.default.addObserver(self, selector: #selector(displaysChanged(_:)),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
         // Compile the shader before the first reading needs it.
         _ = PillSwarmRenderer.shared
-        restorePosition()
         session.onNotice = { [weak self] text, problem in
             self?.post(IndicatorNotice(text: text, kind: problem ? .problem : .hint))
         }
@@ -81,7 +140,6 @@ final class FloatingIndicator: NSPanel {
     func show() {
         guard !presence.enabled else { return }
         presence.enabled = true
-        restorePosition()
         refresh()
     }
 
@@ -90,6 +148,7 @@ final class FloatingIndicator: NSPanel {
         presence.clearNotice()
         press = nil
         dragging = false
+        reserved = false
         motion.reset()
         state.mode = .hidden
         schedule()
@@ -104,8 +163,13 @@ final class FloatingIndicator: NSPanel {
     /// Where the pill rests beside a prompt, or nil while it may not appear.
     var restingFrame: NSRect? {
         guard presence.enabled else { return nil }
-        if !isVisible { restorePosition() }
-        return home == nil ? nil : anchor
+        if !motion.target.isVisible && !reserved {
+            chooseDisplay()
+            // The prompt attaches in this same turn, if it opens at all.
+            reserved = true
+            Task { @MainActor [weak self] in self?.reserved = false }
+        }
+        return home.current == nil ? nil : anchor
     }
 
     private var anchor: NSRect {
@@ -119,6 +183,7 @@ final class FloatingIndicator: NSPanel {
     func setLearning(_ open: Bool) {
         guard presence.learning != open else { return }
         syncReading()
+        if !open { reserved = false }
         presence.setLearning(open, at: Self.now)
         if open { state.warning = session.insertionIssue != nil }
         refresh(after: open ? 0 : IndicatorTiming.handoff)
@@ -149,36 +214,41 @@ final class FloatingIndicator: NSPanel {
         Task { @MainActor [weak self] in self?.refresh() }
     }
 
-    var hasCustomPosition: Bool {
-        guard let id = defaults.string(forKey: "indicatorDisplay") else { return false }
-        return defaults.array(forKey: "indicatorEdge.\(id)") != nil
-            || IndicatorPlacement.migrate(defaults.array(forKey: "indicatorPosition.\(id)") as? [Double]) != nil
-    }
-
-    func resetPosition() {
-        for key in defaults.dictionaryRepresentation().keys
-        where key.hasPrefix("indicatorPosition.") || key.hasPrefix("indicatorEdge.") {
-            defaults.removeObject(forKey: key)
-        }
-        defaults.removeObject(forKey: "indicatorDisplay")
+    @objc private func displaysChanged(_ notification: Notification) {
+        // A hidden pill chooses again when it next appears.
+        guard isVisible || reserved else { return }
+        press = nil
+        dragging = false
         restorePosition()
     }
 
-    @objc private func restorePosition(_ notification: Notification? = nil) {
-        let id = defaults.string(forKey: "indicatorDisplay")
-        guard let display = NSScreen.screens.first(where: { $0.indicatorID == id })
-                ?? NSScreen.main else { return }
-        let key = "indicatorEdge.\(display.indicatorID)"
-        let saved = defaults.array(forKey: key) as? [Double]
-            ?? IndicatorPlacement.migrate(defaults.array(forKey: "indicatorPosition.\(display.indicatorID)") as? [Double])
-        move(to: IndicatorPlacement.restore(saved, in: display.visibleFrame), on: display)
+    /// Keeps the pill on its display, or finds another if that one is gone.
+    private func restorePosition() {
+        let displays = IndicatorDisplay.connected
+        guard let display = home.revalidate(in: displays, window: FocusedWindow.frame,
+                                            pointer: { NSEvent.mouseLocation }) else { return }
+        move(to: positions.placement(on: display), on: display)
     }
 
-    private func move(to target: IndicatorPlacement, on display: NSScreen) {
+    private func chooseDisplay() {
+        let previous = home.current?.id
+        guard let display = home.choose(in: IndicatorDisplay.connected, window: FocusedWindow.frame,
+                                        pointer: { NSEvent.mouseLocation }) else { return }
+        // Open afresh on another display instead of jumping there mid-motion.
+        if isVisible && previous != display.id {
+            stopClock()
+            motion.reset()
+        }
+        move(to: positions.placement(on: display), on: display)
+    }
+
+    private func move(to target: IndicatorPlacement, on display: IndicatorDisplay) {
         placement = target
-        home = display
+        home.settle(on: display)
         motion.place(target, in: display.visibleFrame)
         render(exact: true)
+        // AppKit may have shifted the window when a display went away.
+        if frame != state.canvas { setFrame(state.canvas, display: false) }
         onMove(anchor)
     }
 
@@ -241,9 +311,15 @@ final class FloatingIndicator: NSPanel {
         let next = presence.mode
         schedule()
         guard next != motion.target else { return }
-        if next.isVisible && !isVisible {
-            restorePosition()
-            guard home != nil else { return }
+        if next.isVisible {
+            let fromPill = press != nil || session.indicatorStarted
+            if !reserved && IndicatorHome.chooses(from: motion.target, to: next, fromPill: fromPill) {
+                chooseDisplay()
+            } else if home.current == nil {
+                chooseDisplay()
+            }
+            reserved = false
+            guard home.current != nil else { return }
         }
         if motion.isSettled { motion.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
         var size: CGSize?
@@ -388,8 +464,8 @@ final class FloatingIndicator: NSPanel {
                 if press.phase == session.phase && press.mode == presence.mode { activate() }
                 return
             }
-            let display = NSScreen.screens.first { $0.frame.contains(cursor) } ?? home ?? NSScreen.main
-            guard let display else { return }
+            guard let display = IndicatorDisplay.containing(cursor, in: IndicatorDisplay.connected)
+                    ?? home.current else { return }
             let snap = IndicatorPlacement.nearest(to: cursor, in: display.visibleFrame,
                                                   magnetic: !event.modifierFlags.contains(.option))
             // Preview the exact drop position near the perimeter. Across the
@@ -404,8 +480,7 @@ final class FloatingIndicator: NSPanel {
                 return
             }
             dragging = false
-            defaults.set(display.indicatorID, forKey: "indicatorDisplay")
-            defaults.set(snap.savedPosition, forKey: "indicatorEdge.\(display.indicatorID)")
+            positions.save(snap, on: display)
             move(to: snap, on: display)
         default:
             super.sendEvent(event)

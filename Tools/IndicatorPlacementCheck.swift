@@ -1,4 +1,4 @@
-// xcrun swiftc -swift-version 6 Mac/IndicatorPlacement.swift Mac/IndicatorPresence.swift Tools/IndicatorPlacementCheck.swift -o .build/indicator-check
+// xcrun swiftc -swift-version 6 Mac/IndicatorPlacement.swift Mac/IndicatorPresence.swift Mac/IndicatorDisplay.swift Tools/IndicatorPlacementCheck.swift -o .build/indicator-check
 import CoreGraphics
 import Foundation
 
@@ -85,8 +85,132 @@ import Foundation
             precondition(IndicatorPlacement.restore([0.02, 0.51], in: area).savedPosition == [0, 0.5])
         }
         checkPresence()
+        checkDisplays()
         for area in displays { checkMotion(in: area) }
-        print("Continuous edge placement, magnets, inward growth, display restoration, visibility and motion passed.")
+        print("Continuous edge placement, magnets, inward growth, display restoration, active display choice, visibility and motion passed.")
+    }
+
+    static func checkDisplays() {
+        // A Retina laptop with a 1x monitor to its left and above, and a
+        // portrait monitor on the right. Frames are in points.
+        let laptop = IndicatorDisplay(id: "laptop", frame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+                                      visibleFrame: CGRect(x: 0, y: 70, width: 1512, height: 879))
+        let left = IndicatorDisplay(id: "left", frame: CGRect(x: -2560, y: -200, width: 2560, height: 1440),
+                                    visibleFrame: CGRect(x: -2560, y: -200, width: 2560, height: 1415))
+        let right = IndicatorDisplay(id: "right", frame: CGRect(x: 1512, y: 300, width: 1080, height: 1920))
+        let above = IndicatorDisplay(id: "above", frame: CGRect(x: -200, y: 982, width: 1920, height: 1080))
+        let all = [laptop, left, right]
+        func pick(_ window: CGRect?, _ x: CGFloat, _ y: CGFloat, in displays: [IndicatorDisplay] = all) -> String? {
+            IndicatorDisplay.active(in: displays, window: { window }, pointer: { CGPoint(x: x, y: y) })?.id
+        }
+        let onLeft = CGRect(x: -2000, y: 100, width: 900, height: 700)
+        let onRight = CGRect(x: 1600, y: 600, width: 800, height: 1000)
+
+        // No display, and a single display that needs no lookup.
+        precondition(pick(onLeft, 0, 0, in: []) == nil)
+        precondition(IndicatorDisplay.active(in: [laptop], window: { preconditionFailure() },
+                                             pointer: { preconditionFailure() }) == laptop)
+
+        // The focused window wins over the pointer.
+        precondition(pick(onLeft, 500, 500) == "left")
+        precondition(pick(onRight, -500, 500) == "right")
+        precondition(pick(right.frame, 0, 0) == "right")
+        // A window across two displays belongs where most of it is.
+        precondition(pick(CGRect(x: -700, y: 100, width: 1000, height: 500), 500, 500) == "left")
+        precondition(pick(CGRect(x: -300, y: 100, width: 1000, height: 500), -500, 500) == "laptop")
+        precondition(pick(CGRect(x: -500, y: 100, width: 1000, height: 500), -500, 500) == "laptop")
+        // Without a usable window the pointer decides.
+        for window in [nil, .zero, .null, .infinite, CGRect(x: 9000, y: 9000, width: 400, height: 300)] as [CGRect?] {
+            precondition(pick(window, 2000, 1000) == "right")
+            precondition(pick(window, -1, -100) == "left")
+        }
+        // The pointer on a shared edge or at the outer top and right edges.
+        precondition(pick(nil, 0, 500) == "laptop")
+        precondition(pick(nil, 2592, 1000) == "right")
+        precondition(pick(nil, -1000, 1240) == "left")
+        precondition(pick(nil, 9000, 9000) == "laptop")
+
+        // Top-left based coordinates from Accessibility and the window server.
+        let stacked = [laptop, above]
+        let flipped = IndicatorDisplay.flipped(CGRect(x: 100, y: -900, width: 800, height: 600), primaryHeight: 982)
+        precondition(flipped == CGRect(x: 100, y: 1282, width: 800, height: 600))
+        precondition(pick(flipped, 100, 100, in: stacked) == "above")
+        func entry(_ pid: Int, _ rect: CGRect, layer: Int = 0, alpha: Double = 1) -> [String: Any] {
+            [kCGWindowOwnerPID as String: NSNumber(value: pid), kCGWindowLayer as String: NSNumber(value: layer),
+             kCGWindowAlpha as String: NSNumber(value: alpha), kCGWindowBounds as String: rect.dictionaryRepresentation]
+        }
+        let front = CGRect(x: -2000, y: 182, width: 900, height: 700)
+        let list = [entry(7, front), entry(42, front, layer: 25), entry(42, front, alpha: 0),
+                    entry(42, CGRect(x: 0, y: 0, width: 1512, height: 24)), entry(42, front),
+                    entry(42, CGRect(x: 100, y: 100, width: 800, height: 600))]
+        precondition(IndicatorDisplay.frontWindow(of: 42, in: list, primaryHeight: 982) == onLeft)
+        precondition(IndicatorDisplay.frontWindow(of: 9, in: list, primaryHeight: 982) == nil)
+
+        // Each new reading looks again. What follows a reading stays with it.
+        let notice = IndicatorMode.notice(IndicatorNotice(text: "No words recognized.", kind: .hint))
+        for next in [IndicatorMode.reading, .seeking, .learning, notice] {
+            precondition(IndicatorHome.chooses(from: .hidden, to: next))
+            precondition(!IndicatorHome.chooses(from: next, to: .hidden))
+        }
+        for previous in [IndicatorMode.learning, .seeking, notice] {
+            precondition(IndicatorHome.chooses(from: previous, to: .reading))
+            precondition(!IndicatorHome.chooses(from: previous, to: .reading, fromPill: true))
+        }
+        precondition(IndicatorHome.chooses(from: notice, to: .seeking))
+        precondition(!IndicatorHome.chooses(from: .reading, to: .learning))
+        precondition(!IndicatorHome.chooses(from: .reading, to: notice))
+        precondition(!IndicatorHome.chooses(from: .learning, to: notice))
+        precondition(!IndicatorHome.chooses(from: notice, to: .learning))
+
+        // The pill stays on its display through rearrangements and moves
+        // only when that display is disconnected.
+        var home = IndicatorHome()
+        let center = { CGPoint(x: 700, y: 500) }
+        precondition(home.choose(in: all, window: { onLeft }, pointer: center) == left)
+        precondition(home.revalidate(in: all, window: { onRight }, pointer: center) == left)
+        let rescaled = IndicatorDisplay(id: "left", frame: CGRect(x: -1920, y: 0, width: 1920, height: 1080))
+        precondition(home.revalidate(in: [laptop, rescaled, right], window: { nil }, pointer: center) == rescaled)
+        precondition(home.revalidate(in: [laptop, right], window: { onRight }, pointer: center) == right)
+        precondition(home.revalidate(in: [laptop, left], window: { nil }, pointer: { CGPoint(x: -50, y: 0) }) == left)
+        precondition(home.revalidate(in: [laptop], window: { onLeft }, pointer: center) == laptop)
+        precondition(home.revalidate(in: [], window: { nil }, pointer: center) == nil)
+        precondition(home.revalidate(in: all, window: { onRight }, pointer: center) == right)
+        home.settle(on: left)
+        precondition(home.revalidate(in: all, window: { onRight }, pointer: center) == left)
+
+        // Saved positions stay per display. Others borrow the latest one.
+        let suite = "indicator-check-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let positions = IndicatorPositions(defaults: defaults)
+        precondition(positions.placement(on: left) == .standard)
+        defaults.set([1.0, 0.0], forKey: "indicatorPosition.laptop")
+        defaults.set("laptop", forKey: "indicatorDisplay")
+        precondition(positions.placement(on: left) == .standard)
+        defaults.set([0.5, 0.0], forKey: "indicatorEdge.laptop")
+        precondition(positions.placement(on: left).savedPosition == [0.5, 0])
+        positions.save(.restore([0, 0.3], in: left.visibleFrame), on: left)
+        precondition(positions.placement(on: laptop).savedPosition == [0.5, 0])
+        precondition(positions.placement(on: left).savedPosition == [0, 0.3])
+        precondition(positions.placement(on: right).savedPosition == [0, 0.3])
+        defaults.set([4.0, 4.0], forKey: "indicatorEdge.right")
+        precondition(positions.placement(on: right).savedPosition == [0, 0.3])
+
+        // The pill and whatever attaches to it resolve to the same display.
+        for display in all {
+            for saved in [[1, 0.5], [0, 0.5], [0.5, 0], [0.5, 1], [0, 0], [1, 1]] {
+                var m = IndicatorMotion()
+                m.place(.restore(saved, in: display.visibleFrame), in: display.visibleFrame)
+                m.show(.reading)
+                precondition(display.visibleFrame.contains(m.anchor))
+                precondition(display.frame.insetBy(dx: -1, dy: -1).contains(m.canvas))
+                precondition(IndicatorDisplay.nearest(to: m.anchor, in: all) == display)
+            }
+        }
+        // Just outside a large display, its edge is nearer than a small one's center.
+        let wide = IndicatorDisplay(id: "wide", frame: CGRect(x: 0, y: 0, width: 5000, height: 1000))
+        let small = IndicatorDisplay(id: "small", frame: CGRect(x: 5200, y: 0, width: 400, height: 400))
+        precondition(IndicatorDisplay.nearest(to: CGRect(x: 5010, y: 100, width: 10, height: 10), in: [small, wide]) == wide)
     }
 
     static func checkPresence() {

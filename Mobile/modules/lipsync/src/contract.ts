@@ -8,7 +8,7 @@ export type Json = null | boolean | number | string | Json[] | { [k: string]: Js
 // ---------- LipSync ----------
 export interface AppInfo {
   apiVersion: 1;
-  capabilities: string[];          // e.g. "data.mesh", "data.channel", "ui.swarm", "ui.appearance", "core.touch"
+  capabilities: string[];          // e.g. "data.mesh", "data.channel", "ui.swarm", "ui.appearance", "core.touch", "core.macs"
   channel: "release" | "lab";
   appName: string;                 // "LipSync" | "LipSync Lab"
   version: string; build: string; bundleId: string;
@@ -36,6 +36,7 @@ export interface Snapshot {
     updateRequired: { device: "phone" | "mac"; message: string; hasStoreLink: boolean } | null;
   };
   pairing: {
+    macs?: SavedMac[];               // most recent first; the first is in use. Needs "core.macs"
     remembersMac: boolean; paused: boolean; discovering: boolean; searching: boolean;
     skippedMac: boolean; waitingForSavedMac: boolean; canResumeSavedMac: boolean;
     prompt: { id: string; macName: string; code: string; approvedHere: boolean;
@@ -60,6 +61,8 @@ export interface Snapshot {
   policy: Policy;
 }
 
+export interface SavedMac { id: string; name: string }
+
 export interface Policy {
   autoDiscover: boolean;           // default true: unpaired app looks for a Mac on open
   autoReconnect: boolean;          // default true: saved Mac reconnects on open
@@ -78,6 +81,8 @@ export interface LipSyncModule {
   disconnect(): Promise<boolean>;          // also cancels discovery
   // Native code shows pairing consent on its own screen. There is no JS call that grants it.
   declineMac(promptId: string): Promise<boolean>;
+  connectMac?(id: string): Promise<boolean>;       // gated*; leaves the current Mac. Needs "core.macs"
+  forgetSavedMac?(id: string): Promise<boolean>;   // native confirmation alert. Needs "core.macs"
   forgetMac(): Promise<boolean>;           // native confirmation alert; true if forgotten
   dismissStorageIssue(): Promise<void>;
 

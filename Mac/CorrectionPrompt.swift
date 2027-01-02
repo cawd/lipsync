@@ -97,13 +97,8 @@ import SwiftUI
     private static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     private static func area(for rect: NSRect) -> NSRect {
-        let center = NSPoint(x: rect.midX, y: rect.midY)
-        let screen = NSScreen.screens.first { $0.frame.contains(center) }
-            ?? NSScreen.screens.min { a, b in
-                hypot(a.frame.midX - center.x, a.frame.midY - center.y)
-                    < hypot(b.frame.midX - center.x, b.frame.midY - center.y)
-            }
-        return screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+        IndicatorDisplay.nearest(to: rect, in: IndicatorDisplay.connected)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
     }
 
     private func perform(_ action: CorrectionAction) {

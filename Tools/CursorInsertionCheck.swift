@@ -13,24 +13,6 @@ import Foundation
         CursorInsertion.promptMouseDown(secondary: true)
         precondition(initial == CursorInsertion.editorClicks(left: 19, right: 3, other: 0))
         precondition(initial != CursorInsertion.editorClicks(left: 20, right: 3, other: 0))
-        typealias Menu = CursorInsertion.MenuClicks
-        let left: SIMD3<UInt32> = [1, 0, 0], right: SIMD3<UInt32> = [0, 1, 0]
-        precondition(Menu.opener(pressed: 1, sinceLeft: 3, sinceRight: 9, inMenuBar: false) == left)
-        precondition(Menu.opener(pressed: 2, sinceLeft: 0, sinceRight: 0, inMenuBar: true) == right)
-        precondition(Menu.opener(pressed: 0, sinceLeft: 0.1, sinceRight: 9, inMenuBar: true) == left)
-        precondition(Menu.opener(pressed: 0, sinceLeft: 9, sinceRight: 0.1, inMenuBar: true) == right)
-        // Opened from the keyboard or VoiceOver.
-        precondition(Menu.opener(pressed: 0, sinceLeft: 4, sinceRight: 9, inMenuBar: true) == .zero)
-        precondition(Menu.opener(pressed: 0, sinceLeft: 0.1, sinceRight: 9, inMenuBar: false) == .zero)
-        var menu = Menu(opened: [10, 5, 0], opener: left)
-        precondition(menu.spent(now: [10, 5, 0]) == left) // press, drag, release
-        precondition(menu.spent(now: [11, 5, 0]) == [2, 0, 0]) // click to open, click to choose
-        precondition(menu.spent(now: [11, 6, 0]) == [2, 1, 0])
-        precondition(menu.spent(now: [13, 5, 0]) == nil)
-        precondition(menu.spent(now: [10, 5, 1]) == nil)
-        precondition(menu.spent(now: [9, 5, 0]) == nil)
-        menu.closed = [11, 5, 0]
-        precondition(menu.spent(now: [12, 5, 0]) == [2, 0, 0]) // a later click still counts
         precondition(CursorInsertion.isWebEditor(bundleID: "com.openai.codex", electron: false))
         precondition(CursorInsertion.isWebEditor(bundleID: "com.google.Chrome", electron: false))
         precondition(!CursorInsertion.isWebEditor(bundleID: "com.apple.TextEdit", electron: false))

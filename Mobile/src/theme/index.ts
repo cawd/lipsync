@@ -42,6 +42,9 @@ export interface Palette {
   buttonFill: string;
   buttonGlass: boolean;
   buttonGlassTint: string | undefined;
+  surface: string;
+  pressed: string;
+  destructive: string;
   /** The reading light. The last field stop matches `background`. */
   field: GradientStop[];
   glint: GradientStop[];
@@ -73,6 +76,9 @@ export const palettes: Record<Scheme, Palette> = {
     buttonText: white,
     buttonFill: 'rgba(255, 255, 255, 0.18)',
     buttonGlass: true,
+    surface: '#1C1C1E',
+    pressed: 'rgba(255, 255, 255, 0.1)',
+    destructive: '#FF453A',
     buttonGlassTint: undefined,
     field: [
       [0, 0.21, 0.15, 0.46, 1],
@@ -102,6 +108,9 @@ export const palettes: Record<Scheme, Palette> = {
     buttonText: white,
     buttonFill: ink,
     buttonGlass: false,
+    surface: '#F2F2F7',
+    pressed: 'rgba(0, 0, 0, 0.07)',
+    destructive: '#FF3B30',
     buttonGlassTint: undefined,
     field: [
       [0, 0.8, 0.74, 1, 1],
@@ -128,6 +137,7 @@ export const theme = {
     status: { style: 'subheadline', weight: 'medium' },
     body: { style: 'subheadline', weight: 'regular' },
     button: { style: 'body', weight: 'semibold' },
+    macName: { style: 'body', weight: 'medium' },
     privacy: { style: 'caption', weight: 'regular' },
     guide: { style: 'subheadline', weight: 'medium' },
     guideIcon: { style: 'body', weight: 'semibold' },
@@ -142,6 +152,8 @@ export const theme = {
 
   symbols: {
     mac: { name: 'sf:laptopcomputer', weight: 'medium', width: 1.55, height: 1.0 },
+    add: { name: 'sf:plus', weight: 'medium', width: 1.55, height: 1.0 },
+    forget: { name: 'sf:trash.fill', weight: 'semibold', width: 1.15, height: 1.2 },
     menu: { name: 'sf:chevron.down', weight: 'semibold', width: 1.05, height: 0.7, size: 12 },
     privacy: { name: 'sf:lock.fill', weight: 'regular', width: 0.9, height: 1.15 },
     slideUp: { name: 'sf:chevron.up', weight: 'semibold', width: 1.1, height: 0.7 },
@@ -170,7 +182,6 @@ export const theme = {
     outerPadding: 16,
     innerPadding: 24,
     iconGap: 6,
-    connectIconGap: 8,
     chevronInset: 4,
   },
 
@@ -192,6 +203,20 @@ export const theme = {
     radius: null as number | null,
     pressedOpacity: 0.7,
     plainPressedOpacity: 0.4,
+  },
+
+  macs: {
+    rowHeight: 50, spacing: 8, padding: 20, inset: 14, gap: 12,
+    /** Most rows shown whole before the list scrolls, and how many always do. */
+    visible: 5, minVisible: 4,
+    /** Share of the next row left showing, and the height of the fade over it. */
+    peek: 0.6, fade: 26,
+    /** Space kept below the wave's center, as a share of its height. The wave itself is much thinner than its box. */
+    waveClearance: 0.05,
+    /** Width of the Forget capsule at the default text size, and its distance from the row. */
+    action: 104, actionGap: 8, actionIconGap: 6,
+    /** Drag before a swipe starts, share of the row for a full swipe, and settling time. */
+    slop: 10, full: 0.6, settle: 280,
   },
 
   privacy: { padding: 20, iconGap: 8.5 },

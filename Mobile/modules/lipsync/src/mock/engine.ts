@@ -2,7 +2,7 @@ import type {
   AppInfo, Caption, ChannelMessage, Json, LipSyncDataModule, LipSyncModule, LipSyncUpdatesModule,
   MeshFrame, MotionFrame, MotionOptions, RawMessage, Snapshot, Subscription, UpdateStatus,
 } from '../contract';
-import { blank, findFixture, noReading, prompt, sampleText, session, toSnapshot, type Fixture, type MockState } from './fixtures';
+import { blank, findFixture, noReading, prompt, sampleText, savedMacs, session, toSnapshot, type Fixture, type MockState } from './fixtures';
 
 type Haptic = Parameters<LipSyncModule['haptic']>[0];
 
@@ -135,6 +135,12 @@ export function createMock(options: MockOptions = {}): MockEngine {
     state.capture = { state: 'idle', error: null, tracked: false };
   }
   function connect() {
+    if (state.macs && state.discovering) {
+      const name = state.prompt?.macName ?? 'MacBook Pro';
+      const others = savedMacs(state);
+      const id = others.find((m) => m.name === name)?.id ?? `mac-${++prompts + 10}`;
+      state.macs = [{ id, name }, ...others.filter((m) => m.id !== id)];
+    }
     Object.assign(state, { link: 'reading', remembersMac: true, paused: false, discovering: false, skippedMac: false, prompt: null, session, reading: { ...noReading, phase: 'ready' } });
     state.capture = { state: 'running', error: null, tracked: true };
     commit();
@@ -242,9 +248,25 @@ export function createMock(options: MockOptions = {}): MockEngine {
     };
   }
 
+  async function forget(id?: string) {
+    if (options.confirmForget && !(await options.confirmForget())) return false;
+    const macs = savedMacs(state);
+    const rest = macs.filter((m) => m.id !== id);
+    if (state.macs) state.macs = rest;
+    if (rest.length) {
+      if (macs[0]?.id === id) { reset(); state.paused = true; }
+      commit();
+      return true;
+    }
+    reset();
+    Object.assign(state, { remembersMac: false, discovering: false, skippedMac: false, paused: true, storageIssue: null });
+    commit();
+    return true;
+  }
+
   const core: LipSyncModule = {
     info: {
-      apiVersion: 1, capabilities: ['data.motion', 'data.mesh', 'data.stats', 'data.channel', 'data.raw', 'data.features', 'ui.swarm', 'ui.mesh', 'ui.appearance'], channel: 'lab', appName: 'LipSync Lab',
+      apiVersion: 1, capabilities: ['data.motion', 'data.mesh', 'data.stats', 'data.channel', 'data.raw', 'data.features', 'ui.swarm', 'ui.mesh', 'ui.appearance', 'core.macs'], channel: 'lab', appName: 'LipSync Lab',
       version: '1.0.0', build: '1', bundleId: 'com.jasonstock.lipsync.capture.lab', simulator: true,
       preview: fixture ? options.fixture! : null, ...options.info,
     },
@@ -277,13 +299,19 @@ export function createMock(options: MockOptions = {}): MockEngine {
       commit();
       return true;
     }),
-    forgetMac: command('forgetMac', async () => {
-      if (options.confirmForget && !(await options.confirmForget())) return false;
+    connectMac: command('connectMac', (id: string) => {
+      const macs = savedMacs(state);
+      const mac = macs.find((m) => m.id === id);
+      if (!mac || state.discovering) return false;
       reset();
-      Object.assign(state, { remembersMac: false, discovering: false, skippedMac: false, paused: true, storageIssue: null });
+      state.macs = [mac, ...macs.filter((m) => m !== mac)];
+      state.paused = false;
+      listen();
       commit();
       return true;
     }),
+    forgetSavedMac: command('forgetSavedMac', (id: string) => forget(id)),
+    forgetMac: command('forgetMac', () => forget(savedMacs(state)[0]?.id)),
     dismissStorageIssue: async () => {
       calls.push({ name: 'dismissStorageIssue', args: [] });
       state.storageIssue = null;

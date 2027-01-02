@@ -199,7 +199,11 @@ final class ReadingSession {
     @ObservationIgnored private var scriptRecords: UInt16 = 0
     @ObservationIgnored private var outbox: ScriptChannel.Outbox?
     @ObservationIgnored private var pump: Task<Void, Never>?
-    private var offered: ProtocolOffer { protocolOffer.adding(scriptFeatures: jsFeatures) }
+    private var offered: ProtocolOffer {
+        var offer = protocolOffer.adding(scriptFeatures: jsFeatures)
+        offer.macName = macIdentity.name
+        return offer
+    }
     var hasScriptChannel: Bool { outbox != nil }
 
     // `frames` holds the run being decoded. Once a gap closes that run,

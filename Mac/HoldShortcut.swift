@@ -37,6 +37,16 @@ struct HoldShortcut: Codable, Equatable {
         self.init(code: UInt32(event.keyCode), modifiers: modifiers, key: key)
     }
 
+    /// A modifier held on its own. Stored without modifiers, which older
+    /// versions refuse to bind.
+    init(alone key: ModifierKey) {
+        self.init(code: UInt32(key.code), modifiers: 0, key: key.label)
+    }
+
+    var loneModifier: ModifierKey? {
+        modifiers == 0 ? UInt16(exactly: code).flatMap(ModifierKey.init(code:)) : nil
+    }
+
     private static func modifierCodes(_ flags: NSEvent.ModifierFlags) -> UInt32 {
         var codes: UInt32 = 0
         if flags.contains(.control) { codes |= UInt32(controlKey) }
@@ -59,7 +69,7 @@ struct HoldShortcut: Codable, Equatable {
         return prefix
     }
 
-    var label: String { Self.modifierLabel(modifiers) + key }
+    var label: String { loneModifier?.label ?? Self.modifierLabel(modifiers) + key }
 
     fileprivate static func held(_ modifiers: UInt32) -> Bool {
         let state = CGEventSource.flagsState(.combinedSessionState)
@@ -69,6 +79,94 @@ struct HoldShortcut: Codable, Equatable {
         if state.contains(.maskCommand) { flags.insert(.command) }
         if state.contains(.maskShift) { flags.insert(.shift) }
         return modifierCodes(flags) & modifiers == modifiers
+    }
+}
+
+/// One physical modifier key, told apart from its twin on the other side.
+enum ModifierKey: CaseIterable, Sendable {
+    case leftControl, rightControl, leftOption, rightOption
+    case leftShift, rightShift, leftCommand, rightCommand
+
+    private var spec: (code: Int, flag: NSEvent.ModifierFlags, side: UInt, label: String) {
+        // `side` is the device-dependent bit from IOLLEvent.h.
+        switch self {
+        case .leftControl: (kVK_Control, .control, 0x0001, "Left ⌃")
+        case .rightControl: (kVK_RightControl, .control, 0x2000, "Right ⌃")
+        case .leftOption: (kVK_Option, .option, 0x0020, "Left ⌥")
+        case .rightOption: (kVK_RightOption, .option, 0x0040, "Right ⌥")
+        case .leftShift: (kVK_Shift, .shift, 0x0002, "Left ⇧")
+        case .rightShift: (kVK_RightShift, .shift, 0x0004, "Right ⇧")
+        case .leftCommand: (kVK_Command, .command, 0x0008, "Left ⌘")
+        case .rightCommand: (kVK_RightCommand, .command, 0x0010, "Right ⌘")
+        }
+    }
+
+    init?(code: UInt16) {
+        guard let key = Self.allCases.first(where: { $0.code == code }) else { return nil }
+        self = key
+    }
+
+    var code: UInt16 { UInt16(spec.code) }
+    var label: String { spec.label }
+    var flag: NSEvent.ModifierFlags { spec.flag }
+
+    private static let sides = allCases.reduce(UInt(0)) { $0 | $1.spec.side }
+
+    /// Every modifier held in `flags`. A source that omits side bits counts
+    /// as the key that changed, or as the left one.
+    static func held(_ flags: NSEvent.ModifierFlags, changed: ModifierKey? = nil) -> Set<ModifierKey> {
+        var held = Set<ModifierKey>()
+        let sided = flags.rawValue & sides
+        for key in allCases where flags.contains(key.flag) {
+            if sided & key.spec.side != 0 { held.insert(key) }
+        }
+        for key in allCases where flags.contains(key.flag) && !held.contains(where: { $0.flag == key.flag }) {
+            held.insert(changed?.flag == key.flag ? changed! : key)
+        }
+        return held
+    }
+
+    static func held(in event: NSEvent) -> Set<ModifierKey> {
+        held(event.modifierFlags, changed: ModifierKey(code: event.keyCode))
+    }
+}
+
+/// Follows one modifier from press to release and notices when anything
+/// else joins it.
+struct LoneModifier {
+    enum Step: Equatable { case none, began, ended, spoiled }
+
+    private(set) var key: ModifierKey?
+    private var spoiled = false
+    /// Only this key counts. Nil accepts whichever is pressed first.
+    let only: ModifierKey?
+
+    init(only: ModifierKey? = nil) { self.only = only }
+
+    var isClean: Bool { key != nil && !spoiled }
+
+    mutating func update(_ held: Set<ModifierKey>, busy: Bool = false) -> (Step, ModifierKey?) {
+        if let key {
+            if held.isEmpty {
+                let step: Step = spoiled ? .none : .ended
+                self = LoneModifier(only: only)
+                return (step, key)
+            }
+            return held == [key] ? (.none, key) : (spoil(), key)
+        }
+        guard !held.isEmpty else { return (.none, nil) }
+        if let only, !held.contains(only) { return (.none, nil) }
+        let first = only ?? held.first!
+        key = first
+        spoiled = busy || held.count > 1
+        return (spoiled ? .none : .began, first)
+    }
+
+    /// Another key, click or scroll turned this into a combination.
+    @discardableResult mutating func spoil() -> Step {
+        guard isClean else { return .none }
+        spoiled = true
+        return .spoiled
     }
 }
 
@@ -88,8 +186,10 @@ struct HoldWatch {
     }
 }
 
-/// Subscribe only to the registered chord. No event tap, recording permission
-/// or global stream of unrelated keystrokes is needed.
+/// A chord is bound through Carbon, which needs no permission and sees no
+/// other keystrokes. A lone modifier can't be bound that way, so only then
+/// does the monitor listen to global input, using the Accessibility access
+/// typing already requires. It notes that other input happened, never what.
 @MainActor
 final class ShortcutMonitor {
     private static let signature: OSType = 0x4C53594E // LSYN
@@ -109,6 +209,25 @@ final class ShortcutMonitor {
     var watchInterval = Duration.milliseconds(250)
     var probe: ((_ code: UInt32, _ modifiers: UInt32) -> (key: Bool, modifiers: Bool))?
 
+    // A lone modifier waits briefly so ordinary combinations never start a reading.
+    private var lone: LoneModifier?
+    private var loneMonitors: [Any] = []
+    private var loneDelay: Task<Void, Never>?
+    private var inputAtPress: UInt32 = 0
+    var loneWait = Duration.milliseconds(250)
+    var loneAccess: () -> Bool = { AXIsProcessTrusted() }
+    var loneListens = true
+    var inputCount: () -> UInt32 = ShortcutMonitor.hardwareInput
+    var mouseHeld: () -> Bool = { NSEvent.pressedMouseButtons != 0 }
+    private(set) var awaitsAccess = false
+
+    struct NeedsAccess: LocalizedError {
+        var errorDescription: String? {
+            let pane = if #available(macOS 27, *) { "Device Control and Data Access" } else { "Accessibility" }
+            return "Allow LipSync in \(pane) to use a single modifier key."
+        }
+    }
+
     private struct Unavailable: LocalizedError {
         let errorDescription: String? = "Shortcut unavailable. Try a different combination."
     }
@@ -116,6 +235,20 @@ final class ShortcutMonitor {
     func register(_ shortcut: HoldShortcut, pressed: @escaping () -> Void,
                   released: @escaping () -> Void, cancelled: @escaping () -> Void) throws {
         unregister()
+        if let key = shortcut.loneModifier {
+            guard loneAccess() else {
+                awaitsAccess = true
+                throw NeedsAccess()
+            }
+            code = shortcut.code
+            modifiers = 0
+            self.pressed = pressed
+            self.released = released
+            self.cancelled = cancelled
+            lone = LoneModifier(only: key)
+            if loneListens { listen() }
+            return
+        }
         let target = GetApplicationEventTarget()
         guard shortcut.modifiers & UInt32(controlKey | optionKey | cmdKey) != 0,
               !reserved(shortcut.code, shortcut.modifiers) else { throw Unavailable() }
@@ -145,6 +278,91 @@ final class ShortcutMonitor {
         self.pressed = pressed
         self.released = released
         self.cancelled = cancelled
+    }
+
+    private func listen() {
+        let mask: NSEvent.EventTypeMask = [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown,
+                                           .otherMouseDown, .scrollWheel]
+        let global = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
+            MainActor.assumeIsolated { self?.observe(event) }
+        }
+        let local = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+            MainActor.assumeIsolated { self?.observe(event) }
+            return event
+        }
+        loneMonitors = [global, local].compactMap { $0 }
+    }
+
+    private func observe(_ event: NSEvent) {
+        // Text LipSync types itself is not the user's input.
+        if event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) == Int64(getpid()) { return }
+        switch event.type {
+        case .flagsChanged:
+            if ModifierKey(code: event.keyCode) == nil {
+                // Caps Lock, fn and other toggles.
+                loneInterrupted()
+            } else {
+                loneChanged(ModifierKey.held(in: event), busy: event.modifierFlags.contains(.function))
+            }
+        case .scrollWheel:
+            // Let leftover momentum from an earlier scroll pass.
+            if event.momentumPhase.isEmpty { loneInterrupted() }
+        default:
+            loneInterrupted()
+        }
+    }
+
+    /// Counts presses at the hardware level, including system shortcuts
+    /// that event monitors never see. Reveals nothing about which keys.
+    nonisolated static func hardwareInput() -> UInt32 {
+        [CGEventType.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown].reduce(0) {
+            $0 &+ CGEventSource.counterForEventType(.hidSystemState, eventType: $1)
+        }
+    }
+
+    func loneChanged(_ held: Set<ModifierKey>, busy: Bool = false) {
+        guard var gesture = lone else { return }
+        let (step, _) = gesture.update(held, busy: gesture.key == nil && (busy || mouseHeld()))
+        lone = gesture
+        switch step {
+        case .began:
+            inputAtPress = inputCount()
+            loneDelay = Task { [weak self, loneWait] in
+                do { try await Task.sleep(for: loneWait) } catch { return }
+                guard !Task.isCancelled, let self else { return }
+                self.loneDelay = nil
+                guard self.lone?.isClean == true, !self.loneMissedInput() else { return }
+                self.holdChanged(down: true)
+            }
+        case .ended:
+            stopWaiting()
+            if loneMissedInput(force: true) { cancelHold() }
+            holdChanged(down: false)
+        case .spoiled:
+            stopWaiting()
+            cancelHold()
+            holdChanged(down: false)
+        case .none:
+            break
+        }
+    }
+
+    func loneInterrupted() {
+        guard lone?.spoil() == .spoiled else { return }
+        stopWaiting()
+        cancelHold()
+        holdChanged(down: false)
+    }
+
+    private func loneMissedInput(force: Bool = false) -> Bool {
+        guard inputCount() != inputAtPress else { return false }
+        if !force { loneInterrupted() }
+        return true
+    }
+
+    private func stopWaiting() {
+        loneDelay?.cancel()
+        loneDelay = nil
     }
 
     private func bind(_ code: UInt32, _ modifiers: UInt32, _ id: UInt32) -> EventHotKeyRef? {
@@ -195,7 +413,8 @@ final class ShortcutMonitor {
             active = true
             let escape = UInt32(kVK_Escape)
             // Escape can arrive with the original modifiers still down.
-            for flags in [modifiers, 0] where !reserved(escape, flags) {
+            // A lone modifier already treats Escape as other input.
+            for flags in [modifiers, 0] where lone == nil && !reserved(escape, flags) {
                 if let ref = bind(escape, flags, identifier | 1) { escapes.append(ref) }
             }
             // The hold lasts as long as the chord stays down. Finish it if
@@ -209,8 +428,10 @@ final class ShortcutMonitor {
                 while true {
                     do { try await Task.sleep(for: interval) } catch { return }
                     guard !Task.isCancelled, let self, self.active else { return }
+                    if self.lone != nil, self.loneMissedInput() { return }
                     let state = self.keyState()
                     if check.lost(key: state.key, modifiers: state.modifiers) {
+                        if let key = self.lone?.only { self.lone = LoneModifier(only: key) }
                         self.holdChanged(down: false)
                         return
                     }
@@ -224,12 +445,18 @@ final class ShortcutMonitor {
 
     private func keyState() -> (key: Bool, modifiers: Bool) {
         if let probe { return probe(code, modifiers) }
+        if let key = lone?.only {
+            let flags = NSEvent.ModifierFlags(rawValue: UInt(CGEventSource.flagsState(.combinedSessionState).rawValue))
+            return (false, flags.contains(key.flag))
+        }
         return (CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(code)),
                 HoldShortcut.held(modifiers))
     }
 
     /// Forget a chord whose key-up will not arrive, as after sleep.
     func abandonHold() {
+        stopWaiting()
+        if let key = lone?.only { lone = LoneModifier(only: key) }
         keyDown = false
         endHold()
     }
@@ -246,6 +473,10 @@ final class ShortcutMonitor {
         // Losing the binding mid-hold finishes the reading like a release.
         let finish = active ? released : nil
         abandonHold()
+        loneMonitors.forEach(NSEvent.removeMonitor)
+        loneMonitors = []
+        lone = nil
+        awaitsAccess = false
         if let hotKey { UnregisterEventHotKey(hotKey) }
         if let handler { RemoveEventHandler(handler) }
         hotKey = nil
