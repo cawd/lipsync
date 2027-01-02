@@ -99,6 +99,11 @@ enum CaptureState: Equatable { case idle, requesting, running, denied, interrupt
 
 
 /// A raw connection to the iPhone, standing in for a second or hostile Mac.
+final class ProbeReceiver: ReadingReceiver {
+    func sendControl(_ packet: Data) -> Bool { true }
+    func resetConnection() {}
+}
+
 final class RawMac: Sendable {
     private let connection = NWConnection(host: "127.0.0.1", port: .init(rawValue: FaceWire.port)!, using: .tcp)
     let inbox = Mutex<[Data]>([])
@@ -310,15 +315,29 @@ final class RawMac: Sendable {
         viewer.cancelSetup(dismiss: true)
         camera.stop()
         try await wait { session.phase == .off }
+        // Probing an iPhone that never proves itself keeps the same wait.
+        let awaySince = viewer.awaySince
+        precondition(viewer.joinedSince == nil)
+        let route = session.receiver, probe = ProbeReceiver()
+        session.receiver = probe
+        for _ in 0..<3 {
+            session.receive(payload(try ReadingChannel(role: .phone).resumeOffer()))
+            precondition(viewer.idleConnection == .reconnecting && viewer.awaySince == awaySince)
+            session.disconnected()
+            precondition(viewer.idleConnection == .waiting && viewer.awaySince == awaySince && viewer.joinedSince == nil)
+        }
+        session.receiver = route
         camera.listen()
         precondition(!camera.discovering)
         try await wait { camera.paired && session.phase == .ready }
+        precondition(viewer.joinedSince != nil)
         print("The saved pairing reconnected by itself")
 
         // Pair Again while the saved iPhone is away, then the iPhone returns.
         let saved = macStore.load()
         camera.stop()
         try await wait { session.phase == .off }
+        precondition(viewer.awaySince > awaySince && viewer.joinedSince == nil)
         viewer.presentSetup()
         precondition(viewer.wantsSearch)
         advertisesSaved()
@@ -388,7 +407,13 @@ final class RawMac: Sendable {
         viewer.reconnectPhone()
         // The failure stays known after the link drops.
         try await wait { session.readerFailed && viewer.link != .connected }
+        // Try Again works while an automatic retry is loading.
+        ReaderProcess.waitForWarmUp = true
+        try await wait { session.phase == .preparing }
+        viewer.retryReader()
+        precondition(!session.readerFailed && !viewer.showingSetup && viewer.idleConnection == .waiting)
         ReaderProcess.failsWarmUp = false
+        ReaderProcess.waitForWarmUp = false
         try await wait { camera.paired && session.phase == .ready }
         precondition(viewer.idleConnection == nil && !session.readerFailed)
         precondition(IdleConnection.state(link: .waitingForConnect, nearby: true, remembers: true, paused: false,

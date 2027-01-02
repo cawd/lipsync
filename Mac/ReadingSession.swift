@@ -24,7 +24,11 @@ final class ReadingSession {
     }
     private enum Origin { case phone, shortcut, indicator }
 
-    private(set) var phase = Phase.off
+    private(set) var phase = Phase.off {
+        didSet { if (oldValue == .off) != (phase == .off) { onLinkChanged(phase != .off) } }
+    }
+    /// A proven connection began or ended.
+    @ObservationIgnored var onLinkChanged: (Bool) -> Void = { _ in }
     private(set) var message: String?
     /// The reader couldn't start for a saved iPhone. That drops the link and
     /// the iPhone retries, so this outlasts `message` until the next success.

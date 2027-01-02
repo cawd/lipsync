@@ -422,10 +422,10 @@ private struct ReadingPanel: View {
     let showSettings: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var confirmingForget = false
-    @State private var waited: (wait: StatusWait, stage: StatusWait.Stage) = (.none, .brief)
+    @State private var tick = 0
+    @State private var probing: ContinuousClock.Instant?
     /// The camera hasn't found a face since this connection began.
     @State private var arriving = true
-    @State private var shown = ShownStatus()
     private var session: ReadingSession { viewer.reading }
     private var active: Bool {
         held != nil || [.recording, .finishing, .decoding].contains(session.phase)
@@ -503,18 +503,22 @@ private struct ReadingPanel: View {
             }
         }
         .fixedSize(horizontal: false, vertical: true)
-        .task(id: wait) {
-            let wait = wait
-            waited = (wait, .brief)
-            var elapsed = 0.0
-            for delay in wait.delays {
-                do { try await Task.sleep(for: .seconds(delay - elapsed)) } catch { return }
-                elapsed = delay
-                withAnimation(reduceMotion ? nil : SetupMotion.fade) {
-                    waited = (wait, wait.stage(after: delay))
-                    if wait == .arriving { arriving = false }
-                }
+        .task(id: [viewer.awaySince, viewer.joinedSince, probing]) {
+            // Redraw as each stage begins. The stage itself comes from the clock.
+            var marks = StatusWait.away.delays.map { viewer.awaySince + .seconds($0) }
+            if let start = viewer.joinedSince ?? probing { marks += StatusWait.joining.delays.map { start + .seconds($0) } }
+            for mark in marks.sorted() where mark > .now {
+                do { try await Task.sleep(until: mark, clock: .continuous) } catch { return }
+                withAnimation(reduceMotion ? nil : SetupMotion.fade) { tick += 1 }
             }
+        }
+        .onChange(of: viewer.idleConnection == .reconnecting || session.phase == .preparing, initial: true) { _, now in
+            probing = now ? .now : nil
+        }
+        .task(id: wait == .arriving) {
+            guard wait == .arriving else { return }
+            do { try await Task.sleep(for: .seconds(StatusWait.arriving.delays[0])) } catch { return }
+            withAnimation(reduceMotion ? nil : SetupMotion.fade) { arriving = false }
         }
         .onChange(of: [.off, .preparing, .connecting].contains(session.phase), initial: true) { _, away in
             // Returning from Settings is no arrival.
@@ -528,20 +532,35 @@ private struct ReadingPanel: View {
     private var wait: StatusWait {
         guard viewer.findsNearby, !viewer.phonePaused, !active, !session.readerFailed else { return .none }
         if session.phase == .preparing { return .joining }
-        if seeking && arriving && (waited.wait == .arriving || viewer.readySince.duration(to: .now) < .seconds(5)) {
-            return .arriving
-        }
+        if seeking && arriving && viewer.readySince.duration(to: .now) < .seconds(5) { return .arriving }
         switch viewer.idleConnection {
-        case .waiting: return .away
-        case .reconnecting: return .joining
+        case .waiting, .reconnecting: return .away
         default: return .none
         }
     }
 
-    private var stage: StatusWait.Stage {
-        let wait = wait
-        if wait == .none { return .long }
-        return waited.wait == wait ? waited.stage : .brief
+    private func stage(_ wait: StatusWait, from start: ContinuousClock.Instant,
+                       to end: ContinuousClock.Instant = .now) -> StatusWait.Stage {
+        _ = tick
+        return wait.stage(after: start.duration(to: end) / .seconds(1))
+    }
+
+    /// The wait for the saved iPhone, however often nearby ones are probed.
+    private var away: StatusContent {
+        let stage = stage(.away, from: viewer.awaySince, to: viewer.joinedSince ?? .now)
+        if stage == .brief { return StatusContent(message: .connecting, quiet: true, menu: true) }
+        // The saved iPhone reconnects by itself. Pairing again is for
+        // one that is gone or has forgotten this Mac.
+        return StatusContent(message: .disconnected,
+                             actions: stage < .long ? [] : [.init(title: "Pair Again", quiet: true,
+                                     help: "Pair this iPhone again or pair another one", run: viewer.presentSetup)],
+                             menu: true)
+    }
+
+    /// A quick connection goes straight on from what was showing.
+    private var joining: StatusContent {
+        guard let start = probing ?? viewer.joinedSince, stage(.joining, from: start) != .brief else { return away }
+        return StatusContent(message: .connecting)
     }
 
     private var alarmed: Bool { !active && content.message.tone == .attention }
@@ -557,7 +576,7 @@ private struct ReadingPanel: View {
                 if session.remembersPhone {
                     if viewer.phonePaused {
                         Button("Pair Another iPhone", action: viewer.presentSetup)
-                    } else if viewer.idleConnection == .waiting {
+                    } else if [.waiting, .reconnecting].contains(viewer.idleConnection) {
                         Button("Pair Again", action: viewer.presentSetup)
                     }
                     Button("Forget iPhone") { confirmingForget = true }
@@ -572,22 +591,17 @@ private struct ReadingPanel: View {
     private var content: StatusContent {
         if viewer.findsNearby, !viewer.phonePaused, session.readerFailed, session.updateRequired == nil,
            session.phase == .off || session.phase == .preparing {
-            shown.content = nil
             return StatusContent(message: .readerFailed,
-                                 actions: [.init(title: "Try Again", run: viewer.presentSetup)], menu: true)
+                                 actions: [.init(title: "Try Again", run: viewer.retryReader)], menu: true)
         }
-        let next: StatusContent
-        switch (wait, stage) {
-        case (.joining, .brief), (.arriving, .brief):
-            // A quick connection goes straight on from what was showing.
-            return shown.content ?? StatusContent(message: .connecting, quiet: true)
-        case (.joining, _):
-            next = StatusContent(message: .connecting)
-        default:
-            next = settled
+        switch wait {
+        case .joining: return joining
+        case .arriving:
+            guard let joined = viewer.joinedSince else { return StatusContent(message: .connecting, quiet: true) }
+            return stage(.joining, from: joined, to: viewer.readySince) == .brief
+                ? away : StatusContent(message: .connecting)
+        default: return settled
         }
-        shown.content = wait == .none ? nil : next
-        return next
     }
 
     private var settled: StatusContent {
@@ -626,18 +640,12 @@ private struct ReadingPanel: View {
             case .unpaired:
                 StatusContent(message: .connect,
                               actions: [.init(title: "Connect", label: "Connect your iPhone", run: viewer.presentSetup)])
-            case .waiting where stage == .brief:
-                StatusContent(message: .connecting, quiet: true)
             case .waiting:
-                // The saved iPhone reconnects by itself. Pairing again is for
-                // one that is gone or has forgotten this Mac.
-                StatusContent(message: .disconnected,
-                              actions: stage < .long ? [] : [.init(title: "Pair Again", quiet: true,
-                                              help: "Pair this iPhone again or pair another one", run: viewer.presentSetup)])
+                away
             case .paused:
                 StatusContent(message: .disconnected, actions: [.init(title: "Reconnect", run: viewer.reconnectPhone)])
             case .reconnecting:
-                StatusContent(message: .connecting)
+                joining
             case .failed(NearbyReceiver.localNetworkDenied):
                 StatusContent(message: .network, actions: [.init(title: "Open Settings") {
                     NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")!)
@@ -743,11 +751,6 @@ private struct ReadingPanel: View {
             .frame(height: 16)
         }
     }
-}
-
-/// What the status box showed while waiting for the iPhone.
-@MainActor private final class ShownStatus {
-    var content: StatusContent?
 }
 
 /// Keep tracking updates local to the icon while the draft stays selectable.

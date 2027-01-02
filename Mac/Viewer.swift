@@ -36,6 +36,9 @@ final class Viewer {
         #else
         self.reading = reading ?? ReadingSession(historyURL: ReadingSession.localHistory, pairingStore: PairingKeychain())
         #endif
+        self.reading.onLinkChanged = { [weak self] linked in
+            if linked { self?.joinedSince = .now } else { self?.wentAway() }
+        }
         if findsNearby {
             var name = SCDynamicStoreCopyComputerName(nil, nil) as String? ?? "Mac"
             // The iPhone replaces a saved Mac of the same name, so a preview needs its own.
@@ -74,6 +77,17 @@ final class Viewer {
     private let output = MeasurementStream.requested()
     /// When the current connection became ready.
     @ObservationIgnored private(set) var readySince = ContinuousClock.now
+    /// When this Mac began waiting for its iPhone. Probing nearby iPhones
+    /// leaves it alone. Only the end of a proven connection or a route the
+    /// user starts begins a new wait.
+    private(set) var awaySince = ContinuousClock.now
+    /// When a proven connection ended that wait.
+    @ObservationIgnored private(set) var joinedSince: ContinuousClock.Instant?
+
+    private func wentAway() {
+        awaySince = .now
+        joinedSince = nil
+    }
 
     private enum Event: Sendable {
         case state(USBState)
@@ -162,6 +176,14 @@ final class Viewer {
         }
         #endif
         start(nearby: !offerClip)
+    }
+
+    /// Looks for the saved iPhone again after the reader couldn't start,
+    /// even while an automatic retry is loading.
+    func retryReader() {
+        guard reading.readerFailed, !showingSetup, !phonePaused, [.off, .preparing].contains(reading.phase) else { return }
+        stop()
+        start(nearby: true)
     }
 
     func presentSetup() {
@@ -315,6 +337,7 @@ final class Viewer {
                        resumes: Bool = false) {
         guard receiver == nil else { return }
         self.nearby = nearby
+        wentAway()
         let inbox = Inbox()
         let onState: @Sendable (USBState) -> Void = { inbox.push(.state($0)) }
         let onReading: @Sendable (Data) -> Void = { inbox.push(.reading($0, .now)) }
