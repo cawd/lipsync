@@ -33,51 +33,9 @@
 
   <section class="stage" id="stage" aria-label="How LipSync works">
     <canvas id="light" aria-hidden="true"></canvas>
-    <p class="sr">In LipSync, you hold a shortcut or your iPhone screen and mouth a phrase. The words appear and are saved to History. Then, in any app, you click a text field, hold again, and your words are typed there while the LipSync pill shows at the edge of the screen.</p>
+    <p class="sr">In any app, you click a text field, hold a shortcut or your iPhone screen, and speak silently. Your words are typed there while the LipSync pill shows at the edge of the screen.</p>
     <div class="scene app" id="scene" aria-hidden="true">
       <div class="cam" id="cam">
-        <div class="win" id="win">
-          <div class="lights"><i id="closer"></i><i></i><i></i></div>
-          <i class="conn"></i>
-          <div class="work" id="work">
-            <div class="cards" id="cards">
-              <div class="card" id="mac-card">
-                <div class="art" id="keys"></div>
-                <div class="cap"><b>Hold on your Mac</b><span>Works in any app</span></div>
-              </div>
-              <div class="card" id="phone-card">
-                <div class="art" id="touch">
-                  <div class="phone" id="phone"><i class="keys-l"></i><i class="keys-r"></i><div class="glass"><canvas id="touch-art"></canvas><span class="linked"><svg viewBox="0 0 16 12"><rect x="2.6" y="1.2" width="10.8" height="7.4" rx="1.2"/><path d="M.8 10.6h14.4"/></svg>Connected</span><i class="island"></i></div></div>
-                </div>
-                <div class="cap"><b>Hold on your iPhone</b><span>Press anywhere on the screen</span></div>
-              </div>
-            </div>
-            <div class="badge" id="badge">
-              <span class="or" id="or">or</span>
-              <span class="won" id="won"><i><svg viewBox="0 0 100 100"><path id="tick" pathLength="1" d="M6 54 37 84 95 18"/></svg></i><b id="won-label">Success</b></span>
-            </div>
-            <svg class="lift" id="lift"><g id="lift-bar"></g><g id="lift-row"></g></svg>
-            <div class="plate" id="plate">
-              <i class="fill" id="fill"></i><i class="fill on" id="fill-on"></i>
-              <div class="status" id="invite">
-                <div class="lead"><svg class="dots" viewBox="140 250 744 524"></svg></div>
-                <div class="say"><b>Try your first phrase</b><span>Hold, speak silently, then release</span></div>
-              </div>
-              <div class="status" id="ready">
-                <div class="lead"><div class="phone small"><i class="keys-l"></i><i class="keys-r"></i><div class="glass"><div class="wall"><img src="icon.svg" alt=""></div><i class="island"></i></div></div><i class="ok"><svg viewBox="0 0 100 100"><path d="M10 54 38 82 92 20"/></svg></i></div>
-                <div class="say hint"><span>Hold <kbd><svg viewBox="0 0 16 16"><path d="m3.5 10 4.5-5 4.5 5"/></svg><svg viewBox="0 0 16 16"><path d="M2 4.5h3.8l4.4 7H14M10.5 4.5H14"/></svg>Space</kbd></span> <span>or iPhone to read</span></div>
-              </div>
-              <div class="live" id="live">
-                <span class="hinting" id="hinting">Speak silently…</span>
-                <p class="phrase" id="draft"></p>
-                <span class="bars" id="bars"><i></i><i></i><i></i><i></i><i></i></span>
-                <svg class="spin" id="spin" viewBox="-8 -8 16 16"></svg>
-              </div>
-            </div>
-            <div class="row" id="row"><p class="phrase" id="saved"></p><time id="saved-at">9:41 AM</time></div>
-          </div>
-        </div>
-
         <div class="agent" id="agent">
           <i class="shell" id="shell"></i>
           <div class="bar" id="bar"><div class="lights"><i></i><i></i><i></i></div><span>storefront</span></div>
@@ -92,14 +50,26 @@
             <div class="tools"><span class="mode">Agent</span><span class="send" id="send"><svg viewBox="0 0 16 16"><path d="M8 13V3.5M4 7.5l4-4 4 4"/></svg></span></div>
           </div>
         </div>
+        <div class="cue" id="cue">
+          <div class="cards" id="cards">
+            <div class="card" id="mac-card">
+              <div class="art" id="keys"></div>
+              <div class="cap"><b>Hold on your Mac</b><span>Works in any app</span></div>
+            </div>
+            <div class="card" id="phone-card">
+              <div class="art" id="touch">
+                <div class="phone" id="phone"><i class="keys-l"></i><i class="keys-r"></i><div class="glass"><canvas id="touch-art"></canvas><span class="linked"><svg viewBox="0 0 16 12"><rect x="2.6" y="1.2" width="10.8" height="7.4" rx="1.2"/><path d="M.8 10.6h14.4"/></svg>Connected</span><i class="island"></i></div></div>
+              </div>
+              <div class="cap"><b>Hold on your iPhone</b><span>Press anywhere on the screen</span></div>
+            </div>
+          </div>
+          <div class="badge" id="badge"><span class="or" id="or">or</span></div>
+        </div>
         <span class="pill" id="pill"><canvas></canvas></span>
         <svg class="cursor" id="cursor" viewBox="0 0 24 24"><path d="M5 3v16.5l4.3-4 2.9 6.6 2.9-1.3-2.9-6.4H18z"/></svg>
       </div>
     </div>
     <button class="pause" id="pause" aria-label="Pause animation"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="p" d="M5.5 4v8M10.5 4v8"/><path class="g" d="M5.5 3.8v8.4L12 8z"/></svg></button>
-    <div class="pick" id="pick" role="group" aria-label="Choose a step" hidden>
-      <button data-at="0">First phrase</button><button data-at="1">In any app</button>
-    </div>
   </section>
 </div>
 

@@ -59,61 +59,23 @@ h1 span { display: block; color: var(--faint); }
 .pause svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .pause .g, .pause.off .p { display: none; }
 .pause.off .g { display: inline; fill: currentColor; stroke-width: 1.2; }
-.pick { position: absolute; left: 50%; bottom: 16px; translate: -50% 0; display: flex; padding: 3px; border-radius: 999px; background: rgba(255,255,255,.6); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); font-size: 13px; font-weight: 500; white-space: nowrap; }
-.pick button { height: 32px; padding: 0 14px; border-radius: 999px; color: var(--mute); }
-.pick button[aria-pressed="true"] { background: #fff; color: var(--ink); box-shadow: 0 1px 3px rgba(23,22,43,.15); }
 
 /* The Mac app in its light appearance, laid out in points. */
 .app { --tint: 0, 122, 255; --text: rgba(0,0,0,.85); --sub: rgba(0,0,0,.52); --hair: rgba(0,0,0,.06); color: var(--text); font: 13px/18px var(--font); letter-spacing: -.006em; }
 .app svg { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 
-.win, .agent { border-radius: 16px; background: #fff; box-shadow: 0 0 0 .5px rgba(30,25,80,.22), 0 2px 6px rgba(30,25,80,.08), 0 24px 60px -16px rgba(40,30,120,.35); }
+.agent { border-radius: 16px; }
 .lights { display: flex; gap: 8px; }
 .lights i { position: relative; width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; box-shadow: inset 0 0 0 .5px rgba(0,0,0,.15); }
 .lights i:nth-child(2) { background: #febc2e; }
 .lights i:nth-child(3) { background: #28c840; }
-#closer::after { content: ""; position: absolute; inset: 3.5px; opacity: var(--x, 0); background: linear-gradient(45deg, transparent 42%, #4d0000 42% 58%, transparent 58%), linear-gradient(-45deg, transparent 42%, #4d0000 42% 58%, transparent 58%); }
-.win > .lights { position: absolute; left: 14px; top: 13px; }
-.conn { position: absolute; right: 22px; top: 15px; width: 8px; height: 8px; border-radius: 50%; background: #28c840; }
-.work { position: absolute; left: 14px; right: 14px; top: 38px; bottom: 14px; }
-.work > * { position: absolute; left: 0; top: 0; width: 100%; }
 
-/* Status box */
-.plate { height: 84px; }
-.plate > * { position: absolute; inset: 0; border-radius: 12px; }
-.fill { background: rgba(0,0,0,.025); box-shadow: inset 0 0 0 .75px rgba(0,0,0,.09); }
-.fill.on { background: rgba(var(--tint), .055); box-shadow: inset 0 0 0 .75px rgba(var(--tint), .24); }
-.status { display: flex; align-items: center; overflow: hidden; }
-.lead { position: relative; flex: none; align-self: stretch; width: var(--lead, 104px); display: grid; place-items: center; background: #fff; box-shadow: inset .75px 0 0 rgba(0,0,0,.09), inset 0 .75px 0 rgba(0,0,0,.09), inset 0 -.75px 0 rgba(0,0,0,.09), inset -1px 0 0 var(--hair); border-radius: 12px 0 0 12px; overflow: hidden; }
-.app .dots { width: 54%; fill: currentColor; stroke: none; }
-.say { padding: 0 var(--pad, 16px); min-width: 0; }
-.say b, .cap b { display: block; font-size: 15px; line-height: 19px; font-weight: 600; letter-spacing: -.012em; }
-.say > span, .cap span { display: block; margin-top: 3px; color: var(--sub); line-height: 17px; }
-.hint { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 14px; }
-.hint > span { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--text); white-space: nowrap; }
-kbd { display: inline-flex; align-items: center; gap: 1px; height: 24px; padding: 0 9px; border-radius: 6px; background: rgba(0,0,0,.065); font: 500 13px var(--font); }
-kbd svg { width: 12px; height: 12px; stroke-width: 1.7; }
-.lead .phone.small { position: absolute; left: 50%; top: 14px; translate: -50% 0; box-shadow: 0 0 0 .75px rgba(70,74,84,.9), 0 3px 8px rgba(0,0,0,.16); }
-.wall { position: absolute; inset: 0; display: grid; place-items: center; height: calc(70px - var(--w) * .042); padding-top: calc(var(--w) * .11); }
-.small .glass { background: radial-gradient(90% 30% at 0 0, #ffab9e, transparent), radial-gradient(90% 30% at 100% 0, #a58cff, transparent), radial-gradient(90% 30% at 100% 42%, #6fd4ff, transparent), radial-gradient(90% 30% at 0 32%, #a58cff, transparent), linear-gradient(#d29ffc, #7d9dff 36%, #7d9dff); }
-.wall img { width: calc(var(--w) * .5); height: calc(var(--w) * .5); border-radius: 23%; }
-.ok { position: absolute; left: calc(50% + var(--w) / 2 - 13px); top: 53px; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: #28c840; box-shadow: 0 0 0 2px #fff; color: #fff; }
-.ok svg { width: 10px; height: 10px; stroke-width: 16; }
-
-.live { padding: 12px 94px 12px 14px; }
-.phrase { font-size: 13px; line-height: 18px; }
-.hinting { position: absolute; left: 14px; top: 12px; color: var(--sub); }
-.bars { position: absolute; right: 14px; top: 7px; width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; gap: 2px; }
-.bars i { width: 2px; border-radius: 1px; background: rgb(var(--tint)); }
-.spin { position: absolute; right: 20px; top: 13px; width: 16px; height: 16px; stroke-width: 1.7 !important; color: var(--sub); }
-.row { display: flex; align-items: baseline; gap: 16px; padding: 12px 14px; }
-.row p { flex: 1; min-width: 0; }
-.row time { min-width: 64px; text-align: right; font-size: 10.5px; color: var(--sub); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.app .lift { overflow: visible; height: 200px; fill: rgb(var(--tint)); stroke: none; }
-
-/* First-use cards */
-.cards { display: flex; gap: 12px; top: 96px; }
-.card { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; border-radius: 12px; overflow: hidden; background: #fff; }
+/* Hold cue, borrowed from the first-use cards */
+.cue { --cap: 64px; transform-origin: 0 0; }
+.cap b { display: block; font-size: 15px; line-height: 19px; font-weight: 600; letter-spacing: -.012em; }
+.cap span { display: block; margin-top: 3px; color: var(--sub); line-height: 17px; }
+.cards { position: absolute; inset: 0; display: flex; gap: 12px; }
+.card { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; border-radius: 12px; overflow: hidden; background: #fff; box-shadow: 0 0 0 .5px rgba(30,25,80,.12), 0 16px 40px -16px rgba(40,30,120,.3); }
 .card::before, .card::after { content: ""; position: absolute; inset: 0; z-index: 2; border-radius: 12px; box-shadow: inset 0 0 0 .75px rgba(0,0,0,.1); }
 .card::after { box-shadow: inset 0 0 0 1.25px rgba(var(--tint), .55); opacity: var(--lit, 0); }
 .art { position: relative; flex: 1; min-height: 0; overflow: hidden; background: radial-gradient(70% 70% at 50% 60%, rgba(0,0,0,.025), transparent); }
@@ -141,13 +103,9 @@ kbd svg { width: 12px; height: 12px; stroke-width: 1.7; }
 .linked { position: absolute; left: 0; right: 0; top: calc(var(--w) * .22); translate: 0 -50%; display: flex; justify-content: center; align-items: center; gap: calc(var(--w) * .02); font-size: calc(var(--w) * .05); line-height: 1.2; font-weight: 500; color: rgba(31,31,31,.85); }
 .linked svg { width: 1.25em; height: 1em; }
 
-.badge { width: 0; height: 0; }
+.badge { position: absolute; width: 0; height: 0; z-index: 3; }
 .badge > span { position: absolute; left: 0; top: 0; translate: -50% -50%; }
 .or { width: var(--b, 34px); height: var(--b, 34px); border-radius: 50%; display: grid; place-items: center; background: #fff; box-shadow: inset 0 0 0 .75px rgba(0,0,0,.12), 0 0 0 4px #fff; font-size: calc(var(--b, 34px) * .36); color: var(--sub); }
-.won i { display: grid; place-items: center; width: calc(var(--b, 34px) * 1.5); height: calc(var(--b, 34px) * 1.5); border-radius: 50%; background: #30c759; box-shadow: 0 0 24px rgba(48,199,89,.45); color: #fff; }
-.won svg { width: 42%; height: 42%; stroke-width: 20; overflow: visible; }
-#tick { stroke-dasharray: 1 1; }
-.won b { position: absolute; left: 50%; top: calc(100% + 12px); translate: -50% 0; font-size: 16px; line-height: 20px; font-weight: 600; white-space: nowrap; }
 
 /* iPhone 17 Pro in silver. --w is the outer width. */
 .phone { --w: 290px; --ar: .46; position: relative; isolation: isolate; flex: none; width: var(--w); padding: calc(var(--w) * .016); border-radius: calc(var(--w) * .178);
