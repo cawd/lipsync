@@ -1,5 +1,6 @@
 // Procedural light: a pale wash, or a deep one in dark mode, with a few soft silk folds behind the demo.
-// All geometry is in CSS pixels, measured from the top left of the canvas.
+// All geometry is in CSS pixels, measured from the top left of the whole field.
+// Each canvas shows one part of that field, so the light runs on across panels.
 
 (function () {
   const FRAG = `precision highp float;
@@ -7,7 +8,7 @@ uniform vec2 uRes;     // canvas size
 uniform float uK;      // device pixels per CSS pixel
 uniform vec4 uWin;     // window: center x, top, half width, height
 uniform vec4 uCopy;    // copy: half width, top, bottom, button center y
-uniform float uTime, uLive, uIntro, uGrain, uDark;
+uniform float uTime, uLive, uIntro, uGrain;
 
 const vec3 DEEP  = vec3(0.05,0.05,0.20);
 const vec3 IRIS  = vec3(0.45,0.34,1.0);
@@ -64,7 +65,7 @@ void silk(inout vec3 col, vec2 p, vec2 o, float tilt, float w, vec2 len, float s
 
 void main(){
   vec2 frag = gl_FragCoord.xy;
-  vec2 p = vec2(frag.x/uK, uRes.y-frag.y/uK);
+  vec2 p = uPart.xy+vec2(frag.x/uK, uPart.z-frag.y/uK);
   vec2 uv = p/uRes;
   float S = max(uRes.x, uRes.y);
   float t = uTime;
@@ -113,7 +114,7 @@ void main(){
     };
     const pr = gl.createProgram();
     gl.attachShader(pr, sh(gl.VERTEX_SHADER, 'attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}'));
-    gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, FRAG));
+    gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, FRAG.replace('void main(){', 'uniform float uDark;\nuniform vec3 uPart; // left, top and height of this canvas\nvoid main(){')));
     gl.linkProgram(pr);
     if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) return null;
     gl.useProgram(pr);
@@ -123,19 +124,21 @@ void main(){
     gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
     const U = {};
     const F = ['uTime', 'uLive', 'uDark'];
-    for (const n of ['uRes', 'uK', 'uGrain', ...F]) U[n] = gl.getUniformLocation(pr, n);
+    for (const n of ['uRes', 'uPart', 'uK', 'uGrain', ...F]) U[n] = gl.getUniformLocation(pr, n);
     let budget = 1100000, grain = 0.02;
     const dbg = gl.getExtension('WEBGL_debug_renderer_info');
     if (dbg && /swiftshader|llvmpipe|software/i.test(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL))) { budget = 260000; grain = 0.012; }
     return {
       degrade() { if (budget <= 90000) return false; budget = Math.max(90000, budget * 0.6); return true; },
-      resize(w, h) {
+      // w and h size the whole field; part is the box this canvas covers.
+      resize(w, h, part) {
         const k = Math.min(1.5, Math.max(1, devicePixelRatio), Math.sqrt(budget / (w * h)));
-        canvas.width = Math.max(1, Math.round(w * k)); canvas.height = Math.max(1, Math.round(h * k));
+        canvas.width = Math.max(1, Math.round(part.w * k)); canvas.height = Math.max(1, Math.round(part.h * k));
         gl.viewport(0, 0, canvas.width, canvas.height);
         gl.uniform1f(U.uGrain, grain);
-        gl.uniform1f(U.uK, canvas.height / h);
+        gl.uniform1f(U.uK, canvas.height / part.h);
         gl.uniform2f(U.uRes, w, h);
+        gl.uniform3f(U.uPart, part.x, part.y, part.h);
       },
       draw(s) {
         for (const n of F) gl.uniform1f(U[n], s[n]);

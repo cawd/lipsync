@@ -35,17 +35,18 @@ h1 { font-size: clamp(30px, 2.5vw, 42px); line-height: 1.1; font-weight: 500; le
 .pitch .btn { margin-top: 28px; height: 46px; padding: 0 24px 0 21px; }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 9px; height: 44px; padding: 0 19px; border-radius: 999px; font-weight: 550; font-size: 15px; white-space: nowrap; cursor: pointer; background: var(--ink); color: #fff; transition: transform .15s ease-out, background .15s; }
 .btn:hover { background: #2e2b52; }
+.btn svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .btn:active { transform: scale(.98); }
 .facts { margin-top: 40px; display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13.5px; font-weight: 500; color: var(--mute); }
 .facts li { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .facts svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
 
 .stage { position: relative; isolation: isolate; min-width: 0; min-height: 0; }
-#light { position: absolute; inset: 0; width: 100%; height: 100%; display: block; z-index: -1; visibility: hidden; }
-#light.cut { visibility: visible; }
-#light.no-gl { background: radial-gradient(50% 50% at 80% 15%, #a99bff, transparent), radial-gradient(40% 40% at 10% 85%, #8fb4ff, transparent), radial-gradient(25% 25% at 85% 90%, #ffb3a6, transparent), linear-gradient(160deg, #dcd8ff, #c9d6ff 55%, #f3d9e6); }
+/* Each canvas rounds its own corners; Chrome can punch holes in them otherwise. */
+.light { position: absolute; inset: 0; width: 100%; height: 100%; display: block; border-radius: inherit; }
+.light.no-gl { background: radial-gradient(50% 50% at 80% 15%, #a99bff, transparent), radial-gradient(40% 40% at 10% 85%, #8fb4ff, transparent), radial-gradient(25% 25% at 85% 90%, #ffb3a6, transparent), linear-gradient(160deg, #dcd8ff, #c9d6ff 55%, #f3d9e6); }
 .scene { position: absolute; inset: 0; display: grid; grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr); gap: var(--seam); pointer-events: none; user-select: none; -webkit-user-select: none; }
-.scene:not(.ready) .panel > * { visibility: hidden; }
+.scene:not(.ready) .panel > :not(.light) { visibility: hidden; }
 .panel { position: relative; overflow: hidden; border-radius: var(--r); min-width: 0; min-height: 0; }
 
 .pause { position: absolute; right: 16px; bottom: 16px; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: var(--ink); background: rgba(255,255,255,.55); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); opacity: 0; transition: opacity .2s, background .2s; }
@@ -134,7 +135,7 @@ h1 { font-size: clamp(30px, 2.5vw, 42px); line-height: 1.1; font-weight: 500; le
 .guide svg { width: 19px; height: 12px; stroke-width: 2.6; color: #1f1f1f; }
 
 /* Requirements and changelog */
-.info { max-width: 1200px; margin: 0 auto; padding: clamp(48px, 6vw, 96px) var(--gutter) 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: clamp(40px, 7vw, 112px); align-items: start; }
+.info { max-width: 1200px; margin: 0 auto; padding: clamp(48px, 6vw, 96px) var(--gutter) clamp(56px, 7vw, 112px); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: clamp(40px, 7vw, 112px); align-items: start; }
 .info h2 { font-size: 22px; line-height: 1.2; font-weight: 500; letter-spacing: -.02em; margin-bottom: 20px; }
 .req div { display: grid; grid-template-columns: 120px 1fr; gap: 16px; padding: 12px 0; border-top: 1px solid var(--line); }
 .req dt { color: var(--mute); }
@@ -148,9 +149,6 @@ h1 { font-size: clamp(30px, 2.5vw, 42px); line-height: 1.1; font-weight: 500; le
 .older { margin-top: 10px; color: var(--iris); font-weight: 500; border-radius: 4px; }
 .older:hover { color: var(--ink); }
 
-footer { max-width: 1200px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: clamp(56px, 8vw, 96px) var(--gutter) 48px; }
-footer > span { display: inline-flex; align-items: center; gap: 10px; font-weight: 600; }
-footer img { border-radius: 6px; }
 .noscript { padding: 40px var(--gutter); text-align: center; font-size: 13px; color: var(--mute); }
 
 dialog { width: min(360px, calc(100vw - 40px)); border: 0; padding: 32px 28px 26px; border-radius: 22px; text-align: center; color: var(--ink); background: #fff; box-shadow: 0 40px 100px -20px rgba(30,25,80,.4); }
@@ -180,6 +178,10 @@ dialog p { margin-top: 8px; color: var(--mute); text-wrap: balance; }
   .scene { grid-template-columns: minmax(0, 1fr); grid-template-rows: 340px minmax(0, 1fr); }
   .info { grid-template-columns: minmax(0, 1fr); padding-top: 48px; }
 }
+@media (min-width: 600px) and (max-width: 999px) {
+  .stage { height: 1060px; }
+  .scene { grid-template-rows: 440px minmax(0, 1fr); }
+}
 @media (max-width: 560px) {
   .lead { width: 84px; }
   .mini { left: 12px; } .lead b { left: 60px; }
@@ -188,7 +190,6 @@ dialog p { margin-top: 8px; color: var(--mute); text-wrap: balance; }
   .entry header { display: flex; justify-content: space-between; }
   .req div { grid-template-columns: 100px 1fr; }
 }
-@media (max-width: 360px) { footer { flex-direction: column; } }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
@@ -206,7 +207,6 @@ dialog p { margin-top: 8px; color: var(--mute); text-wrap: balance; }
     color-scheme: dark;
   }
   .logo { box-shadow: 0 0 0 1px rgba(255,255,255,.1), 0 8px 24px -8px rgba(110,80,255,.5); }
-  footer img { box-shadow: 0 0 0 1px rgba(255,255,255,.12); }
   .btn { color: #12111c; }
   .btn:hover { background: #d9d6f5; }
   .btn.quiet { background: rgba(255,255,255,.1); color: var(--ink); }
@@ -214,8 +214,8 @@ dialog p { margin-top: 8px; color: var(--mute); text-wrap: balance; }
   dialog { background: #1b1a26; box-shadow: 0 0 0 1px var(--line), 0 40px 100px -20px rgba(0,0,0,.7); }
   dialog::backdrop { background: rgba(0,0,0,.5); }
 
-  #light.no-gl { background: radial-gradient(50% 50% at 80% 15%, #3d2f8f, transparent), radial-gradient(40% 40% at 10% 85%, #1f3f8f, transparent), radial-gradient(25% 25% at 85% 90%, #6b3040, transparent), linear-gradient(160deg, #1a1838, #141c3a 55%, #2a1a30); }
-  .panel { box-shadow: inset 0 0 0 1px rgba(255,255,255,.06); }
+  .light.no-gl { background: radial-gradient(50% 50% at 80% 15%, #3d2f8f, transparent), radial-gradient(40% 40% at 10% 85%, #1f3f8f, transparent), radial-gradient(25% 25% at 85% 90%, #6b3040, transparent), linear-gradient(160deg, #1a1838, #141c3a 55%, #2a1a30); }
+  .panel::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px rgba(255,255,255,.06); }
   .pause, .pick { background: rgba(14,14,24,.5); }
   .pause:hover { background: rgba(14,14,24,.75); }
   .pick button[aria-pressed="true"] { background: rgba(255,255,255,.16); }

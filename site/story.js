@@ -107,31 +107,20 @@
   /* ---------- Layout ---------- */
   let L = null, still = false, drawn = -1, lit = -1;
 
-  // Cut the light into the two rounded panels.
-  function cut() {
-    const r = parseFloat(getComputedStyle(el.mac).borderTopLeftRadius);
-    const d = [el.mac, el.hand].map((n) => {
-      const x = n.offsetLeft, y = n.offsetTop, w = n.offsetWidth - 2 * r, h = n.offsetHeight - 2 * r;
-      return `M${x + r} ${y}h${w}a${r} ${r} 0 0 1 ${r} ${r}v${h}a${r} ${r} 0 0 1 -${r} ${r}h-${w}a${r} ${r} 0 0 1 -${r} -${r}v-${h}a${r} ${r} 0 0 1 ${r} -${r}z`;
-    }).join('');
-    const light = $('light');
-    light.style.clipPath = `path('${d}')`;
-    light.classList.add('cut');
-  }
-
   function layout() {
     const vw = stage.clientWidth, vh = stage.clientHeight;
     if (!vw || !vh) return;
-    cut();
     const narrow = !matchMedia('(min-width: 1000px)').matches;
     const hw = el.hand.clientWidth, hh = el.hand.clientHeight, mw = el.mac.clientWidth, mh = el.mac.clientHeight;
-    const ph = narrow ? hh - 56 - (still ? 44 : 0) : min(hh * 0.74, ((hw * 0.84) * PH) / PW);
+    // Keep the iPhone clear of the step picker, and of the pause button that touch screens always show.
+    const foot = still ? 44 : matchMedia('(hover: none)').matches ? 34 : 0;
+    const ph = narrow ? min(hh - 56 - foot, ((hw - 48) * PH) / PW) : min(hh * 0.74, ((hw * 0.84) * PH) / PW);
     const P = ph / PH;
     tf(el.device, `translate(${((hw - PW * P) / 2).toFixed(1)}px, ${(narrow ? 28 : (hh - ph) / 2).toFixed(1)}px) scale(${P.toFixed(4)})`);
     let k, x, y, w, h, bleed = 0;
     if (narrow) {
       x = 20; y = 24; w = min(mw - 40, 560); x = (mw - w) / 2; h = mh - 48;
-      k = clamp(w / 400, 1, 1.3);
+      k = clamp(min(w / 330, h / 290), 0.8, 1.3);
     } else {
       // The window lines up with the iPhone and runs off the edge of its panel.
       x = clamp(mw * 0.1, 36, 96); y = (mh - ph) / 2; h = ph;

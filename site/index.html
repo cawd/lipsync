@@ -32,10 +32,10 @@
   </div>
 
   <section class="stage" id="stage" aria-label="How LipSync works">
-    <canvas id="light" aria-hidden="true"></canvas>
     <p class="sr">You hold your iPhone screen and mouth a phrase. Its camera reads your lips and the words appear on the iPhone. The same words appear in LipSync on your Mac and move into History when you let go.</p>
     <div class="scene app" id="scene" aria-hidden="true">
       <div class="panel mac" id="mac">
+        <canvas class="light"></canvas>
         <div class="win" id="win">
           <div class="bar"><div class="lights"><i></i><i></i><i></i></div><svg class="toggle" viewBox="0 0 16 14"><rect x="1" y="1" width="14" height="12" rx="2.5"/><path d="M4.5 3.8v6.4"/></svg><i class="conn"></i></div>
           <div class="work">
@@ -60,6 +60,7 @@
         </div>
       </div>
       <div class="panel hand" id="hand">
+      <canvas class="light"></canvas>
       <div class="device" id="device">
           <div class="phone" id="phone"><i class="keys-l"></i><i class="keys-r"></i><div class="glass"><div class="screen" id="screen">
             <canvas id="touch-art"></canvas>
@@ -94,11 +95,6 @@
     <button class="older" id="older" aria-expanded="false" aria-controls="log" hidden>Show earlier releases</button>
   </section>
 </div>
-
-<footer>
-  <span><img src="icon.svg" width="24" height="24" alt="">LipSync</span>
-  <a class="btn" data-download href="#requirements"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 2.5v11M3.5 9 8 13.5 12.5 9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Download</span></a>
-</footer>
 </main>
 
 <dialog id="soon" aria-labelledby="soon-title">

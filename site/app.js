@@ -73,9 +73,12 @@
   });
 
   /* ---------- Demo ---------- */
-  const stage = $('#stage'), pause = $('#pause'), pick = $('#pick'), canvas = $('#light');
-  const gl = window.createLight(canvas);
-  if (!gl) canvas.classList.add('no-gl');
+  const stage = $('#stage'), pause = $('#pause'), pick = $('#pick');
+  const lights = $$('.light').map((canvas) => {
+    const gl = window.createLight(canvas);
+    if (!gl) canvas.classList.add('no-gl');
+    return { gl, box: canvas.parentElement };
+  }).filter((l) => l.gl);
   const scheme = matchMedia('(prefers-color-scheme: dark)');
   const light = { uTime: 8, uLive: 0, uDark: scheme.matches ? 1 : 0 };
   Story.dark(scheme.matches);
@@ -83,9 +86,14 @@
   const held = params.has('t') ? Number(params.get('t')) || 0 : null;
   let t = held ?? 0, still = false, paused = false, visible = true, raf = 0, last = 0, lit = 0, chosen = 0;
 
-  const drawLight = () => { if (gl) { light.uLive = still ? 0 : Story.speaking(t); gl.draw(light); } };
+  const drawLight = () => { light.uLive = still ? 0 : Story.speaking(t); for (const l of lights) l.gl.draw(light); };
   const draw = () => { Story.render(t); drawLight(); };
-  const layout = () => { Story.layout(); if (gl) gl.resize(canvas.clientWidth, canvas.clientHeight); draw(); };
+  const layout = () => {
+    Story.layout();
+    const w = stage.clientWidth, h = stage.clientHeight;
+    if (w && h) for (const { gl, box } of lights) gl.resize(w, h, { x: box.offsetLeft, y: box.offsetTop, w: box.offsetWidth, h: box.offsetHeight });
+    draw();
+  };
 
   function frame(now) {
     raf = requestAnimationFrame(frame);
